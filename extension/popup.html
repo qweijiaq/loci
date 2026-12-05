@@ -1,0 +1,54 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1" />
+  <link rel="stylesheet" href="popup.css" />
+  <title>Second Brain</title>
+</head>
+<body>
+  <header>
+    <div>
+      <div class="brand">Second Brain</div>
+      <div class="status" id="status">正在连接…</div>
+    </div>
+    <span class="dot" id="dot"></span>
+  </header>
+
+  <section class="token-card" id="token-card" hidden>
+    <input id="token-input" type="text" placeholder="从桌面应用设置页复制访问 token 粘贴到这里" />
+    <button id="token-save">保存 token</button>
+  </section>
+
+  <section class="page-card">
+    <div class="page-title" id="page-title">当前页面</div>
+    <div class="page-url" id="page-url"></div>
+  </section>
+
+  <div class="actions">
+    <button id="save-page" class="primary">存整页</button>
+    <button id="save-selection" disabled>存选中文字</button>
+  </div>
+
+  <section class="latest" id="latest" hidden>
+    <div class="latest-head">
+      <span>最近一条</span>
+      <span class="latest-worth" id="latest-worth"></span>
+    </div>
+    <div class="latest-title" id="latest-title"></div>
+    <div class="latest-tldr" id="latest-tldr"></div>
+    <ul class="latest-learnings" id="latest-learnings"></ul>
+  </section>
+
+  <section class="recent">
+    <div class="recent-head">
+      <span>最近存入</span>
+      <button id="refresh" class="link">刷新</button>
+    </div>
+    <div id="recent-list" class="recent-list">
+      <div class="empty">还没有内容</div>
+    </div>
+  </section>
+</body>
+<script src="popup.js"></script>
+</html>

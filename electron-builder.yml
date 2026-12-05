@@ -1,0 +1,26 @@
+appId: com.weijia.knowledgegraph
+productName: Knowledge Graph
+directories:
+  output: release
+  buildResources: build
+files:
+  - dist/**/*
+  - package.json
+  - node_modules/**/*
+extraResources:
+  - from: db
+    to: db
+asarUnpack:
+  - node_modules/ffmpeg-static/**
+  - node_modules/tesseract.js/**
+  - node_modules/tesseract.js-core/**
+mac:
+  category: public.app-category.productivity
+  target:
+    - dir
+win:
+  target:
+    - dir
+linux:
+  target:
+    - dir

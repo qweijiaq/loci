@@ -1,0 +1,97 @@
+import fs from 'node:fs/promises'
+import os from 'node:os'
+import path from 'node:path'
+
+import { afterEach, beforeEach, describe, expect, it } from 'vitest'
+
+import { openDb, type Db } from '../src/core/db/db.js'
+import { listInbox } from '../src/core/query/inbox.js'
+import {
+  listDeleted,
+  purgeExpiredDeleted,
+  restoreSource,
+  softDeleteResource,
+} from '../src/core/pipeline/soft-delete.js'
+
+const dirs: string[] = []
+let db: Db
+let raw: string
+
+beforeEach(async () => {
+  const home = await fs.mkdtemp(path.join(os.tmpdir(), 'kg-softdel-'))
+  dirs.push(home)
+  process.env.KG_HOME = home
+  raw = path.join(home, 'raw', 'note.md')
+  await fs.mkdir(path.dirname(raw), { recursive: true })
+  await fs.writeFile(raw, '# 标题\n\n正文内容', 'utf8')
+
+  db = openDb(path.join(home, 'kg.db'))
+  const now = Date.now()
+  db.run(
+    `INSERT INTO source (id, uri, kind, title, fetched_at, content_hash, raw_path, status, created_at)
+     VALUES ('s1','paste://note','markdown','标题',?,?,?,'ready',?)`,
+    now,
+    'hash',
+    raw,
+    now,
+  )
+  db.run(
+    `INSERT INTO extraction_run (id, source_id, stage, provider, model, prompt_version, code_version, status, started_at)
+     VALUES ('r1','s1','extract','mock','mock','extract@v2','local','ok',?)`,
+    now,
+  )
+  db.run(
+    `INSERT INTO passage (id, source_id, seq, text, search_text, char_start, char_end, created_at)
+     VALUES ('p1','s1',0,'正文内容','正文 内容',0,4,?)`,
+    now,
+  )
+  db.run(
+    `INSERT INTO claim (id, passage_id, run_id, quote, quote_start, quote_end, text, search_text,
+       kind, confidence, salience, derivation_depth, fingerprint, created_at)
+     VALUES ('c1','p1','r1','正文内容',0,4,'正文内容','正文 内容','fact',0.9,0.9,0,'fp1',?)`,
+    now,
+  )
+})
+
+afterEach(async () => {
+  db.close()
+  delete process.env.KG_HOME
+  await Promise.all(dirs.splice(0).map((dir) => fs.rm(dir, { recursive: true, force: true })))
+})
+
+describe('soft delete', () => {
+  it('hides the source from the library but keeps the rows and the raw file', async () => {
+    await softDeleteResource(db, 's1')
+    expect(db.get<{ removed_at: number | null }>('SELECT removed_at FROM source WHERE id = ?', 's1')?.removed_at).toBeGreaterThan(0)
+    expect(listInbox(db, { limit: 10 }).map((item) => item.id)).not.toContain('s1')
+    expect(listDeleted(db).map((item) => item.id)).toEqual(['s1'])
+    await expect(fs.stat(raw)).resolves.toBeTruthy()
+  })
+
+  it('restores a softly deleted source into the library', async () => {
+    await softDeleteResource(db, 's1')
+    expect(restoreSource(db, 's1')).toBe(true)
+    expect(listInbox(db, { limit: 10 }).map((item) => item.id)).toContain('s1')
+    expect(listDeleted(db)).toHaveLength(0)
+  })
+
+  it('purges tombstoned sources with their evidence rows and raw file', async () => {
+    await softDeleteResource(db, 's1')
+    const purged = purgeExpiredDeleted(db, Date.now() + 31 * 24 * 3600_000)
+    expect(purged).toEqual(['s1'])
+    expect(db.get('SELECT 1 FROM source WHERE id = ?', 's1')).toBeUndefined()
+    expect(db.get('SELECT 1 FROM claim WHERE id = ?', 'c1')).toBeUndefined()
+    await expect(fs.stat(raw)).rejects.toThrow()
+  })
+
+  it('keeps tombstones inside the retention window on purge', async () => {
+    await softDeleteResource(db, 's1')
+    expect(purgeExpiredDeleted(db, Date.now() + 2 * 24 * 3600_000)).toEqual([])
+    expect(db.get('SELECT 1 FROM source WHERE id = ?', 's1')).toBeDefined()
+  })
+
+  it('ignores unknown or not-deleted ids on restore', () => {
+    expect(restoreSource(db, 'nope')).toBe(false)
+    expect(restoreSource(db, 's1')).toBe(false)
+  })
+})
