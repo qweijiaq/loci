@@ -193,6 +193,11 @@ import {
   type CaptureServer,
 } from './capture-server.js'
 export const backgroundTimers: NodeJS.Timeout[] = []
+// 关库后到进程真正退出之间，unref 的定时器可能仍触发一次；用它统一拦截。
+export let isShuttingDown = false
+export function markShuttingDown(): void {
+  isShuttingDown = true
+}
 let mainWindow: BrowserWindow | null = null
 let captureServer: CaptureServer | null = null
 
@@ -589,6 +594,7 @@ export function translationStats(): {
 }
 
 export async function translateSources(limit = 4, force = false): Promise<number> {
+  if (isShuttingDown) return 0
   if (translationRunning) return 0
   const stored = readSettings()
   if (!force && !stored.autoTranslate) return 0
@@ -617,13 +623,17 @@ export async function translateSources(limit = 4, force = false): Promise<number
 
 export function startTranslationScheduler(): void {
   const timer = setInterval(() => {
+    if (isShuttingDown) return
     void translateSources(4)
   }, 15 * 60_000)
   timer.unref?.()
+  backgroundTimers.push(timer)
   const first = setTimeout(() => {
+    if (isShuttingDown) return
     void translateSources(8)
   }, 10_000)
   first.unref?.()
+  backgroundTimers.push(first)
 }
 
 export function discoveryDue(stored: ReturnType<typeof readSettings>, now = Date.now()): boolean {
@@ -890,6 +900,7 @@ export function queueDigest(sourceId: string): void {
 
 export function startDiscoveryScheduler(): void {
   const tick = () => {
+    if (isShuttingDown) return
     const stored = readSettings()
     if (!discoveryDue(stored)) return
     if (discoveryRunning) return
@@ -897,8 +908,10 @@ export function startDiscoveryScheduler(): void {
   }
   const timer = setInterval(tick, 30 * 60_000)
   timer.unref?.()
+  backgroundTimers.push(timer)
   const first = setTimeout(tick, 8_000)
   first.unref?.()
+  backgroundTimers.push(first)
 }
 
 export async function exportWeeklyBrief(

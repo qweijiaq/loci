@@ -60,6 +60,7 @@ import {
   getCaptureServer,
   getMainWindow,
   jobSnapshot,
+  markShuttingDown,
   knownSourceUrls,
   modelContext,
   queueDigest,
@@ -348,10 +349,14 @@ app.on('before-quit', (event) => {
   // 先拦住退出：停队列 → 等在跑的任务收尾 → 关服务器 → 关库
   event.preventDefault()
   quitPrepared = true
+  markShuttingDown()
   setQueuePaused(true)
+  for (const timer of backgroundTimers) {
+    clearInterval(timer)
+    clearTimeout(timer)
+  }
   const finish = async () => {
     await waitForJobsIdle(15_000)
-    for (const timer of backgroundTimers) clearInterval(timer)
     try {
       await getCaptureServer()?.close()
     } catch {

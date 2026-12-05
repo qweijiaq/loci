@@ -29,6 +29,21 @@ interface Ranked {
   claimId: string
   score: number
   relation: 'primary' | 'related'
+  /** 问句向量的余弦相关度（有向量检索时才存在），用于排序与充分性判断 */
+  semantic?: number
+}
+
+/** 语义相关度及格线：低于它的内容不足以支撑答案 */
+const RELEVANCE_FLOOR = 0.55
+
+/** 证据里是否至少有一条真正语义相关；没有向量信号时退回“两条来源互证”。 */
+export function evidenceRelevance(
+  ranked: readonly { semantic?: number }[],
+): boolean {
+  if (ranked.some((row) => row.semantic !== undefined)) {
+    return ranked.some((row) => (row.semantic ?? 0) >= RELEVANCE_FLOOR)
+  }
+  return ranked.length >= 2
 }
 
 interface ResolvedScope {
@@ -212,7 +227,8 @@ export async function ask(
   scope?: AskScope,
 ): Promise<AskResult> {
   const started = Date.now()
-  const ranked = retrieve(ctx.db, question, scope)
+  const queryVector = await embedQuery(ctx.runtime, question)
+  const ranked = retrieve(ctx.db, question, scope, queryVector)
   const ids = ranked.slice(0, 14).map((row) => row.claimId)
   const evidence = applyRelations(loadEvidence(ctx.db, ids), ranked)
   const scopeSources = buildScopeSources(evidence)
@@ -237,8 +253,8 @@ export async function ask(
     return {
       answer: `当前为演示 / 无模型模式，直接列出检索到的原文证据：\n\n${body}`,
       mode: 'extractive',
-      sufficient: evidence.length >= 2,
-      missing: evidence.length < 2 ? '只有一个来源支持，建议补充更多资料。' : '',
+      sufficient: evidenceRelevance(ranked),
+      missing: evidenceRelevance(ranked) ? '' : '检索到的内容和问题相关度不高，建议换个说法或补充资料。',
       claims: evidence,
       elapsedMs: Date.now() - started,
       scopeSources,
@@ -302,8 +318,8 @@ export async function ask(
       return {
         answer: `模型调用失败，以下是检索到的原文证据：\n\n${body}`,
         mode: 'extractive',
-        sufficient: evidence.length >= 2,
-        missing: '',
+        sufficient: evidenceRelevance(ranked),
+        missing: evidenceRelevance(ranked) ? '' : '检索到的内容和问题相关度不高，建议换个说法或补充资料。',
         claims: evidence,
         elapsedMs: Date.now() - started,
         scopeSources,
@@ -316,8 +332,8 @@ export async function ask(
     return {
       answer: `模型没有返回可用答案，以下是检索到的原文证据：\n\n${body}`,
       mode: 'extractive',
-      sufficient: evidence.length >= 2,
-      missing: '',
+      sufficient: evidenceRelevance(ranked),
+      missing: evidenceRelevance(ranked) ? '' : '检索到的内容和问题相关度不高，建议换个说法或补充资料。',
       claims: evidence,
       elapsedMs: Date.now() - started,
       scopeSources,
@@ -446,7 +462,9 @@ export function retrieve(
     }
   }
 
-  // 语义召回：问句向量和 claim 向量做余弦，补上关键词对不上的同义表达。
+  // 语义召回：问句向量和 claim 向量做余弦。它必须与词面列表同量级，
+  // 否则真实语义会被「共用某个汉字」的噪声压过去。
+  const semantic = new Map<string, number>()
   if (queryVector) {
     const filter = sourceFilter(allowed, scope?.sinceDays)
     const rows = db.all<{ id: string; embedding: Uint8Array }>(
@@ -454,13 +472,14 @@ export function retrieve(
        FROM claim c
        JOIN passage p ON p.id = c.passage_id
        WHERE c.superseded_by IS NULL AND c.embedding IS NOT NULL${filter.sql}
-       LIMIT 5000`,
+       LIMIT 20000`,
       ...filter.params,
     )
     for (const row of rows) {
       const similarity = cosine(queryVector, fromBlob(row.embedding))
       if (similarity < 0.32) continue
-      scores.set(row.id, (scores.get(row.id) ?? 0) + similarity * 0.06)
+      semantic.set(row.id, Math.max(semantic.get(row.id) ?? 0, similarity))
+      scores.set(row.id, (scores.get(row.id) ?? 0) + similarity * 0.42)
     }
   }
 
@@ -502,6 +521,7 @@ export function retrieve(
   return ranked.map((row) => ({
     ...row,
     relation: relations.get(row.claimId) ?? 'primary',
+    semantic: semantic.get(row.claimId),
   }))
 }
 
@@ -565,7 +585,7 @@ export async function streamAnswer(
 
   const useModel = !ctx.demoMode && modelUsable(ctx.runtime, ctx.strongModel)
   const allowed = new Set(evidence.map((item) => item.claimId))
-  const sufficient = evidence.length >= 2
+  const sufficient = evidenceRelevance(ranked)
 
   if (!useModel) {
     const parts = evidence
