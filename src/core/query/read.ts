@@ -759,7 +759,8 @@ function queryContinueReading(db: Db, exclude: Set<string>): RankedReadingRow[] 
 function weeklyOverview(db: Db, now = Date.now()): WeeklyOverview {
   const from = now - 7 * 24 * 60 * 60 * 1000
   const saved = db.get<{ count: number }>(
-    'SELECT COUNT(*) AS count FROM source WHERE fetched_at >= ?',
+    `SELECT COUNT(*) AS count FROM source
+     WHERE removed_at IS NULL AND uri NOT LIKE 'retry:%' AND fetched_at >= ?`,
     from,
   )?.count ?? 0
   const read = db.get<{ count: number }>(

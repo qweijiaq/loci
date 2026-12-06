@@ -16,6 +16,8 @@ export function recentSourceIds(db: Db, days = 7): string[] {
     .all<{ id: string }>(
       `SELECT id FROM source
        WHERE status IN ('ready', 'raw')
+         AND removed_at IS NULL
+         AND uri NOT LIKE 'retry:%'
          AND fetched_at >= ?
        ORDER BY fetched_at DESC`,
       Date.now() - days * 24 * 60 * 60 * 1000,

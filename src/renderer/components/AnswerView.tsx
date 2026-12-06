@@ -476,7 +476,8 @@ export function AnswerView({
             <button
               className="btn btn-small btn-ghost"
               onClick={() => {
-                // 把 seq 置为不匹配，后续事件全部忽略，UI 立即停下
+                // 通知服务端中止生成，并把本地 seq 置为不匹配忽略后续事件
+                void window.kg.cancelAsk(seqRef.current)
                 seqRef.current = -1
                 setStreaming(false)
               }}

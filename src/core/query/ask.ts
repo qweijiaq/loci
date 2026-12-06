@@ -390,7 +390,7 @@ export function retrieve(
            FROM claim_fts f
            JOIN claim c ON c.id = f.claim_id
            JOIN passage p ON p.id = c.passage_id
-           WHERE claim_fts MATCH ?${filter.sql}
+           WHERE claim_fts MATCH ? AND c.superseded_by IS NULL${filter.sql}
            ORDER BY bm25(claim_fts)
            LIMIT 40`,
           match,
@@ -405,16 +405,20 @@ export function retrieve(
 
   const terms = Array.from(new Set(tokenize(question))).filter((t) => t.length >= 2).slice(0, 10)
   if (terms.length > 0) {
+    const likeParams = terms.map((t) => `%${t}%`)
     const clause = terms.map(() => 'c.text LIKE ?').join(' OR ')
-    const params = terms.map((t) => `%${t}%`)
+    // 命中词数越多越靠前，其次按显著度；否则 LIKE 的行序是插入序，等于把排名交给偶然
+    const hitCount = terms.map(() => 'CASE WHEN c.text LIKE ? THEN 1 ELSE 0 END').join(' + ')
     const rows = db.all<{ id: string }>(
       `SELECT c.id
        FROM claim c
        JOIN passage p ON p.id = c.passage_id
        WHERE c.superseded_by IS NULL AND (${clause})${filter.sql}
+       ORDER BY (${hitCount}) DESC, c.salience DESC, c.created_at DESC
        LIMIT 40`,
-      ...params,
+      ...likeParams,
       ...filter.params,
+      ...likeParams,
     )
     rows.forEach((row, index) => add(row.id, index))
   }
@@ -547,8 +551,12 @@ export async function streamAnswer(
   ctx: AskContext,
   onEvent: (event: StreamEvent) => void,
   scope?: AskScope,
+  signal?: AbortSignal,
 ): Promise<void> {
   const started = Date.now()
+  const abortSignal = signal
+    ? AbortSignal.any([AbortSignal.timeout(120_000), signal])
+    : AbortSignal.timeout(120_000)
   const queryVector = await embedQuery(ctx.runtime, question)
   const ranked = retrieve(ctx.db, question, scope, queryVector)
   const ids = ranked.slice(0, 10).map((row) => row.claimId)
@@ -627,7 +635,7 @@ export async function streamAnswer(
         temperature: 0,
         maxOutputTokens: 4000,
         reasoning: 'none',
-        abortSignal: AbortSignal.timeout(120_000),
+        abortSignal,
       })
       for await (const delta of result.textStream) {
         text += delta
@@ -647,7 +655,7 @@ export async function streamAnswer(
         temperature: 0,
         maxOutputTokens: 4000,
         reasoning: 'none',
-        abortSignal: AbortSignal.timeout(120_000),
+        abortSignal,
       })
       if (fallback.text.trim()) {
         text = fallback.text

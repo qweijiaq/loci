@@ -306,6 +306,7 @@ export interface KgApi {
   itemDetail(id: string): Promise<ItemDetail>
   /** 带作用域的流式问答：单篇 / 相关篇 / 多选 */
   askInScope(question: string, scope?: AskScope): Promise<number>
+  cancelAsk(seq: number): Promise<boolean>
   /** 多选对比：固定问题，作用域为选定来源 */
   compareSources(sourceIds: string[]): Promise<number>
   threads(): Promise<ThreadSummary[]>
@@ -457,6 +458,7 @@ export const IPC = {
   jobs: 'kg:jobs',
   ask: 'kg:ask',
   askEvent: 'kg:ask-event',
+  cancelAsk: 'kg:cancel-ask',
   askInScope: 'kg:ask-in-scope',
   compareSources: 'kg:compare-sources',
   inbox: 'kg:inbox',

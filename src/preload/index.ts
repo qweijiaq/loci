@@ -47,6 +47,7 @@ const api: KgApi = {
   itemDetail: (id: string) => invoke(IPC.itemDetail, id),
   askInScope: (question: string, scope?: AskScope) =>
     invoke(IPC.askInScope, question, scope),
+  cancelAsk: (seq: number) => invoke(IPC.cancelAsk, seq),
   compareSources: (sourceIds: string[]) => invoke(IPC.compareSources, sourceIds),
   threads: () => invoke(IPC.threads),
   thread: (id: string) => invoke(IPC.thread, id),

@@ -334,10 +334,20 @@ export function registerMainIpc(): void {
   ipcMain.handle(IPC.retrySource, (_event, id: string) => reingestById(id))
 
   let askSequence = 0
+  const answerControllers = new Map<number, AbortController>()
+  ipcMain.handle(IPC.cancelAsk, (_event, seq: number) => {
+    const controller = answerControllers.get(seq)
+    if (!controller) return false
+    controller.abort()
+    answerControllers.delete(seq)
+    return true
+  })
   ipcMain.handle(IPC.ask, (event, question: string) => {
     const seq = ++askSequence
     const sender = event.sender
     const context = modelContext()
+    const controller = new AbortController()
+    answerControllers.set(seq, controller)
 
     // 先让 invoke 返回 seq，再开始推流，避免事件早于 seq 到达被丢弃
     setImmediate(() => {
@@ -351,9 +361,13 @@ export function registerMainIpc(): void {
           demoMode: context.demoMode,
         },
         (streamEvent) => {
+          if (streamEvent.type === 'done') answerControllers.delete(seq)
           if (!sender.isDestroyed()) sender.send(IPC.askEvent, { seq, ...streamEvent })
         },
+        undefined,
+        controller.signal,
       ).catch((error: unknown) => {
+        answerControllers.delete(seq)
         if (!sender.isDestroyed()) {
           sender.send(IPC.askEvent, {
             seq,
@@ -450,9 +464,11 @@ export function registerMainIpc(): void {
     sender: WebContents,
     question: string,
     scope: AskScope | undefined,
-    run: (onEvent: (event: StreamEvent) => void) => Promise<void>,
+    run: (onEvent: (event: StreamEvent) => void, signal: AbortSignal) => Promise<void>,
   ): number {
     const seq = ++askSequence
+    const controller = new AbortController()
+    answerControllers.set(seq, controller)
     const emit = (event: AskEvent) => {
       if (!sender.isDestroyed()) sender.send(IPC.askEvent, event)
     }
@@ -464,6 +480,7 @@ export function registerMainIpc(): void {
         if (streamEvent.type === 'evidence') claims = streamEvent.claims
         else if (streamEvent.type === 'delta') streamed += streamEvent.text
         else if (streamEvent.type === 'done') {
+          answerControllers.delete(seq)
           const answer = streamEvent.answer || streamed
           const threadId = persistAnswerThread(
             question,
@@ -476,7 +493,8 @@ export function registerMainIpc(): void {
           return
         }
         emit({ seq, ...streamEvent })
-      }).catch((error: unknown) => {
+      }, controller.signal).catch((error: unknown) => {
+        answerControllers.delete(seq)
         console.error('[answer-stream] failed', error)
         emit({
           seq,
@@ -491,8 +509,8 @@ export function registerMainIpc(): void {
   ipcMain.handle(IPC.askInScope, (event, question: string, scope?: AskScope) => {
     const sender = event.sender
     const context = askContext()
-    return startAnswerStream(sender, question, scope, (onEvent) =>
-      streamAnswer(question, context, onEvent, scope),
+    return startAnswerStream(sender, question, scope, (onEvent, signal) =>
+      streamAnswer(question, context, onEvent, scope, signal),
     )
   })
 
@@ -501,8 +519,8 @@ export function registerMainIpc(): void {
     const context = askContext()
     const ids = Array.from(new Set(sourceIds.filter(Boolean)))
     if (ids.length < 2) throw new Error('至少选择 2 条资料才能对比')
-    return startAnswerStream(sender, COMPARE_QUESTION, { sourceIds: ids }, (onEvent) =>
-      streamAnswer(COMPARE_QUESTION, context, onEvent, { sourceIds: ids }),
+    return startAnswerStream(sender, COMPARE_QUESTION, { sourceIds: ids }, (onEvent, signal) =>
+      streamAnswer(COMPARE_QUESTION, context, onEvent, { sourceIds: ids }, signal),
     )
   })
 
