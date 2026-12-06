@@ -5,6 +5,7 @@ import path from 'node:path'
 import type { ParsedDoc } from './types.js'
 import { UnsupportedInputError } from './types.js'
 import { parseMedia, type AsrConfig } from './media.js'
+import { decodeEntities } from './markdown.js'
 
 const UA =
   'Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/128.0 Safari/537.36'
@@ -42,7 +43,87 @@ export function youtubeVideoId(url: string): string | null {
 export async function parseVideoUrl(url: string, options: VideoLinkOptions): Promise<ParsedDoc> {
   if (/bilibili\.com|b23\.tv/i.test(url)) return parseBilibili(url, options)
   if (/youtube\.com|youtu\.be/i.test(url)) return parseYouTube(url)
+  if (/xiaohongshu\.com|xhslink\.com/i.test(url)) return parseXiaohongshu(url, options)
+  if (/douyin\.com/i.test(url)) {
+    try {
+      return await parseGenericVideo(url, options)
+    } catch {
+      // 抖音图文（无视频流）回退网页解析
+      const { parseWeb } = await import('./web.js')
+      return parseWeb(url, { fetchHtml: options.fetchHtml })
+    }
+  }
   return parseGenericVideo(url, options)
+}
+
+const XHS_PUNCT_TITLE = /\s*[-—|·]\s*小红书\s*$/
+
+function metaContent(html: string, key: string): string | undefined {
+  const patterns = [
+    new RegExp(`<meta[^>]+property=["']${key}["'][^>]+content=["']([^"']+)["']`, 'i'),
+    new RegExp(`<meta[^>]+content=["']([^"']+)["'][^>]+property=["']${key}["']`, 'i'),
+    new RegExp(`<meta[^>]+name=["']${key}["'][^>]+content=["']([^"']+)["']`, 'i'),
+  ]
+  for (const pattern of patterns) {
+    const match = pattern.exec(html)
+    if (match?.[1]) return decodeOne(match[1])
+  }
+  return undefined
+}
+
+function decodeOne(value: string): string {
+  return decodeEntities(value)
+}
+
+/** 小红书图文笔记：正文在 __INITIAL_STATE__ 的 desc / meta description，图在 imageList。 */
+async function parseXiaohongshu(url: string, options: VideoLinkOptions): Promise<ParsedDoc> {
+  const finalUrl = /xhslink\.com/i.test(url) ? await followRedirect(url) : url
+  const html = options.fetchHtml ? await options.fetchHtml(finalUrl).catch(() => '') : ''
+
+  // 视频笔记：页面里有可下载流就按视频处理
+  if (html && extractMediaUrl(html, finalUrl)) return parseGenericVideo(finalUrl, options)
+
+  let desc: string | undefined
+  const stateMatch = /"desc":"((?:[^"\\]|\\.)*)"/.exec(html || '')
+  if (stateMatch?.[1]) {
+    try {
+      desc = JSON.parse(`"${stateMatch[1]}"`) as string
+    } catch {
+      desc = stateMatch[1]
+    }
+  }
+  desc = (desc || metaContent(html, 'og:description') || metaContent(html, 'description') || '').trim()
+  const images = Array.from(
+    new Set((html || '').match(/https:\/\/[^"'\\]+(?:sns-webpic|sns-image|xhscdn)[^"'\\]*/g) ?? []),
+  ).slice(0, 18)
+
+  if (desc.length < 20) {
+    // 拿不到笔记正文：有渲染源码就直接解析，否则回退网页抓取
+    const { parseRenderedHtml, parseWeb } = await import('./web.js')
+    if (html) {
+      return parseRenderedHtml(html, finalUrl)
+    }
+    return parseWeb(finalUrl, { fetchHtml: options.fetchHtml })
+  }
+
+  const title = (metaContent(html, 'og:title') || metaContent(html, 'title') || '小红书笔记')
+    .replace(XHS_PUNCT_TITLE, '')
+    .trim()
+  const blocks: ParsedDoc['blocks'] = [{ text: desc, modality: 'text' }]
+  if (images.length > 0) {
+    blocks.push({
+      text: `（本笔记含 ${images.length} 张图片：${images.slice(0, 6).join('；')}${images.length > 6 ? '…' : ''}）`,
+      modality: 'text',
+    })
+  }
+  return {
+    kind: 'web',
+    title: title.slice(0, 120),
+    trust: 0.55,
+    blocks,
+    meta: { platform: 'xiaohongshu', url: finalUrl, images, source: 'note-state' },
+    quality: desc.length >= 100 ? 0.8 : 0.55,
+  }
 }
 
 async function parseYouTube(url: string): Promise<ParsedDoc> {

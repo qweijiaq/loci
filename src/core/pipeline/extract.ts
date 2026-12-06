@@ -176,6 +176,50 @@ export async function extractPassage(options: ExtractOptions): Promise<ExtractRe
  * 代码层校验：不通过就整条丢弃。
  * 这是最便宜、最强的一道反幻觉闸门。
  */
+/**
+ * 全角/半角标点归一表：模型常把「，」写成「,」，逐字 indexOf 会误杀真实引用。
+ */
+const PUNCT_MAP: Record<string, string> = {
+  '，': ',', '。': '.', '．': '.', '、': ',', '；': ';', '：': ':',
+  '！': '!', '？': '?', '（': '(', '）': ')', '【': '[', '】': ']',
+  '“': '"', '”': '"', '‘': "'", '’': "'", '《': '<', '》': '>',
+  '—': '-', '–': '-', '…': '...', '　': ' ',
+}
+
+function normalizeChar(ch: string): string | null {
+  if (/\s/.test(ch)) return null
+  const lower = ch.toLowerCase()
+  return PUNCT_MAP[ch] ?? lower
+}
+
+function normalizeWithIndex(text: string): { norm: string; starts: number[] } {
+  let norm = ''
+  const starts: number[] = []
+  for (let i = 0; i < text.length; i++) {
+    const n = normalizeChar(text[i]!)
+    if (n === null) continue
+    norm += n
+    starts.push(i)
+  }
+  return { norm, starts }
+}
+
+/** 在原文中定位 quote：先精确，再按“忽略空白 + 标点归一”匹配并映射回原始偏移。 */
+export function locateQuote(passageText: string, quote: string): { start: number; end: number } | null {
+  const exact = passageText.indexOf(quote)
+  if (exact >= 0) return { start: exact, end: exact + quote.length }
+  const hay = normalizeWithIndex(passageText)
+  const needle = normalizeWithIndex(quote).norm
+  if (!needle) return null
+  const at = hay.norm.indexOf(needle)
+  if (at < 0) return null
+  const start = hay.starts[at] ?? -1
+  const endChar = hay.starts[at + needle.length - 1]
+  const end = endChar === undefined ? start + quote.length : endChar + 1
+  if (start < 0) return null
+  return { start, end }
+}
+
 export function validateClaims(passageText: string, claims: ExtractedClaim[]): ExtractResult {
   const dropped: Record<string, number> = {}
   const kept: ExtractedClaim[] = []
@@ -200,8 +244,8 @@ export function validateClaims(passageText: string, claims: ExtractedClaim[]): E
       drop('quote_length')
       continue
     }
-    const quoteStart = passageText.indexOf(quote)
-    if (quoteStart < 0) {
+    const located = locateQuote(passageText, quote)
+    if (!located) {
       drop('quote_not_found')
       continue
     }
@@ -224,7 +268,7 @@ export function validateClaims(passageText: string, claims: ExtractedClaim[]): E
 
     // 只丢弃没有原文依据的概念，claim 本身保留（模型常输出规范化名或译名）
     const concepts = (claim.concepts ?? []).filter((concept) =>
-      passageText.includes(concept.name),
+      locateQuote(passageText, concept.name) !== null,
     )
 
     const names = new Set(concepts.map((concept) => concept.name))
@@ -247,7 +291,8 @@ export function validateClaims(passageText: string, claims: ExtractedClaim[]): E
 
   // quote 偏移由校验结果回填（这里用非枚举属性传递，避免改 schema）
   for (const claim of kept) {
-    ;(claim as ExtractedClaim & { quoteStart?: number }).quoteStart = passageText.indexOf(claim.quote)
+    const loc = locateQuote(passageText, claim.quote)
+    if (loc) (claim as ExtractedClaim & { quoteStart?: number }).quoteStart = loc.start
   }
 
   return { claims: kept, dropped }

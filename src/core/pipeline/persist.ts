@@ -4,6 +4,7 @@ import { claimFingerprint } from '../util/hash.js'
 import { ulid } from '../util/id.js'
 import { searchText } from '../util/tokenize.js'
 import type { ExtractedClaim } from './extract.js'
+import { locateQuote } from './extract.js'
 
 export interface PersistResult {
   claimsInserted: number
@@ -41,9 +42,10 @@ export function persistClaims(
 
   for (const claim of claims) {
     const fingerprint = claimFingerprint(claim.text)
-    const quoteStart = passageText.indexOf(claim.quote)
-    if (quoteStart < 0) continue
-    const quoteEnd = quoteStart + claim.quote.length
+    const located = locateQuote(passageText, claim.quote)
+    if (!located) continue
+    const quoteStart = located.start
+    const quoteEnd = located.end
 
     const existing = db.get<{ id: string; confidence: number; evidence: string | null }>(
       `SELECT c.id, c.confidence, c.evidence FROM claim c

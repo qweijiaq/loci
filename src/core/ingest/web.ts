@@ -9,6 +9,31 @@ import { UnsupportedInputError } from './types.js'
 const UA =
   'Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/128.0 Safari/537.36'
 
+/** 直接解析已渲染好的 HTML（供小红书等已拿到渲染源码的场景复用，不再重复抓取）。 */
+export async function parseRenderedHtml(html: string, url: string): Promise<ParsedDoc> {
+  let parsed: URL
+  try {
+    parsed = new URL(url)
+  } catch {
+    throw new UnsupportedInputError('URL 格式不正确')
+  }
+  const extracted = await extract(html, parsed.toString())
+  if (extracted.text.length < 120) {
+    throw new UnsupportedInputError(
+      '正文太短，可能是需要登录或完全由脚本渲染的页面。可以把内容复制成文本再导入。',
+    )
+  }
+  return {
+    kind: 'web',
+    title: extracted.title || parsed.hostname,
+    author: extracted.byline,
+    trust: 0.7,
+    blocks: [{ text: extracted.text, modality: 'text' }],
+    meta: { url: parsed.toString(), site: parsed.hostname },
+    quality: 1,
+  }
+}
+
 export async function parseWeb(
   url: string,
   options: { fetchHtml?: (url: string) => Promise<string> } = {},
@@ -34,7 +59,32 @@ export async function parseWeb(
   })
 
   if (response && !response.ok) {
-    throw new UnsupportedInputError(`抓取失败：HTTP ${response.status}`)
+    const status = response.status
+    // 403/418/429/451/5xx 常是反爬或临时故障——带登录态的渲染还有一救
+    const retryable = status === 403 || status === 418 || status === 429 || status === 451 || status >= 500
+    if (!retryable || !options.fetchHtml) {
+      throw new UnsupportedInputError(`抓取失败：HTTP ${status}`)
+    }
+    let rendered = ''
+    try {
+      rendered = await options.fetchHtml(parsed.toString())
+    } catch {
+      /* 渲染也失败就报原始状态码 */
+    }
+    if (!rendered) throw new UnsupportedInputError(`抓取失败：HTTP ${status}`)
+    const renderedDoc = await extract(rendered, parsed.toString())
+    if (renderedDoc.text.length < 120) {
+      throw new UnsupportedInputError(`抓取被拒绝（HTTP ${status}），页面渲染也没拿到正文，可能需要先在该浏览器里登录`)
+    }
+    return {
+      kind: 'web',
+      title: renderedDoc.title || parsed.hostname,
+      author: renderedDoc.byline,
+      trust: 0.7,
+      blocks: [{ text: renderedDoc.text, modality: 'text' }],
+      meta: { url: parsed.toString(), site: parsed.hostname },
+      quality: 1,
+    }
   }
 
   // PDF 链接：下载后走 PDF 解析

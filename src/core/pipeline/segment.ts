@@ -105,7 +105,7 @@ function sectionPathAt(headings: Heading[], offset: number): string[] {
 }
 
 function chunkBlock(block: Block, baseOffset: number): Span[] {
-  const sentences = splitSentences(block.text, baseOffset)
+  const sentences = sentencesGuarded(block.text, baseOffset)
   const spans: Span[] = []
   let buffer: Span[] = []
 
@@ -153,9 +153,59 @@ function chunkBlock(block: Block, baseOffset: number): Span[] {
   return spans
 }
 
-/** 按句末标点切分，返回带绝对偏移的句子。 */
-export function splitSentences(text: string, baseOffset = 0): Span[] {
+/** 代码围栏与连续表格行：内部不按句子切，整块作为一个 span。 */
+function protectedRegions(text: string): Array<[number, number]> {
+  const regions: Array<[number, number]> = []
+  const lines = text.split('\n')
+  let offset = 0
+  let fenceStart: number | null = null
+  let tableStart: number | null = null
+  for (const line of lines) {
+    const lineEnd = offset + line.length
+    const fence = /^\s*(```|~~~)/.test(line)
+    const table = /^\s*\|/.test(line)
+    if (fence) {
+      if (tableStart !== null) {
+        regions.push([tableStart, offset])
+        tableStart = null
+      }
+      if (fenceStart === null) fenceStart = offset
+      else {
+        regions.push([fenceStart, lineEnd])
+        fenceStart = null
+      }
+    } else if (fenceStart === null) {
+      if (table) {
+        if (tableStart === null) tableStart = offset
+      } else if (tableStart !== null) {
+        regions.push([tableStart, offset])
+        tableStart = null
+      }
+    }
+    offset = lineEnd + 1
+  }
+  if (fenceStart !== null) regions.push([fenceStart, text.length])
+  if (tableStart !== null) regions.push([tableStart, text.length])
+  return regions
+}
+
+function sentencesGuarded(text: string, baseOffset: number): Span[] {
+  const regions = protectedRegions(text)
+  if (regions.length === 0) return splitSentences(text, baseOffset)
   const spans: Span[] = []
+  let cursor = 0
+  for (const [start, end] of regions) {
+    if (start > cursor) spans.push(...splitSentences(text.slice(cursor, start), baseOffset + cursor))
+    const chunk = text.slice(Math.max(start, cursor), end)
+    if (chunk.trim()) spans.push({ text: chunk, start: baseOffset + start, end: baseOffset + end })
+    cursor = Math.max(cursor, end)
+  }
+  if (cursor < text.length) spans.push(...splitSentences(text.slice(cursor), baseOffset + cursor))
+  return spans
+}
+
+/** 按句末标点切分，返回带绝对偏移的句子。 */
+export function splitSentences(text: string, baseOffset = 0): Span[] {  const spans: Span[] = []
   let start = 0
   const push = (end: number) => {
     if (end <= start) return
