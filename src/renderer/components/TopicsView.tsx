@@ -224,13 +224,16 @@ export function TopicsView({
       (topic) => topic.sourceCount >= 2,
     )
     return (overview?.topics ?? [])
-      .filter(
-        (topic) =>
-          (!hasCrossSource || topic.sourceCount >= 2) &&
-          (!trimmed ||
-            topic.name.toLowerCase().includes(trimmed) ||
-            (topic.type ?? '').toLowerCase().includes(trimmed)),
-      )
+      .filter((topic) => {
+        const matchesQuery =
+          !trimmed ||
+          topic.name.toLowerCase().includes(trimmed) ||
+          (topic.type ?? '').toLowerCase().includes(trimmed)
+        if (!matchesQuery) return false
+        // 只在「没在搜索」且存在跨篇主题时收起单篇主题；搜索时单篇也要能命中
+        if (!trimmed && hasCrossSource && topic.sourceCount < 2) return false
+        return true
+      })
       .sort(
         (a, b) =>
           b.sourceCount - a.sourceCount ||
@@ -391,10 +394,17 @@ export function TopicsView({
           />
         )
       ) : graphOpen ? (
-        graphLoading || !graph ? (
+        graphLoading ? (
           <div className="panel topic-loading">正在整理主题关系…</div>
-        ) : (
+        ) : graph ? (
           <TopicGraphView graph={graph} onSelect={setSelectedId} />
+        ) : (
+          <div className="panel topic-loading">
+            <div>主题关系没能加载。</div>
+            <button className="btn btn-small" onClick={() => setGraphOpen(false)}>
+              返回列表
+            </button>
+          </div>
         )
       ) : loading ? (
         <div className="panel topic-loading">正在归纳主题…</div>

@@ -1486,13 +1486,28 @@ export async function ingestResearchCandidate(
 }
 
 /** 关键词结果打底，再用问句向量补上同义表达；没有向量时自动退回关键词。 */
+// 查询向量缓存：来回改关键字时避免重复 embedding 调用（上限 200 条）
+const queryVectorCache = new Map<string, Float32Array | null>()
+function cacheQueryVector(key: string, value: Float32Array | null): void {
+  if (queryVectorCache.size >= 200) {
+    const oldest = queryVectorCache.keys().next().value
+    if (oldest !== undefined) queryVectorCache.delete(oldest)
+  }
+  queryVectorCache.set(key, value)
+}
+
 export async function searchInboxWithSemantic(query: string, limit = 100): Promise<InboxItem[]> {
   const keyword = searchInbox(db, query, limit)
   // 纯关键词已经够用时不再花一次 embedding 调用。
   if (keyword.length >= 6 || query.trim().length < 2) return keyword
   try {
-    const context = modelContext()
-    const vector = await embedQuery(context.runtime, query)
+    const cacheKey = query.trim().toLowerCase()
+    let vector = queryVectorCache.get(cacheKey)
+    if (vector === undefined) {
+      const context = modelContext()
+      vector = await embedQuery(context.runtime, query)
+      cacheQueryVector(cacheKey, vector)
+    }
     if (!vector) return keyword
     const semantic = semanticSourceMatches(db, vector, Math.min(limit, 8))
     return mergeSemanticSources(db, keyword, semantic, limit)
