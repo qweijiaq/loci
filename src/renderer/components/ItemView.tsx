@@ -13,7 +13,7 @@ import type {
 } from '../../shared/models.js'
 import { ArticleMarkdown } from './ArticleMarkdown.js'
 import { TextArea, TextField } from './controls.js'
-import { EvidenceDrawer, Metric } from './ui.js'
+import { EvidenceDrawer } from './ui.js'
 import { KIND_LABELS, STATUS_LABELS, readError, relativeTime } from '../lib.js'
 
 
@@ -842,10 +842,9 @@ export function ItemView({
       {item && (
         <>
           {viewMode === 'digest' && (
-            <div className="metrics item-metrics">
-              <Metric value={readingMinutes ?? '—'} label="分钟读完" />
-              <Metric value={detail?.claims.length ?? 0} label="条原文依据" />
-              <Metric value={detail?.passages.length ?? 0} label="段原文" />
+            <div className="item-digest-meta">
+              全文约 {readingMinutes ?? '—'} 分钟 · {detail?.passages.length ?? 0} 段原文 ·{' '}
+              {detail?.claims.length ?? 0} 条依据
             </div>
           )}
 

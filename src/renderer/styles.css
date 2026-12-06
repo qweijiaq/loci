@@ -1743,6 +1743,9 @@ mark {
 
 .item-view {
   padding-bottom: 30px;
+  /* 中文正文舒适行长：比通用 900px 更窄，减少长行疲劳与右侧大片留白 */
+  max-width: 760px;
+  margin: 0 auto;
 }
 
 .item-head {
@@ -1874,16 +1877,17 @@ mark {
 .digest-list {
   display: flex;
   flex-direction: column;
-  gap: 10px;
+  gap: 8px;
   margin: 0;
   padding: 0;
   list-style: none;
 }
 
 .digest-item {
-  padding: 12px 14px;
+  padding: 10px 13px;
   border: 1px solid var(--line-soft);
-  border-radius: 11px;
+  border-left: 2px solid color-mix(in srgb, var(--accent) 45%, transparent);
+  border-radius: 9px;
   background: var(--panel);
 }
 
