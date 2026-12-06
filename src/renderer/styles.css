@@ -6517,3 +6517,54 @@ mark {
   font-size: 13px;
   line-height: 1.7;
 }
+
+/* 我的想法：判断时间线 */
+.thoughts-list {
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+}
+.thought-card {
+  padding: 16px 18px;
+}
+.thought-text {
+  color: var(--text);
+  font-size: 15px;
+  line-height: 1.75;
+}
+.thought-prev {
+  margin-top: 8px;
+  padding: 8px 10px;
+  border-radius: 8px;
+  background: var(--panel-2);
+  color: var(--dim);
+  font-size: 12.5px;
+  line-height: 1.6;
+  text-decoration: line-through;
+  text-decoration-color: color-mix(in srgb, var(--dim) 50%, transparent);
+}
+.thought-foot {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  margin-top: 12px;
+}
+.thought-source {
+  border: 0;
+  background: none;
+  padding: 0;
+  color: var(--accent);
+  font-size: 13px;
+  cursor: pointer;
+}
+.thought-date {
+  color: var(--dim);
+  font-size: 12px;
+  margin-right: auto;
+}
+.thoughts-empty {
+  padding: 24px;
+  color: var(--muted);
+  font-size: 13.5px;
+  line-height: 1.8;
+}

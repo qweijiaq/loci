@@ -9,6 +9,14 @@ export interface Judgment {
   supersededBy: string | null
 }
 
+export interface JudgmentTimelineItem {
+  sourceId: string
+  sourceTitle: string
+  judgment: Judgment
+  /** 被当前判断取代的上一版文本（用于「你从 A 变成了 B」） */
+  previousText: string | null
+}
+
 interface JudgmentRow {
   id: string
   text: string
@@ -73,4 +81,38 @@ export function saveJudgment(db: Db, sourceId: string, text: string): Judgment |
     }
     return { id, text: trimmed, writtenAt: now, clearedAt: null, supersededBy: null }
   })
+}
+
+/** 跨来源的判断时间线：每篇当前生效的判断，最新在前，带上一版文本。 */
+export function judgmentTimeline(db: Db, limit = 60): JudgmentTimelineItem[] {
+  const rows = db.all<{
+    id: string
+    source_id: string
+    text: string
+    written_at: number
+    title: string | null
+    title_zh: string | null
+    prev_text: string | null
+  }>(
+    `SELECT j.id, j.source_id, j.text, j.written_at, s.title, s.title_zh,
+            (SELECT pj.text FROM judgment pj WHERE pj.superseded_by = j.id) AS prev_text
+     FROM judgment j
+     JOIN source s ON s.id = j.source_id
+     WHERE j.superseded_by IS NULL AND j.cleared_at IS NULL AND s.removed_at IS NULL
+     ORDER BY j.written_at DESC, j.rowid DESC
+     LIMIT ?`,
+    limit,
+  )
+  return rows.map((row) => ({
+    sourceId: row.source_id,
+    sourceTitle: row.title_zh?.trim() || row.title?.trim() || '未命名',
+    judgment: {
+      id: row.id,
+      text: row.text,
+      writtenAt: row.written_at,
+      clearedAt: null,
+      supersededBy: null,
+    },
+    previousText: row.prev_text,
+  }))
 }

@@ -279,6 +279,14 @@ export interface Judgment {
   supersededBy: string | null
 }
 
+/** 想法时间线里的一条：某篇资料当前生效的判断 + 被取代的上一版 */
+export interface JudgmentTimelineItem {
+  sourceId: string
+  sourceTitle: string
+  judgment: Judgment
+  previousText: string | null
+}
+
 export interface NoteSummary {  id: string
   title: string
   body: string

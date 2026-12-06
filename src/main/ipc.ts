@@ -26,7 +26,12 @@ import {
 } from '../core/ai/models.js'
 import { deleteSource } from '../core/db/delete-source.js'
 import { getFeedback, saveFeedback } from '../core/query/feedback.js'
-import { currentJudgment, judgmentHistory, saveJudgment } from '../core/query/judgments.js'
+import {
+  currentJudgment,
+  judgmentHistory,
+  judgmentTimeline,
+  saveJudgment,
+} from '../core/query/judgments.js'
 import { detectContradictions, sourceLinks } from '../core/query/links.js'
 import { ingest } from '../core/pipeline/ingest.js'
 import { cleanRawArticle } from '../core/ingest/clean.js'
@@ -700,6 +705,7 @@ export function registerMainIpc(): void {
     saveJudgment(db, sourceId, text),
   )
   ipcMain.handle(IPC.judgments, (_event, sourceId: string) => judgmentHistory(db, sourceId))
+  ipcMain.handle(IPC.judgmentTimeline, () => judgmentTimeline(db))
   ipcMain.handle(IPC.sourceLinks, (_event, sourceId: string) => sourceLinks(db, sourceId))
   ipcMain.handle(
     IPC.saveReadingState,

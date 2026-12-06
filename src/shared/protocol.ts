@@ -21,6 +21,7 @@ import type {
   InboxItem,
   ItemDetail,
   Judgment,
+  JudgmentTimelineItem,
   SourceLinkView,
   TopicMergeSuggestion,
   ResearchAddedSource,
@@ -384,6 +385,7 @@ export interface KgApi {
   ): Promise<number | null>
   saveJudgment(sourceId: string, text: string): Promise<Judgment | null>
   judgments(sourceId: string): Promise<Judgment[]>
+  judgmentTimeline(): Promise<JudgmentTimelineItem[]>
   sourceLinks(sourceId: string): Promise<SourceLinkView[]>
   translatePassages(passageIds: string[]): Promise<{
     translations: Array<{ passageId: string; text: string }>
@@ -489,6 +491,7 @@ export const IPC = {
   saveJudgment: 'kg:save-judgment',
   sourceLinks: 'kg:source-links',
   judgments: 'kg:judgments',
+  judgmentTimeline: 'kg:judgment-timeline',
   feedback: 'kg:feedback',
   previewCollectionImport: 'kg:preview-collection-import',
   runCollectionImport: 'kg:run-collection-import',
