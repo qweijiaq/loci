@@ -101,6 +101,8 @@ export function TodayView({
   const continueReading = overview?.continueReading ?? []
   const weekly = overview?.weekly ?? null
   const empty = overview !== null && readings.length === 0
+  const libraryEmpty = overview !== null && (overview.totalSources ?? 0) === 0
+  const encounter = overview?.encounter ?? null
 
   return (
     <div className="main-inner today-view">
@@ -151,6 +153,37 @@ export function TodayView({
               setNotice(message)
             }}
           />
+          {libraryEmpty ? (
+            <div className="panel today-day0">
+              <div className="today-day0-kicker">这是你会慢慢长出来的样子</div>
+              <div className="today-day0-lead">
+                先存点东西——一个链接、一段摘抄、一句突然想到的话都行。存完不用管，
+                它们会自己长成脉络、连上旧想法。
+              </div>
+              <div className="today-day0-sample">
+                <div className="today-day0-sample-label">举个例子，一条脉络长这样</div>
+                <div className="today-day0-sample-thread">
+                  团队一扩张新人就卡住——问题不在文档不够，而在交接的是步骤而不是判断标准。
+                </div>
+                <div className="today-day0-sample-points">
+                  <span>要点 · 先交接"什么算做对了"</span>
+                  <span>要点 · 让新人复述判断，而非流程</span>
+                </div>
+                <div className="today-day0-sample-note">我暂时认为：标准比步骤更值得写下来。</div>
+              </div>
+            </div>
+          ) : encounter ? (
+            <button
+              className="panel today-encounter"
+              onClick={() => onOpenItem(encounter.sourceId)}
+            >
+              <div className="today-encounter-kicker">
+                你 {encounter.ageDays} 天前存过这个
+              </div>
+              <div className="today-encounter-title">{encounter.title}</div>
+              <div className="today-encounter-tldr">{encounter.tldr}</div>
+            </button>
+          ) : null}
           {empty ? (
             <div className="panel today-empty-hero">
               <div className="today-empty-kicker">今天没有新的推荐</div>

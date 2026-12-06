@@ -143,3 +143,64 @@ describe('dailyReadings', () => {
     expect(overview.weekly.takeaways.length).toBeGreaterThan(0)
   })
 })
+
+function addAgedSource(id: string, title: string, tldr: string, ageDays: number): void {
+  const stamp = Date.now() - ageDays * 24 * 60 * 60 * 1000
+  db.run(
+    `INSERT INTO source (id, uri, kind, title, fetched_at, content_hash, raw_path, created_at, status, digest)
+     VALUES (?, ?, 'web', ?, ?, ?, ?, ?, 'ready', ?)`,
+    id,
+    `https://example.com/${id}`,
+    title,
+    stamp,
+    `h-${id}`,
+    `/tmp/${id}`,
+    stamp,
+    JSON.stringify({
+      tldr,
+      learnings: [],
+      facts: [],
+      opinions: [],
+      limitations: [],
+      worthReading: 'summary_only',
+      readingMinutes: 5,
+      suggestedQuestions: [],
+    }),
+  )
+}
+
+describe('todayOverview encounter + totalSources', () => {
+  it('reports totalSources excluding removed ones', () => {
+    addAgedSource('a', '旧文 A', 'A 的一句话脉络。', 60)
+    addAgedSource('b', '旧文 B', 'B 的一句话脉络。', 45)
+    db.run(
+      `INSERT INTO source (id, uri, kind, title, fetched_at, content_hash, raw_path, created_at, status, removed_at)
+       VALUES ('gone','u','web','删掉的',?,?,?,?,'ready',?)`,
+      Date.now(), 'h', '/tmp/gone', Date.now(), Date.now(),
+    )
+    const overview = todayOverview(db)
+    expect(overview.totalSources).toBe(2)
+  })
+
+  it('surfaces an encounter from a source older than 30 days', () => {
+    addAgedSource('recent', '刚存的', '太新，不该被偶遇。', 5)
+    addAgedSource('old', '很久以前', '这条应该被偶遇。', 90)
+    const overview = todayOverview(db)
+    expect(overview.encounter).not.toBeNull()
+    expect(overview.encounter?.sourceId).toBe('old')
+    expect(overview.encounter?.ageDays).toBeGreaterThanOrEqual(30)
+  })
+
+  it('has no encounter when nothing is older than 30 days', () => {
+    addAgedSource('fresh', '新的', '都还新。', 3)
+    expect(todayOverview(db).encounter).toBeNull()
+  })
+
+  it('encounter is stable within the same day', () => {
+    addAgedSource('x', 'X', 'X 的脉络。', 40)
+    addAgedSource('y', 'Y', 'Y 的脉络。', 50)
+    const first = todayOverview(db).encounter
+    const second = todayOverview(db).encounter
+    expect(first?.sourceId).toBe(second?.sourceId)
+  })
+})

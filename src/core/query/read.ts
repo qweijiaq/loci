@@ -899,10 +899,50 @@ export function todayOverview(db: Db, offset = 0): TodayOverview {
     .slice(0, 3)
     .map(buildOne)
 
+  const totalSources =
+    db.get<{ n: number }>('SELECT COUNT(*) n FROM source WHERE removed_at IS NULL')?.n ?? 0
+
+  let encounter: TodayOverview['encounter'] = null
+  const old = db.all<{
+    id: string
+    title: string | null
+    title_zh: string | null
+    digest: string
+    fetched_at: number
+  }>(
+    `SELECT id, title, title_zh, digest, fetched_at FROM source
+     WHERE removed_at IS NULL AND status = 'ready' AND digest IS NOT NULL
+       AND fetched_at < ?
+     ORDER BY fetched_at DESC
+     LIMIT 200`,
+    now - 30 * 24 * 60 * 60 * 1000,
+  )
+  if (old.length > 0) {
+    // 按“天”做种子：同一天内稳定，隔天换一条，避免每次渲染抖动
+    const daySeed = Math.floor(now / 86_400_000)
+    const pick = old[daySeed % old.length]!
+    let tldr = ''
+    try {
+      tldr = (JSON.parse(pick.digest) as { tldr?: string }).tldr ?? ''
+    } catch {
+      /* 导读坏了就不展示 */
+    }
+    if (tldr) {
+      encounter = {
+        sourceId: pick.id,
+        title: pick.title_zh?.trim() || pick.title?.trim() || '很久以前存的一篇',
+        tldr,
+        ageDays: Math.max(1, Math.floor((now - pick.fetched_at) / 86_400_000)),
+      }
+    }
+  }
+
   return {
     readings,
     continueReading,
     weekly: weeklyOverview(db, now),
+    totalSources,
+    encounter,
   }
 }
 

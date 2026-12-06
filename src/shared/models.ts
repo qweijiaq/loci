@@ -392,6 +392,15 @@ export interface TodayOverview {
   readings: DailyReading[]
   continueReading: DailyReading[]
   weekly: WeeklyOverview
+  /** 库内未删除的资料总数，用于区分「空库」与「今天没新推荐」 */
+  totalSources: number
+  /** 每日一见：随机重逢一条 30 天前的旧内容，零压力、无按钮要求 */
+  encounter?: {
+    sourceId: string
+    title: string
+    tldr: string
+    ageDays: number
+  } | null
 }
 
 export interface CollectionImportItem {
