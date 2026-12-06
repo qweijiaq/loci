@@ -725,6 +725,22 @@ export function registerMainIpc(): void {
   ipcMain.handle(IPC.judgments, (_event, sourceId: string) => judgmentHistory(db, sourceId))
   ipcMain.handle(IPC.judgmentTimeline, () => judgmentTimeline(db))
   ipcMain.handle(IPC.sourceLinks, (_event, sourceId: string) => sourceLinks(db, sourceId))
+  ipcMain.handle(IPC.generateWeeklyBrief, async () => {
+    const context = modelContext()
+    if (context.demoMode || !hasUsableConnection(context.runtime)) {
+      return { ok: false, message: '生成周报需要可用的模型连接' }
+    }
+    try {
+      const brief = await runWeeklyBrief(db, {
+        runtime: context.runtime,
+        modelRef: context.strongModel,
+      })
+      if (!brief) return { ok: false, message: '最近 7 天没有可回顾的内容' }
+      return { ok: true, title: brief.title, markdown: brief.markdown }
+    } catch (error) {
+      return { ok: false, message: error instanceof Error ? error.message : String(error) }
+    }
+  })
   ipcMain.handle(
     IPC.saveReadingState,
     (

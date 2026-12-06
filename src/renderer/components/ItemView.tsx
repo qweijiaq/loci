@@ -1437,6 +1437,8 @@ function JudgmentSection({ sourceId }: { sourceId: string }) {
   const [draft, setDraft] = useState('')
   const [showHistory, setShowHistory] = useState(false)
   const [busy, setBusy] = useState(false)
+  const [saveErr, setSaveErr] = useState('')
+  const [confirmClear, setConfirmClear] = useState(false)
 
   useEffect(() => {
     let cancelled = false
@@ -1458,14 +1460,16 @@ function JudgmentSection({ sourceId }: { sourceId: string }) {
 
   async function save(text: string) {
     setBusy(true)
+    setSaveErr('')
     try {
-      const list = await window.kg.saveJudgment(sourceId, text)
-      void list
+      await window.kg.saveJudgment(sourceId, text)
       setHistory(await window.kg.judgments(sourceId))
       setEditing(false)
       setDraft('')
-    } catch {
-      /* 保存失败保持草稿，不丢用户写的内容 */
+      setConfirmClear(false)
+    } catch (err) {
+      // 保存失败保留草稿，不丢用户写的内容，但要把原因说出来
+      setSaveErr(err instanceof Error ? err.message : String(err))
     } finally {
       setBusy(false)
     }
@@ -1487,10 +1491,23 @@ function JudgmentSection({ sourceId }: { sourceId: string }) {
             >
               改一改
             </button>
-            <button className="btn btn-small btn-ghost" disabled={busy} onClick={() => void save('')}>
-              先清空
-            </button>
+            {confirmClear ? (
+              <>
+                <span className="hint">把这句判断从脉络里移走？（历史仍保留）</span>
+                <button className="btn btn-small btn-danger" disabled={busy} onClick={() => void save('')}>
+                  确认移走
+                </button>
+                <button className="btn btn-small btn-ghost" onClick={() => setConfirmClear(false)}>
+                  取消
+                </button>
+              </>
+            ) : (
+              <button className="btn btn-small btn-ghost" disabled={busy} onClick={() => setConfirmClear(true)}>
+                先清空
+              </button>
+            )}
           </div>
+          {saveErr && <div className="error judgment-error">{saveErr}</div>}
         </>
       )}
       {!current && !editing && (
@@ -1521,10 +1538,10 @@ function JudgmentSection({ sourceId }: { sourceId: string }) {
           </div>
         </div>
       )}
-      {pastVersions.length > 1 && (
+      {history.length > 1 && (
         <div className="judgment-history">
           <button className="btn btn-small btn-ghost" onClick={() => setShowHistory((v) => !v)}>
-            {showHistory ? '收起想法变化' : `想法变过 ${pastVersions.length - (current ? 0 : 1)} 次`}
+            {showHistory ? '收起想法变化' : `想法变过 ${history.length - 1} 次`}
           </button>
           {showHistory && (
             <ul className="judgment-history-list">

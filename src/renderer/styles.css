@@ -6568,3 +6568,11 @@ mark {
   font-size: 13.5px;
   line-height: 1.8;
 }
+
+.weekly-brief {
+  margin-top: 16px;
+  padding: 16px 18px;
+}
+.judgment-error {
+  margin-top: 8px;
+}

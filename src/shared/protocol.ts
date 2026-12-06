@@ -407,6 +407,12 @@ export interface KgApi {
   ): Promise<number>
   onResearchEvent(callback: (event: ResearchEvent) => void): () => void
   onDiscoveryChanged(callback: () => void): () => void
+  generateWeeklyBrief(): Promise<{
+    ok: boolean
+    title?: string
+    markdown?: string
+    message?: string
+  }>
   discoveryOverview(): Promise<DiscoveryOverview>
   runDiscovery(): Promise<{ started: boolean; message?: string }>
   ingestDiscoveryCandidate(
@@ -510,6 +516,7 @@ export const IPC = {
   ignoreDiscoveryCandidate: 'kg:ignore-discovery-candidate',
   startResearch: 'kg:start-research',
   researchEvent: 'kg:research-event',
+  generateWeeklyBrief: 'kg:generate-weekly-brief',
   discoveryChanged: 'kg:discovery-changed',
   topicOverview: 'kg:topic-overview',
   topicGraph: 'kg:topic-graph',

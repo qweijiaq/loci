@@ -1,6 +1,7 @@
 import { useEffect, useState } from 'react'
 
 import type { WeeklyOverview } from '../../shared/models.js'
+import { MarkdownAnswer } from './Markdown.js'
 
 function dayLabel(timestamp: number): string {
   return new Date(timestamp).toLocaleDateString('zh-CN', {
@@ -24,6 +25,26 @@ export function WeeklyView({
 }) {
   const [weekly, setWeekly] = useState<WeeklyOverview | null>(null)
   const [error, setError] = useState('')
+  const [brief, setBrief] = useState<{ title: string; markdown: string } | null>(null)
+  const [briefBusy, setBriefBusy] = useState(false)
+  const [briefMsg, setBriefMsg] = useState('')
+
+  async function generateBrief() {
+    setBriefBusy(true)
+    setBriefMsg('')
+    try {
+      const result = await window.kg.generateWeeklyBrief()
+      if (result.ok && result.markdown && result.title) {
+        setBrief({ title: result.title, markdown: result.markdown })
+      } else {
+        setBriefMsg(result.message ?? '这次没有生成成功')
+      }
+    } catch (err) {
+      setBriefMsg(err instanceof Error ? err.message : String(err))
+    } finally {
+      setBriefBusy(false)
+    }
+  }
 
   useEffect(() => {
     let cancelled = false
@@ -172,6 +193,13 @@ export function WeeklyView({
 
           <div className="weekly-actions">
             <button
+              className="btn btn-small"
+              disabled={briefBusy || weekly.sourceIds.length === 0}
+              onClick={() => void generateBrief()}
+            >
+              {briefBusy ? '正在生成…' : '现在生成周报'}
+            </button>
+            <button
               className="btn btn-primary"
               disabled={weekly.sourceIds.length === 0}
               onClick={() => onWriteArticle(weekly.sourceIds)}
@@ -182,6 +210,15 @@ export function WeeklyView({
               需要产出时再用；平时看完这一页就够了。
             </span>
           </div>
+
+          {briefMsg && <div className="error">{briefMsg}</div>}
+
+          {brief && (
+            <section className="panel weekly-brief">
+              <div className="section-label">{brief.title}</div>
+              <MarkdownAnswer text={brief.markdown} claims={[]} onCite={() => {}} />
+            </section>
+          )}
         </>
       )}
     </div>

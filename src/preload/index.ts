@@ -127,6 +127,7 @@ const api: KgApi = {
     ipcRenderer.on(IPC.discoveryChanged, listener)
     return () => ipcRenderer.removeListener(IPC.discoveryChanged, listener)
   },
+  generateWeeklyBrief: () => invoke(IPC.generateWeeklyBrief),
   topicOverview: () => invoke(IPC.topicOverview),
   topicGraph: () => invoke(IPC.topicGraph),
   topicMergeSuggestions: () => invoke(IPC.topicMergeSuggestions),
