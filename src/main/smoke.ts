@@ -670,14 +670,6 @@ async function runUiSmoke(): Promise<void> {
       Boolean(topicInput && 'value' in topicInput && String(topicInput.value).includes(firstTopicName))
     localStorage.removeItem('kg.writePreview')
 
-    // 发现页：即使还没运行过，也应能打开并显示空状态。
-    await openLibraryTab('发现')
-    await sleep(600)
-    const discoveryView = Boolean(document.querySelector('.discovery-view'))
-    const discoveryStatus = Boolean(document.querySelector('.discovery-status'))
-    const discoveryEmpty = (document.querySelector('.discovery-view')?.textContent ?? '').includes(
-      '还没有发现记录',
-    )
     settingsNav?.click()
     await sleep(700)
     const feedDiscoveryButton = [...document.querySelectorAll('button')].some(
@@ -760,9 +752,6 @@ async function runUiSmoke(): Promise<void> {
       topicsAfterMerge,
       topicWriteLaunched,
       topicWritePrefilled,
-      discoveryView,
-      discoveryStatus,
-      discoveryEmpty,
       feedDiscoveryButton,
       translateToggle,
       similarSourcesButton,
@@ -838,9 +827,6 @@ async function runUiSmoke(): Promise<void> {
     topicsAfterMerge: number
     topicWriteLaunched: boolean
     topicWritePrefilled: boolean
-    discoveryView: boolean
-    discoveryStatus: boolean
-    discoveryEmpty: boolean
     feedDiscoveryButton: boolean
     translateToggle: boolean
     similarSourcesButton: boolean
@@ -909,9 +895,6 @@ async function runUiSmoke(): Promise<void> {
       state.topicsAfterMerge < state.topicCards &&
       state.topicWriteLaunched &&
       state.topicWritePrefilled &&
-      state.discoveryView &&
-      state.discoveryStatus &&
-      state.discoveryEmpty &&
       state.feedDiscoveryButton &&
       state.translateToggle &&
       state.similarSourcesButton &&

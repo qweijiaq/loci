@@ -34,7 +34,7 @@ export function TodayView({
   onOpenThread: (id: string) => void
   onOpenThreads: () => void
   onOpenNote: (id: string) => void
-  onOpenLibrary: (mode: 'list' | 'topics' | 'discover') => void
+  onOpenLibrary: (mode: 'list' | 'topics') => void
   onOpenWeekly: () => void
   onChanged: () => void
 }) {
@@ -332,9 +332,6 @@ export function TodayView({
           )}
 
           <div className="today-footer-links">
-            <button className="today-link" onClick={() => onOpenLibrary('discover')}>
-              AI 发现（选读）
-            </button>
             <button className="today-link" onClick={() => onOpenLibrary('topics')}>
               浏览主题
             </button>

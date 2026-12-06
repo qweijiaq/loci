@@ -72,7 +72,6 @@ import {
   setMainWindow,
   setQueuePaused,
   startBackupScheduler,
-  startDiscoveryScheduler,
   startExtractiveRepair,
   startLegacyUpgrade,
   startTranslationScheduler,
@@ -323,7 +322,6 @@ app.whenReady().then(async () => {
   purgeExpiredDeleted(db)
   startWeeklyScheduler()
   startBackupScheduler()
-  startDiscoveryScheduler()
   startTranslationScheduler()
   void embedMissingClaims(db, getRuntime()).catch(() => {})
   void restartCaptureServer()

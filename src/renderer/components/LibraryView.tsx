@@ -1,9 +1,8 @@
 import type { AskScope } from '../../shared/models.js'
-import { DiscoveryView } from './DiscoveryView.js'
 import { InboxView } from './InboxView.js'
 import { TopicsView } from './TopicsView.js'
 
-export type LibraryMode = 'list' | 'topics' | 'discover'
+export type LibraryMode = 'list' | 'topics'
 
 const MODES: Array<{ value: LibraryMode; label: string }> = [
   { value: 'list', label: '列表' },
@@ -42,29 +41,12 @@ export function LibraryView({
           {item.label}
         </button>
       ))}
-      <button
-        className={mode === 'discover' ? 'active ghost-tab' : 'ghost-tab'}
-        onClick={() => onMode('discover')}
-        title="AI 自己找资料的这一页，收在这里；平时不必打开"
-      >
-        AI 发现
-      </button>
     </div>
   )
 
   return (
     <div className="library-view">
-      {mode === 'list' ? (
-        <InboxView
-          refreshKey={refreshKey}
-          onOpenItem={onOpenItem}
-          onOpenSettings={onOpenSettings}
-          onAsk={onAsk}
-          onAskCompare={onAskCompare}
-          onAskWrite={onAskWrite}
-          modeSwitch={modeSwitch}
-        />
-      ) : mode === 'topics' ? (
+      {mode === 'topics' ? (
         <TopicsView
           refreshKey={refreshKey}
           onOpenItem={onOpenItem}
@@ -72,10 +54,13 @@ export function LibraryView({
           modeSwitch={modeSwitch}
         />
       ) : (
-        <DiscoveryView
+        <InboxView
           refreshKey={refreshKey}
           onOpenItem={onOpenItem}
           onOpenSettings={onOpenSettings}
+          onAsk={onAsk}
+          onAskCompare={onAskCompare}
+          onAskWrite={onAskWrite}
           modeSwitch={modeSwitch}
         />
       )}

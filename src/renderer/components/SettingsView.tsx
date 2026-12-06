@@ -70,7 +70,6 @@ export function SettingsView({
   const [weeklyHour, setWeeklyHour] = useState(9)
   const [weeklyExport, setWeeklyExport] = useState<'none' | 'docx' | 'pdf' | 'both'>('none')
   const [lastWeeklyBriefAt, setLastWeeklyBriefAt] = useState<number | null>(null)
-  const [discoveryEnabled, setDiscoveryEnabled] = useState(false)
   const [autoResearch, setAutoResearch] = useState(false)
   const [preferChinese, setPreferChinese] = useState(true)
   const [discoveryCategories, setDiscoveryCategories] = useState<string[]>([
@@ -80,9 +79,6 @@ export function SettingsView({
   ])
   const [discoveryTags, setDiscoveryTags] = useState<string[]>([])
   const [tagInput, setTagInput] = useState('')
-  const [discoveryHour, setDiscoveryHour] = useState(9)
-  const [discoveryLimit, setDiscoveryLimit] = useState(2)
-  const [lastDiscoveryAt, setLastDiscoveryAt] = useState<number | null>(null)
   const [discoveryFeeds, setDiscoveryFeeds] = useState<string[]>([])
   const [feedInput, setFeedInput] = useState('')
   const [feedError, setFeedError] = useState('')
@@ -145,14 +141,10 @@ export function SettingsView({
     setWeeklyHour(health.settings.weeklyBriefHour)
     setWeeklyExport(health.settings.weeklyBriefExport)
     setLastWeeklyBriefAt(health.settings.lastWeeklyBriefAt)
-    setDiscoveryEnabled(health.settings.discoveryEnabled)
     setAutoResearch(health.settings.autoResearch)
     setPreferChinese(health.settings.preferChinese)
     setDiscoveryCategories(health.settings.discoveryCategories)
     setDiscoveryTags(health.settings.discoveryTags)
-    setDiscoveryHour(health.settings.discoveryHour)
-    setDiscoveryLimit(health.settings.discoveryLimit)
-    setLastDiscoveryAt(health.settings.lastDiscoveryAt)
     setDiscoveryFeeds(health.settings.discoveryFeeds)
     setSearchProvider(health.settings.searchProvider)
     setSearchKeyConfigured(health.settings.searchKeyConfigured)
@@ -1042,65 +1034,10 @@ export function SettingsView({
       </div>
 
       <div className="panel settings-block">
-        <h3>自动发现</h3>
+        <h3>深挖与补料</h3>
         <p>
-          AI 会按主题缺口、最近笔记和问题自己找长文，每天自动消化少量内容。
-          优先中文；只收中文 6000 字或英文 1500 词以上、至少 5 段正文的长文，不收论文，找不到就空着。
+          应用不再每天自动找文章。需要时，你可以在主题缺口或答案页主动发起一轮深挖；下面是深挖时的偏好。
         </p>
-        <div className="toggle">
-          <div>
-            <div style={{ fontSize: 13 }}>开启自动发现</div>
-            <div className="hint">
-              {lastDiscoveryAt
-                ? `上次运行：${new Date(lastDiscoveryAt).toLocaleString()}`
-                : '还没有运行过'}
-            </div>
-          </div>
-          <button
-            className={discoveryEnabled ? 'switch on' : 'switch'}
-                role="switch"
-                aria-checked={discoveryEnabled}
-                disabled={saving}
-            onClick={() => {
-              setDiscoveryEnabled((value) => !value)
-              void saveSettings({ discoveryEnabled: !discoveryEnabled })
-            }}
-            aria-label="toggle discovery"
-          />
-        </div>
-        <div className="conn-grid" style={{ gridTemplateColumns: 'repeat(2, minmax(0, 1fr))' }}>
-          <label>
-            <span>每天几点找</span>
-            <NumberField
-              value={discoveryHour}
-              min={0}
-              max={23}
-              onChange={(value) => {
-                setDiscoveryHour(value)
-                void saveSettings({ discoveryHour: value })
-              }}
-            />
-          </label>
-          <label>
-            <span>每天自动消化</span>
-            <Select
-              value={String(discoveryLimit)}
-              options={[
-                { value: '1', label: '1 篇' },
-                { value: '2', label: '2 篇' },
-                { value: '3', label: '3 篇' },
-              ]}
-              onChange={(value) => {
-                const next = Number(value)
-                setDiscoveryLimit(next)
-                void saveSettings({ discoveryLimit: next })
-              }}
-            />
-          </label>
-        </div>
-        <div className="hint" style={{ marginTop: 8 }}>
-          找不到合适内容时会跳过；其余候选会留在「发现」页，可手动消化。
-        </div>
 
         <div className="toggle" style={{ marginTop: 14 }}>
           <div>
