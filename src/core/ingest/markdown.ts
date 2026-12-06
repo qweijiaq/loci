@@ -69,7 +69,12 @@ function inline(nodes: NodeLike[]): string {
         break
       }
       case 'img': {
-        const src = attr(node, 'src') || attr(node, 'data-src')
+        // 微信/小红书占位图常把真图放 data-src/data-original，src 是 1x1 或 svg 占位
+        const src =
+          attr(node, 'data-src') ||
+          attr(node, 'data-original') ||
+          attr(node, 'data-actualsrc') ||
+          attr(node, 'src')
         if (src && !src.startsWith('javascript:')) {
           const dest = /[\s()<>]/.test(src) ? `<${src.replace(/[<>]/g, '')}>` : src
           out += `![${attr(node, 'alt')}]( ${dest} )`.replace('( ', '(').replace(' )', ')')

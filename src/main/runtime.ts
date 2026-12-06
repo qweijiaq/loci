@@ -489,10 +489,39 @@ export async function renderPage(url: string): Promise<string> {
     } finally {
       if (timer) clearTimeout(timer)
     }
-    await new Promise((resolve) => setTimeout(resolve, 1200))
+    // 内容条件等待：轮询到正文有实质内容或稳定为止，最多 6s，替代固定 1200ms
+    await waitForRenderedContent(window)
     return String(await window.webContents.executeJavaScript('document.documentElement.outerHTML'))
   } finally {
     window.destroy()
+  }
+}
+
+/** 轮询渲染页：正文够长就早停；连续两次长度不变视为稳定。 */
+async function waitForRenderedContent(window: BrowserWindow): Promise<void> {
+  const deadline = Date.now() + 6_000
+  let previous = -1
+  let stable = 0
+  while (Date.now() < deadline) {
+    await new Promise((resolve) => setTimeout(resolve, 300))
+    let length = 0
+    try {
+      length = Number(
+        await window.webContents.executeJavaScript(
+          '(document.body ? (document.body.innerText || "").length : 0)',
+        ),
+      )
+    } catch {
+      break
+    }
+    if (length >= 800) break
+    if (length === previous && length > 0) {
+      stable += 1
+      if (stable >= 2) break
+    } else {
+      stable = 0
+    }
+    previous = length
   }
 }
 

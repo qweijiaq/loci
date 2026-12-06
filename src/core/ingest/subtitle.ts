@@ -1,6 +1,7 @@
 import fs from 'node:fs/promises'
 import path from 'node:path'
 
+import { decodeSmart } from '../util/encoding.js'
 import type { ParsedDoc } from './types.js'
 import { UnsupportedInputError } from './types.js'
 
@@ -12,7 +13,7 @@ interface Cue {
 
 /** 把字幕按时间聚合成块，避免每句话都成为一个 passage。 */
 export async function parseSubtitle(filePath: string): Promise<ParsedDoc> {
-  const raw = await fs.readFile(filePath, 'utf8')
+  const raw = decodeSmart(await fs.readFile(filePath))
   const ext = path.extname(filePath).toLowerCase()
   const cues = ext === '.ass' || ext === '.ssa' ? parseAss(raw) : parseSrtOrVtt(raw)
   if (cues.length === 0) throw new UnsupportedInputError('字幕文件里没有解析到文本')

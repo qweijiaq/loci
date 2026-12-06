@@ -68,6 +68,14 @@ describe('htmlToMarkdown', () => {
     expect(md).toContain('**粗体**')
   })
 
+  it('prefers data-src/data-original over placeholder src (wechat images)', () => {
+    const md = htmlToMarkdown(
+      '<p><img src="data:image/svg+xml;base64,PLACEHOLDER" data-src="https://mmbiz.qpic.cn/real.jpg" alt="图"></p>',
+    )
+    expect(md).toContain('https://mmbiz.qpic.cn/real.jpg')
+    expect(md).not.toContain('PLACEHOLDER')
+  })
+
   it('strips scripts, styles and nav junk', () => {
     const md = htmlToMarkdown(
       '<script>alert(1)</script><style>p{}</style><nav>首页 登录</nav><p>正文</p>',

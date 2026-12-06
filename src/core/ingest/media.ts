@@ -49,58 +49,72 @@ export async function parseMedia(
   const tempDir = await fs.mkdtemp(path.join(os.tmpdir(), 'kg-media-'))
   const wavPath = path.join(tempDir, 'audio.wav')
 
-  await runFfmpeg(ffmpeg, [
-    '-y', '-i', filePath, '-vn', '-ac', '1', '-ar', String(SAMPLE_RATE), '-f', 'wav', wavPath,
-  ])
+  try {
+    await runFfmpeg(ffmpeg, [
+      '-y', '-i', filePath, '-vn', '-ac', '1', '-ar', String(SAMPLE_RATE), '-f', 'wav', wavPath,
+    ])
 
-  const buffer = await fs.readFile(wavPath)
-  const wav = parseWav(buffer)
-  const durationMs = Math.round((wav.dataSize / (SAMPLE_RATE * 2)) * 1000)
+    const buffer = await fs.readFile(wavPath)
+    const wav = parseWav(buffer)
+    const durationMs = Math.round((wav.dataSize / (SAMPLE_RATE * 2)) * 1000)
 
-  const audioBlocks: Block[] = []
-  const secondsTotal = durationMs / 1000
-  for (let start = 0; start < secondsTotal; start += CHUNK_SECONDS) {
-    const end = Math.min(start + CHUNK_SECONDS, secondsTotal)
-    const slice = buffer.subarray(
-      wav.dataOffset + start * SAMPLE_RATE * 2,
-      wav.dataOffset + end * SAMPLE_RATE * 2,
+    const audioBlocks: Block[] = []
+    const secondsTotal = durationMs / 1000
+    let failedChunks = 0
+    for (let start = 0; start < secondsTotal; start += CHUNK_SECONDS) {
+      const end = Math.min(start + CHUNK_SECONDS, secondsTotal)
+      const slice = buffer.subarray(
+        wav.dataOffset + start * SAMPLE_RATE * 2,
+        wav.dataOffset + end * SAMPLE_RATE * 2,
+      )
+      const chunk = buildWav(slice, SAMPLE_RATE)
+      // 单块转写失败不该毁掉整篇：记录失败，继续其余分块
+      let text = ''
+      try {
+        text = await transcribe(chunk, asr)
+      } catch (error) {
+        failedChunks++
+        if (failedChunks === 1) {
+          // 保留首个原因，供全部失败时报准确错误
+          throw error
+        }
+        continue
+      }
+      if (!text.trim()) continue
+      audioBlocks.push({
+        text,
+        modality: 'text',
+        startMs: Math.round(start * 1000),
+        endMs: Math.round(end * 1000),
+      })
+    }
+
+    let frameBlocks: Block[] = []
+    if (isVideo && visual) {
+      frameBlocks = await describeFrames(filePath, ffmpeg, durationMs, visual)
+    }
+
+    const blocks = [...audioBlocks, ...frameBlocks].sort(
+      (a, b) => (a.startMs ?? 0) - (b.startMs ?? 0),
     )
-    const chunk = buildWav(slice, SAMPLE_RATE)
-    const text = await transcribe(chunk, asr)
-    if (!text.trim()) continue
-    audioBlocks.push({
-      text,
-      modality: 'text',
-      startMs: Math.round(start * 1000),
-      endMs: Math.round(end * 1000),
-    })
-  }
+    if (blocks.length === 0) throw new UnsupportedInputError('没有转写出任何内容')
 
-  let frameBlocks: Block[] = []
-  if (isVideo && visual) {
-    frameBlocks = await describeFrames(filePath, ffmpeg, durationMs, visual)
-  }
-
-  await fs.rm(tempDir, { recursive: true, force: true }).catch(() => {})
-
-  const blocks = [...audioBlocks, ...frameBlocks].sort(
-    (a, b) => (a.startMs ?? 0) - (b.startMs ?? 0),
-  )
-  if (blocks.length === 0) throw new UnsupportedInputError('没有转写出任何内容')
-
-  return {
-    kind: isVideo ? 'video' : 'audio',
-    title: path.basename(filePath, ext),
-    trust: 0.65,
-    blocks,
-    meta: {
-      filePath,
-      durationMs,
-      asr: asr.model ?? 'qwen3-asr-flash',
-      visionModel: frameBlocks.length > 0 ? visual?.modelRef : undefined,
-      frames: frameBlocks.length,
-    },
-    quality: 0.85,
+    return {
+      kind: isVideo ? 'video' : 'audio',
+      title: path.basename(filePath, ext),
+      trust: 0.65,
+      blocks,
+      meta: {
+        filePath,
+        durationMs,
+        asr: asr.model ?? 'qwen3-asr-flash',
+        visionModel: frameBlocks.length > 0 ? visual?.modelRef : undefined,
+        frames: frameBlocks.length,
+      },
+      quality: 0.85,
+    }
+  } finally {
+    await fs.rm(tempDir, { recursive: true, force: true }).catch(() => {})
   }
 }
 
@@ -111,15 +125,16 @@ async function describeFrames(
   visual: VisualConfig,
 ): Promise<Block[]> {
   const framesDir = await fs.mkdtemp(path.join(os.tmpdir(), 'kg-frames-'))
-  const totalSeconds = Math.max(1, Math.round(durationMs / 1000))
-  const interval = Math.max(2, Math.ceil(totalSeconds / MAX_FRAMES))
+  try {
+    const totalSeconds = Math.max(1, Math.round(durationMs / 1000))
+    const interval = Math.max(2, Math.ceil(totalSeconds / MAX_FRAMES))
 
-  await runFfmpeg(ffmpeg, [
-    '-y', '-i', input,
-    '-vf', `fps=1/${interval},scale=768:-2`,
-    '-q:v', '3',
-    path.join(framesDir, 'f_%03d.jpg'),
-  ])
+    await runFfmpeg(ffmpeg, [
+      '-y', '-i', input,
+      '-vf', `fps=1/${interval},scale=768:-2`,
+      '-q:v', '3',
+      path.join(framesDir, 'f_%03d.jpg'),
+    ])
 
   const files = (await fs.readdir(framesDir))
     .filter((name) => name.endsWith('.jpg'))
@@ -192,6 +207,10 @@ async function describeFrames(
 
   const blocks = results.filter((item): item is Block => item !== null)
   return blocks
+  } finally {
+    // assetPath 不入库，帧只是临时喂给视觉模型，用完即删
+    await fs.rm(framesDir, { recursive: true, force: true }).catch(() => {})
+  }
 }
 
 function framePrompt(seconds: number): string {

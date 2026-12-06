@@ -3,6 +3,7 @@ import path from 'node:path'
 
 import { htmlToMarkdown } from './markdown.js'
 import { parsePdf } from './pdf.js'
+import { decodeSmart } from '../util/encoding.js'
 import type { ParsedDoc } from './types.js'
 import { UnsupportedInputError } from './types.js'
 
@@ -104,7 +105,7 @@ export async function parseWeb(
     return { ...doc, title: doc.title || parsed.hostname, meta: { ...doc.meta, url: parsed.toString() } }
   }
 
-  let html = response ? await response.text() : ''
+  let html = response ? decodeSmart(Buffer.from(await response.arrayBuffer())) : ''
   let extracted = await extract(html, parsed.toString())
 
   // 正文太短：可能是脚本渲染的页面，用隐藏窗口再试一次

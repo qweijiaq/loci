@@ -90,6 +90,41 @@ function matchClaimIds(text: string, claims: DigestClaimRow[]): string[] {
     .map((item) => item.id)
 }
 
+/**
+ * 按 passage 分层取样：轮转每个段落取其中最显著的 claim，直到 max 条。
+ * 只按全局 salience 排序会让长文导读偏置到个别高显著段落。
+ */
+function stratifyClaims<T>(
+  rows: Array<T & { seq: number; salience: number }>,
+  max: number,
+): T[] {
+  if (rows.length <= max) return rows
+  const byPassage = new Map<number, Array<T & { seq: number; salience: number }>>()
+  for (const row of rows) {
+    const list = byPassage.get(row.seq) ?? []
+    list.push(row)
+    byPassage.set(row.seq, list)
+  }
+  const groups = [...byPassage.entries()]
+    .sort((a, b) => a[0] - b[0])
+    .map(([, list]) => list.sort((x, y) => y.salience - x.salience))
+  const picked: Array<T & { seq: number; salience: number }> = []
+  let cursor = 0
+  while (picked.length < max) {
+    let advanced = false
+    for (const group of groups) {
+      if (cursor < group.length) {
+        picked.push(group[cursor]!)
+        advanced = true
+        if (picked.length >= max) break
+      }
+    }
+    if (!advanced) break
+    cursor += 1
+  }
+  return picked
+}
+
 /** 模型偶尔把条目写成字符串；这里补齐成对象并回填 claim id。 */
 function coerceDigest(raw: unknown, claims: DigestClaimRow[]): unknown {
   if (!raw || typeof raw !== 'object' || Array.isArray(raw)) return raw
@@ -97,7 +132,8 @@ function coerceDigest(raw: unknown, claims: DigestClaimRow[]): unknown {
   const normalize = (value: unknown) =>
     readArray(value).map((item) => {
       if (typeof item === 'string') {
-        return { text: item, claim_ids: matchClaimIds(item, claims) }
+        // 字符串条目没有模型给的出处，按重叠度回填 → 标 inferred
+        return { text: item, claim_ids: matchClaimIds(item, claims), inferred: true }
       }
       if (item && typeof item === 'object' && !Array.isArray(item)) {
         const obj = item as Record<string, unknown>
@@ -105,7 +141,9 @@ function coerceDigest(raw: unknown, claims: DigestClaimRow[]): unknown {
         const ids = readArray(obj.claim_ids ?? obj.claimIds)
           .map(readString)
           .filter(Boolean)
-        return { text, claim_ids: ids.length > 0 ? ids : matchClaimIds(text, claims) }
+        if (ids.length > 0) return { ...obj, claim_ids: ids }
+        // 模型漏了 claim_ids：回填并标 inferred，避免看起来像有据的结论
+        return { ...obj, claim_ids: matchClaimIds(text, claims), inferred: true }
       }
       return item
     })
@@ -340,16 +378,15 @@ function persistDigest(
 
 /** 不走模型的快速导读：抽取式要点，合并/研究场景可以立刻可读。 */
 export function quickDigest(db: Db, sourceId: string): SourceDigest | null {
-  const claims = db.all<DigestClaimRow>(
-    `SELECT c.id, c.text, c.quote, c.kind, c.salience
+  const rows = db.all<DigestClaimRow & { seq: number }>(
+    `SELECT c.id, c.text, c.quote, c.kind, c.salience, p.seq
      FROM claim c
      JOIN passage p ON p.id = c.passage_id
      WHERE p.source_id = ? AND c.superseded_by IS NULL
-     ORDER BY c.salience DESC, c.created_at ASC
-     LIMIT ?`,
+     ORDER BY p.seq ASC, c.salience DESC`,
     sourceId,
-    MAX_CLAIMS,
   )
+  const claims = stratifyClaims(rows, MAX_CLAIMS)
   if (claims.length < 2) return null
   const digest = extractiveDigest(claims)
   persistDigest(db, sourceId, digest, 'extractive-quick', 'digest-quick@v1')
@@ -370,16 +407,15 @@ export async function generateDigest(
   )
   if (!source) return null
 
-  const claims = db.all<DigestClaimRow>(
-    `SELECT c.id, c.text, c.quote, c.kind, c.salience
+  const rows = db.all<DigestClaimRow & { seq: number }>(
+    `SELECT c.id, c.text, c.quote, c.kind, c.salience, p.seq
      FROM claim c
      JOIN passage p ON p.id = c.passage_id
      WHERE p.source_id = ? AND c.superseded_by IS NULL
-     ORDER BY c.salience DESC, c.created_at ASC
-     LIMIT ?`,
+     ORDER BY p.seq ASC, c.salience DESC`,
     sourceId,
-    MAX_CLAIMS,
   )
+  const claims = stratifyClaims(rows, MAX_CLAIMS)
   if (claims.length < 2) return null
 
   const runJson = options.generateJson ?? generateJson

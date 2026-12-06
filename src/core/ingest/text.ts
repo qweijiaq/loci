@@ -1,6 +1,7 @@
 import fs from 'node:fs/promises'
 import path from 'node:path'
 
+import { decodeSmart } from '../util/encoding.js'
 import type { ParsedDoc } from './types.js'
 import { UnsupportedInputError } from './types.js'
 
@@ -65,10 +66,7 @@ function firstLine(text: string): string {
 }
 
 function decodeBuffer(buffer: Buffer): string {
-  if (buffer.length >= 3 && buffer[0] === 0xef && buffer[1] === 0xbb && buffer[2] === 0xbf) {
-    return buffer.subarray(3).toString('utf8')
-  }
-  return buffer.toString('utf8')
+  return decodeSmart(buffer)
 }
 
 export function supportedTextExt(ext: string): boolean {
