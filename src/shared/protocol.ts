@@ -389,6 +389,7 @@ export interface KgApi {
   saveJudgment(sourceId: string, text: string): Promise<Judgment | null>
   judgments(sourceId: string): Promise<Judgment[]>
   judgmentTimeline(): Promise<JudgmentTimelineItem[]>
+  generateReportNow(sourceId: string): Promise<{ ok: boolean; message?: string }>
   sourceLinks(sourceId: string): Promise<SourceLinkView[]>
   translatePassages(passageIds: string[]): Promise<{
     translations: Array<{ passageId: string; text: string }>
@@ -502,6 +503,7 @@ export const IPC = {
   sourceLinks: 'kg:source-links',
   judgments: 'kg:judgments',
   judgmentTimeline: 'kg:judgment-timeline',
+  generateReportNow: 'kg:generate-report-now',
   feedback: 'kg:feedback',
   previewCollectionImport: 'kg:preview-collection-import',
   runCollectionImport: 'kg:run-collection-import',

@@ -33,6 +33,7 @@ import {
   saveJudgment,
 } from '../core/query/judgments.js'
 import { detectContradictions, sourceLinks } from '../core/query/links.js'
+import { generateReport } from '../core/report/report.js'
 import { ingest } from '../core/pipeline/ingest.js'
 import { cleanRawArticle } from '../core/ingest/clean.js'
 import { extractPassage } from '../core/pipeline/extract.js'
@@ -725,6 +726,22 @@ export function registerMainIpc(): void {
   ipcMain.handle(IPC.judgments, (_event, sourceId: string) => judgmentHistory(db, sourceId))
   ipcMain.handle(IPC.judgmentTimeline, () => judgmentTimeline(db))
   ipcMain.handle(IPC.sourceLinks, (_event, sourceId: string) => sourceLinks(db, sourceId))
+  ipcMain.handle(IPC.generateReportNow, async (_event, sourceId: string) => {
+    const context = modelContext()
+    if (context.demoMode || !hasUsableConnection(context.runtime)) {
+      return { ok: false, message: '生成精读报告需要可用的模型连接' }
+    }
+    try {
+      const doc = await generateReport(db, sourceId, {
+        runtime: context.runtime,
+        modelRef: context.strongModel,
+      })
+      return doc ? { ok: true } : { ok: false, message: '正文太短或模型未能成文，可以稍后重试' }
+    } catch (error) {
+      return { ok: false, message: error instanceof Error ? error.message : String(error) }
+    }
+  })
+
   ipcMain.handle(IPC.generateWeeklyBrief, async () => {
     const context = modelContext()
     if (context.demoMode || !hasUsableConnection(context.runtime)) {

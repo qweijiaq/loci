@@ -45,8 +45,8 @@ export function ItemView({
   const [error, setError] = useState('')
   const [drawer, setDrawer] = useState<ClaimEvidence | null>(null)
   const [followUp, setFollowUp] = useState('')
-  const [viewMode, setViewMode] = useState<'reader' | 'digest'>(() =>
-    startReading || focusPassageId ? 'reader' : 'digest',
+  const [viewMode, setViewMode] = useState<'report' | 'reader' | 'digest'>(() =>
+    startReading || focusPassageId ? 'reader' : 'report',
   )
   const [passagesOpen, setPassagesOpen] = useState(
     startReading || Boolean(focusPassageId),
@@ -59,6 +59,7 @@ export function ItemView({
   const [translationProgress, setTranslationProgress] = useState('')
   const [currentPassageId, setCurrentPassageId] = useState<string | null>(null)
   const [pointsOpen, setPointsOpen] = useState(false)
+  const [reportBusy, setReportBusy] = useState(false)
   const [feedbackValue, setFeedbackValue] = useState<-1 | 1 | null>(null)
   const restoredReadingRef = useRef<string | null>(null)
   const [originalQuery, setOriginalQuery] = useState('')
@@ -92,6 +93,10 @@ export function ItemView({
         const next = await window.kg.itemDetail(activeId)
         if (cancelled) return
         setDetail(next)
+        // 没有精读报告时，报告视图退回要点视图
+        if (!next.report) {
+          setViewMode((current) => (current === 'report' ? 'digest' : current))
+        }
       } catch (err) {
         if (!cancelled) setError(readError(err))
       } finally {
@@ -152,6 +157,24 @@ export function ItemView({
       setError(readError(err))
     } finally {
       setRegenerating(false)
+    }
+  }, [activeId])
+
+  const makeReport = useCallback(async () => {
+    setReportBusy(true)
+    setError('')
+    try {
+      const result = await window.kg.generateReportNow(activeId)
+      if (result.ok) {
+        setReloadKey((key) => key + 1)
+        setNotice('精读报告已生成')
+      } else {
+        setError(result.message ?? '报告生成失败，可以稍后重试')
+      }
+    } catch (err) {
+      setError(readError(err))
+    } finally {
+      setReportBusy(false)
     }
   }, [activeId])
 
@@ -802,6 +825,14 @@ export function ItemView({
       {item && (
         <div className="item-view-bar">
           <div className="reader-mode item-view-mode">
+            {detail?.report && (
+              <button
+                className={viewMode === 'report' ? 'active' : ''}
+                onClick={() => setViewMode('report')}
+              >
+                精读
+              </button>
+            )}
             <button
               className={viewMode === 'reader' ? 'active' : ''}
               onClick={() => {
@@ -809,20 +840,104 @@ export function ItemView({
                 setPassagesOpen(true)
               }}
             >
-              全文
+              原文
             </button>
             <button
               className={viewMode === 'digest' ? 'active' : ''}
               onClick={() => setViewMode('digest')}
             >
-              导读
+              要点
             </button>
           </div>
           <span className="item-view-bar-hint">
             {viewMode === 'reader'
               ? '正在读原文，往下就是全文'
-              : '先看整理过的要点，再决定要不要读原文'}
+              : viewMode === 'report'
+                ? '读完这一页，基本就不用翻原文了'
+                : '先看整理过的要点，再决定要不要读原文'}
           </span>
+        </div>
+      )}
+
+      {viewMode === 'report' && detail?.report && (
+        <article className="report-doc">
+          <h1 className="report-title">{detail.report.title}</h1>
+          <p className="report-dek">{detail.report.dek}</p>
+          {detail.report.sections.map((section, index) => (
+            <section className="report-section" key={`${index}-${section.title.slice(0, 12)}`}>
+              <h2 className="report-section-title">{section.title}</h2>
+              {section.paragraphs.map((paragraph, pIndex) => (
+                <p className="report-paragraph" key={`${index}-${pIndex}`}>
+                  {paragraph}
+                </p>
+              ))}
+            </section>
+          ))}
+          {detail.report.closing.length > 0 && (
+            <div className="report-closing">
+              {detail.report.closing.map((paragraph, pIndex) => (
+                <p className="report-paragraph" key={`c-${pIndex}`}>
+                  {paragraph}
+                </p>
+              ))}
+            </div>
+          )}
+          {detail.report.uncertain.length > 0 && (
+            <div className="report-uncertain">
+              <div className="section-label">待核实</div>
+              <ul>
+                {detail.report.uncertain.map((item, index) => (
+                  <li key={index}>{item}</li>
+                ))}
+              </ul>
+            </div>
+          )}
+          <div className="report-actions">
+            <button
+              className="btn btn-small"
+              onClick={() => {
+                void navigator.clipboard.writeText(
+                  [
+                    `# ${detail.report!.title}`,
+                    '',
+                    detail.report!.dek,
+                    ...detail.report!.sections.flatMap((s) => [`\n## ${s.title}`, ...s.paragraphs]),
+                    ...(detail.report!.closing.length
+                      ? ['\n## 结尾', ...detail.report!.closing]
+                      : []),
+                  ].join('\n\n'),
+                )
+                setNotice('已复制报告 Markdown')
+              }}
+            >
+              复制报告
+            </button>
+            <button
+              className="btn btn-small btn-ghost"
+              onClick={() => {
+                setViewMode('reader')
+                setPassagesOpen(true)
+              }}
+            >
+              看原文
+            </button>
+          </div>
+        </article>
+      )}
+
+      {viewMode === 'digest' && !detail?.report && item && (
+        <div className="panel report-generate-cta">
+          <div>
+            <div style={{ fontSize: 13 }}>这篇还没有精读报告</div>
+            <div className="hint">生成一篇中文精读报告，读完不用翻原文。</div>
+          </div>
+          <button
+            className="btn btn-small btn-primary"
+            disabled={reportBusy}
+            onClick={() => void makeReport()}
+          >
+            {reportBusy ? '正在生成（约 1–3 分钟）…' : detail?.reportError ? '重试生成报告' : '生成精读报告'}
+          </button>
         </div>
       )}
 

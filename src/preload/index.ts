@@ -90,6 +90,7 @@ const api: KgApi = {
     invoke(IPC.saveJudgment, sourceId, text),
   judgments: (sourceId: string) => invoke(IPC.judgments, sourceId),
   judgmentTimeline: () => invoke(IPC.judgmentTimeline),
+  generateReportNow: (sourceId: string) => invoke(IPC.generateReportNow, sourceId),
   sourceLinks: (sourceId: string) => invoke(IPC.sourceLinks, sourceId),
   previewCollectionImport: () => invoke(IPC.previewCollectionImport),
   runCollectionImport: (items, onlyUnread?: boolean) =>
