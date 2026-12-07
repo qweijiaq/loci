@@ -6,6 +6,7 @@ import type {
   ModelList,
   TestResult,
 } from '../../shared/protocol.js'
+import { PROVIDER_DEFAULT_BASE, providerInfo } from '../../core/ai/catalog.js'
 import { ChipInput, Select, TextField } from './controls.js'
 import { readError } from '../lib.js'
 
@@ -21,17 +22,7 @@ export interface Draft {
   enabled: boolean
 }
 
-export const DEFAULT_BASE: Record<string, string> = {
-  openai: 'https://api.openai.com/v1',
-  deepseek: 'https://api.deepseek.com/v1',
-  zhipu: 'https://open.bigmodel.cn/api/paas/v4',
-  moonshotai: 'https://api.moonshot.ai/v1',
-  xai: 'https://api.x.ai/v1',
-  alibaba: 'https://dashscope.aliyuncs.com/compatible-mode/v1',
-  anthropic: 'https://api.anthropic.com/v1',
-  google: 'https://generativelanguage.googleapis.com/v1beta',
-  'opencode-go': 'https://opencode.ai/inference/go/openai/v1',
-}
+export const DEFAULT_BASE = PROVIDER_DEFAULT_BASE
 
 export function providerLabel(providers: ProviderStatus[], id: string): string {
   return providers.find((provider) => provider.id === id)?.label ?? id
@@ -90,7 +81,7 @@ export function ConnectionCard({
     setBusy(true)
     setError('')
     try {
-      await window.kg.saveConnection({
+      const settings = await window.kg.saveConnection({
         id: connection?.id,
         name,
         provider,
@@ -100,6 +91,9 @@ export function ConnectionCard({
         enabled,
       })
       onSaved()
+      // 新建连接保存成功后自动测一次，省掉「先保存再点测试」的来回
+      const saved = settings.connections?.find((item) => item.name === name)
+      if (isNew && saved?.usable) void runTest(saved.id)
     } catch (err) {
       setError(String(err instanceof Error ? err.message : err).slice(0, 200))
     } finally {
@@ -107,24 +101,47 @@ export function ConnectionCard({
     }
   }
 
-  async function test() {
-    if (!connection) {
-      setError('先保存连接再测试')
-      return
-    }
+  async function runTest(connectionId: string) {
     setState('testing')
-    setError('')
-    const firstModel = models[0]
     try {
+      const firstModel = models[0]
       const result = await window.kg.testConnection(
-        connection.id,
+        connectionId,
         apiKey.trim() || undefined,
-        firstModel ? `${connection.name}:${firstModel}` : undefined,
+        firstModel ? `${name}:${firstModel}` : undefined,
       )
       setState(result)
     } catch (err) {
       setState(undefined)
       setError(String(err instanceof Error ? err.message : err).slice(0, 200))
+    }
+  }
+
+  async function fetchModels() {
+    if (!connection) return
+    setBusy(true)
+    setError('')
+    try {
+      const list = await window.kg.listConnectionModels(connection.id)
+      if (list.models.length > 0) {
+        const merged = [...new Set([...models, ...list.models])]
+        setModels(merged)
+        setShowModels(true)
+        setState({
+          ok: true,
+          message:
+            list.source === 'live'
+              ? `已从端点拉到 ${list.models.length} 个模型`
+              : `端点没有 /models，已用内置目录的 ${list.models.length} 个模型`,
+          latencyMs: 0,
+        } as TestResult)
+      } else {
+        setError(list.note ?? '没有拉到模型，可手动补充')
+      }
+    } catch (err) {
+      setError(String(err instanceof Error ? err.message : err).slice(0, 200))
+    } finally {
+      setBusy(false)
     }
   }
 
@@ -177,6 +194,25 @@ export function ConnectionCard({
         </label>
       </div>
 
+      {(() => {
+        const info = providerInfo(provider)
+        if (!info?.hint && !info?.keyUrl) return null
+        return (
+          <div className="conn-hint">
+            {info?.hint && <span>{info.hint}</span>}
+            {info?.keyUrl && (
+              <button
+                type="button"
+                className="link-btn"
+                onClick={() => void window.kg.openExternal(info.keyUrl!)}
+              >
+                去获取 Key ↗
+              </button>
+            )}
+          </div>
+        )
+      })()}
+
       <div className="conn-models-head">
         <button
           type="button"
@@ -185,6 +221,11 @@ export function ConnectionCard({
         >
           {showModels ? '收起补充模型' : `补充模型${models.length > 0 ? `（${models.length}）` : ''}`}
         </button>
+        {!isNew && (
+          <button type="button" className="btn btn-small" onClick={() => void fetchModels()} disabled={busy}>
+            从端点拉取模型
+          </button>
+        )}
         <span className="hint">可选；不填就只用内置目录</span>
       </div>
       {showModels && (
@@ -201,8 +242,12 @@ export function ConnectionCard({
         <button className="btn btn-primary btn-small" onClick={() => void save()} disabled={busy}>
           {isNew ? '创建' : '保存'}
         </button>
-        {!isNew && (
-          <button className="btn btn-small" onClick={() => void test()} disabled={state === 'testing'}>
+        {!isNew && connection && (
+          <button
+            className="btn btn-small"
+            onClick={() => void runTest(connection.id)}
+            disabled={state === 'testing'}
+          >
             {state === 'testing' ? '测试中…' : '测试连接'}
           </button>
         )}

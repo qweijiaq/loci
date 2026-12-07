@@ -7,6 +7,10 @@ export interface ProviderInfo {
   baseURL?: string
   defaultModel: string
   models: string[]
+  /** 去哪拿 Key */
+  keyUrl?: string
+  /** 一句坑点提示 */
+  hint?: string
 }
 
 /**
@@ -27,6 +31,8 @@ export const PROVIDERS: ProviderInfo[] = [
       'claude-fable-5-1',
       'claude-mythos-5-1',
     ],
+    keyUrl: 'https://console.anthropic.com/settings/keys',
+    hint: '按量付费，新账号需充值后才能调用',
   },
   {
     id: 'openai',
@@ -35,6 +41,7 @@ export const PROVIDERS: ProviderInfo[] = [
     flavor: 'native',
     defaultModel: 'gpt-6-astra',
     models: ['gpt-6-astra', 'gpt-6.1-sol', 'gpt-6.1-terra', 'gpt-5.4-mini', 'gpt-5.4-nano'],
+    keyUrl: 'https://platform.openai.com/api-keys',
   },
   {
     id: 'deepseek',
@@ -43,6 +50,8 @@ export const PROVIDERS: ProviderInfo[] = [
     flavor: 'native',
     defaultModel: 'deepseek-flash',
     models: ['deepseek-flash', 'deepseek-v4-pro'],
+    keyUrl: 'https://platform.deepseek.com/api_keys',
+    hint: '高峰期偶发限流，会自动切备用连接',
   },
   {
     id: 'alibaba',
@@ -51,6 +60,8 @@ export const PROVIDERS: ProviderInfo[] = [
     flavor: 'native',
     defaultModel: 'qwen3.8-flash',
     models: ['qwen3.8-max', 'qwen3.8-flash', 'qwen3.7-flash', 'qwen3-vl-plus', 'qwen3-vl-flash'],
+    keyUrl: 'https://bailian.console.aliyun.com/?apiKey=1',
+    hint: 'Key 在百炼控制台创建，有免费额度；音视频转写也走这里',
   },
   {
     id: 'google',
@@ -59,6 +70,8 @@ export const PROVIDERS: ProviderInfo[] = [
     flavor: 'native',
     defaultModel: 'gemini-4-argon',
     models: ['gemini-4-argon', 'gemini-3.8-flash', 'gemini-3.5-flash', 'gemini-2.5-pro'],
+    keyUrl: 'https://aistudio.google.com/apikey',
+    hint: 'AI Studio 可免费领 Key',
   },
   {
     id: 'xai',
@@ -67,6 +80,7 @@ export const PROVIDERS: ProviderInfo[] = [
     flavor: 'native',
     defaultModel: 'grok-4.7',
     models: ['grok-4.7', 'grok-4.6', 'grok-4.5'],
+    keyUrl: 'https://console.x.ai',
   },
   {
     id: 'zhipu',
@@ -76,6 +90,7 @@ export const PROVIDERS: ProviderInfo[] = [
     baseURL: 'https://open.bigmodel.cn/api/paas/v4',
     defaultModel: 'glm-5.3',
     models: ['glm-5.3', 'glm-5.3-flash', 'glm-4.7', 'glm-5v-turbo'],
+    keyUrl: 'https://open.bigmodel.cn/usercenter/apikeys',
   },
   {
     id: 'moonshotai',
@@ -84,15 +99,19 @@ export const PROVIDERS: ProviderInfo[] = [
     flavor: 'native',
     defaultModel: 'kimi-k3.1-pro',
     models: ['kimi-k3.1-pro', 'kimi-k3.1-pro-highspeed', 'kimi-k3', 'kimi-k2.6'],
+    keyUrl: 'https://platform.moonshot.cn/console/api-keys',
+    hint: '有免费额度',
   },
   {
     id: 'openai-compatible',
     label: '自定义 OpenAI 兼容',
     envKey: 'OPENAI_COMPATIBLE_API_KEY',
     flavor: 'openai-compatible',
-    baseURL: process.env.OPENAI_COMPATIBLE_BASE_URL,
-    defaultModel: process.env.OPENAI_COMPATIBLE_MODEL ?? 'custom-model',
+    baseURL: typeof process !== 'undefined' ? process.env.OPENAI_COMPATIBLE_BASE_URL : undefined,
+    defaultModel:
+      (typeof process !== 'undefined' && process.env.OPENAI_COMPATIBLE_MODEL) || 'custom-model',
     models: [],
+    hint: '自建网关需填写 Base URL；Key 可留空走环境变量',
   },
   {
     id: 'opencode-go',
@@ -127,6 +146,8 @@ export const PROVIDERS: ProviderInfo[] = [
       'hy3',
       'hy4',
     ],
+    keyUrl: 'https://opencode.ai/auth',
+    hint: '订阅制：额度按周重置，耗尽会自动切备用连接',
   },
 ]
 
