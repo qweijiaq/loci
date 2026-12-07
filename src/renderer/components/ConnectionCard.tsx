@@ -124,6 +124,38 @@ export function ConnectionCard({
     }
   }
 
+  // 勾选/取消模型：已存在的连接立即落库，新建草稿仍走「创建」按钮
+  function applyModels(next: string[]) {
+    setModels(next)
+    if (connection) void persist(next)
+  }
+
+  function toggleModel(model: string) {
+    applyModels(
+      models.includes(model)
+        ? models.filter((item) => item !== model)
+        : [...models, model],
+    )
+  }
+
+  async function persist(nextModels: string[]) {
+    if (!connection) return
+    setError('')
+    try {
+      await window.kg.saveConnection({
+        id: connection.id,
+        name,
+        provider,
+        baseUrl,
+        models: nextModels,
+        enabled,
+      })
+      onSaved()
+    } catch (err) {
+      setError(String(err instanceof Error ? err.message : err).slice(0, 200))
+    }
+  }
+
   async function fetchModels() {
     setBusy(true)
     setError('')
@@ -232,7 +264,11 @@ export function ConnectionCard({
         >
           {suggestedSource === 'live' ? '重新拉取' : '拉取端点模型'}
         </button>
-        <span className="hint">点下面的模型名即可选用；不选就只用内置目录</span>
+        <span className="hint">
+          {isNew
+            ? '勾选要用的模型（创建后生效）；不勾就用内置目录全部'
+            : '勾选即实时生效；全部取消则下拉显示内置目录全部模型'}
+        </span>
       </div>
       {showModels && (
         <div className="conn-model-pool">
@@ -252,13 +288,7 @@ export function ConnectionCard({
                     key={model}
                     className={on ? 'model-chip on' : 'model-chip'}
                     aria-pressed={on}
-                    onClick={() =>
-                      setModels((current) =>
-                        current.includes(model)
-                          ? current.filter((item) => item !== model)
-                          : [...current, model],
-                      )
-                    }
+                    onClick={() => toggleModel(model)}
                   >
                     {model}
                   </button>
@@ -272,7 +302,7 @@ export function ConnectionCard({
               <ChipInput
                 value={models.filter((model) => !suggested.includes(model))}
                 onChange={(manual) =>
-                  setModels([...suggested.filter((model) => models.includes(model)), ...manual])
+                  applyModels([...suggested.filter((model) => models.includes(model)), ...manual])
                 }
                 placeholder="输入模型名，回车添加"
               />

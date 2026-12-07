@@ -513,17 +513,20 @@ export function SettingsView({
   const options = useMemo(() => {
     const list: Array<{ value: string; label: string; group: string; provider: string }> = []
     const counts = new Map<string, number>()
+    // 用户在该连接里勾选的模型是白名单；一个都没勾就退回端点/内置全量目录
+    const modelsFor = (connection: ConnectionPublic) =>
+      connection.models.length > 0
+        ? connection.models
+        : models[connection.id]?.models ?? connection.models
     for (const connection of connections) {
       if (!connection.enabled || !connection.usable) continue
-      const modelsForConnection = models[connection.id]?.models ?? connection.models
-      for (const model of modelsForConnection) {
+      for (const model of modelsFor(connection)) {
         counts.set(model, (counts.get(model) ?? 0) + 1)
       }
     }
     for (const connection of connections) {
       if (!connection.enabled || !connection.usable) continue
-      const modelsForConnection = models[connection.id]?.models ?? connection.models
-      for (const model of modelsForConnection) {
+      for (const model of modelsFor(connection)) {
         list.push({
           value: `${connection.name}:${model}`,
           // 同名模型出现在多个连接里时，带上连接名以便区分
@@ -782,7 +785,6 @@ export function SettingsView({
               connection.name,
               connection.provider,
               connection.baseUrl,
-              connection.models.join(','),
               String(connection.enabled),
             ].join('|')}
             connection={connection}
