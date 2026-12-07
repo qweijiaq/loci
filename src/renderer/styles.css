@@ -6643,3 +6643,17 @@ mark {
   margin-top: 14px;
   padding: 12px 16px;
 }
+
+/* 系统发散面板 */
+.thesis-panel { margin-top: 16px; padding: 16px 18px; }
+.thesis-head { display: flex; align-items: flex-start; justify-content: space-between; gap: 12px; margin-bottom: 8px; }
+.thesis-head h3 { margin: 0 0 4px; font-size: 15px; }
+.thesis-head p { margin: 0; }
+.thesis-empty { display: block; margin: 8px 0; }
+.thesis-card { padding: 12px 0; border-top: 1px solid var(--line); }
+.thesis-meta { display: flex; gap: 10px; align-items: baseline; }
+.thesis-kind { font-size: 11px; color: var(--accent); border: 1px solid color-mix(in srgb, var(--accent) 40%, transparent); border-radius: 999px; padding: 1px 8px; }
+.thesis-statement { margin: 8px 0; font-size: 14.5px; line-height: 1.7; }
+.thesis-evidence { display: flex; flex-wrap: wrap; gap: 8px; margin: 6px 0; }
+.thesis-article { margin: 8px 0; padding: 10px 12px; background: var(--panel-2); border-radius: 10px; font-size: 13.5px; }
+.thesis-actions { display: flex; gap: 8px; margin-top: 8px; }

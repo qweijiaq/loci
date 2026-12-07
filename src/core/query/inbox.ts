@@ -261,7 +261,7 @@ export function semanticSourceMatches(
      FROM claim c
      JOIN passage p ON p.id = c.passage_id
      WHERE c.superseded_by IS NULL AND c.embedding IS NOT NULL
-       AND p.source_id NOT IN (SELECT id FROM source WHERE removed_at IS NOT NULL)
+       AND p.source_id NOT IN (SELECT id FROM source WHERE removed_at IS NOT NULL OR is_synthesis = 1)
      LIMIT 20000`,
   )
 

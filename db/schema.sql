@@ -721,3 +721,21 @@ CREATE TABLE IF NOT EXISTS judgment (
     superseded_by TEXT REFERENCES judgment(id)
 );
 CREATE INDEX IF NOT EXISTS judgment_source_idx ON judgment (source_id, written_at DESC);
+
+-- 发散层：系统基于多源证据形成的自主命题与文章
+-- evidence 是 claim 引用数组；promote 后的文章以 is_synthesis=1 入库，
+-- 可被搜索、但不会作为其他问题的证据（防自我佐证，derivation_depth=1）。
+CREATE TABLE IF NOT EXISTS thesis (
+    id           TEXT PRIMARY KEY,
+    kind         TEXT NOT NULL,                    -- tension | converge | gap
+    statement    TEXT NOT NULL,
+    statement_fp TEXT NOT NULL,
+    evidence     TEXT NOT NULL DEFAULT '[]',       -- JSON: [{claimId, sourceId, sourceTitle, quote, stance}]
+    article      TEXT,
+    status       TEXT NOT NULL DEFAULT 'candidate',-- candidate | written | approved | rejected
+    created_at   INTEGER NOT NULL,
+    updated_at   INTEGER NOT NULL,
+    CHECK (kind IN ('tension','converge','gap')),
+    CHECK (status IN ('candidate','written','approved','rejected'))
+);
+CREATE INDEX IF NOT EXISTS thesis_status_idx ON thesis (status, updated_at DESC);

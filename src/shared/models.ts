@@ -670,3 +670,23 @@ export interface ArticleAudit {
   summary: string
   issues: ArticleAuditIssue[]
 }
+
+/** 系统发散命题（自主性闭环） */
+export interface ThesisEvidence {
+  claimId: string
+  sourceId: string
+  sourceTitle: string
+  quote: string
+  stance: 'support' | 'oppose' | 'context'
+}
+
+export interface Thesis {
+  id: string
+  kind: 'tension' | 'converge' | 'gap'
+  statement: string
+  evidence: ThesisEvidence[]
+  article: string | null
+  status: 'candidate' | 'written' | 'approved' | 'rejected'
+  createdAt: number
+  updatedAt: number
+}

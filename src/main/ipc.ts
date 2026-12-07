@@ -34,6 +34,13 @@ import {
 } from '../core/query/judgments.js'
 import { detectContradictions, sourceLinks } from '../core/query/links.js'
 import { generateReport } from '../core/report/report.js'
+import {
+  decideThesis,
+  discoverTheses,
+  listTheses,
+  promoteThesisToSource,
+  writeThesisArticle,
+} from '../core/synthesis/thesis.js'
 import { ingest } from '../core/pipeline/ingest.js'
 import { cleanRawArticle } from '../core/ingest/clean.js'
 import { extractPassage } from '../core/pipeline/extract.js'
@@ -726,6 +733,37 @@ export function registerMainIpc(): void {
   ipcMain.handle(IPC.judgments, (_event, sourceId: string) => judgmentHistory(db, sourceId))
   ipcMain.handle(IPC.judgmentTimeline, () => judgmentTimeline(db))
   ipcMain.handle(IPC.sourceLinks, (_event, sourceId: string) => sourceLinks(db, sourceId))
+  ipcMain.handle(IPC.thesisList, () => listTheses(db))
+  ipcMain.handle(IPC.thesisDiscover, async () => {
+    const context = modelContext()
+    if (context.demoMode || !hasUsableConnection(context.runtime)) {
+      return { created: 0, message: '发现命题需要可用的模型连接' }
+    }
+    const created = await discoverTheses(db, {
+      runtime: context.runtime,
+      modelRef: context.fastModel,
+    })
+    return { created }
+  })
+  ipcMain.handle(IPC.thesisWrite, async (_event, thesisId: string) => {
+    const context = modelContext()
+    if (context.demoMode || !hasUsableConnection(context.runtime)) {
+      return { ok: false, message: '写作需要可用的模型连接' }
+    }
+    const article = await writeThesisArticle(db, thesisId, {
+      runtime: context.runtime,
+      modelRef: context.strongModel,
+      fastModel: context.fastModel,
+    } as never)
+    return article ? { ok: true } : { ok: false, message: '这次没写成，可以稍后重试' }
+  })
+  ipcMain.handle(IPC.thesisDecide, (_event, thesisId: string, decision: 'approved' | 'rejected') => ({
+    ok: decideThesis(db, thesisId, decision),
+  }))
+  ipcMain.handle(IPC.thesisPromote, (_event, thesisId: string) => {
+    const sourceId = promoteThesisToSource(db, thesisId)
+    return sourceId ? { ok: true, sourceId } : { ok: false, message: '只有认可后的文章才能存回资料库' }
+  })
   ipcMain.handle(IPC.reportStats, () => ({
     ready: db.get<{ n: number }>("SELECT COUNT(*) n FROM source WHERE removed_at IS NULL AND status = 'ready'")?.n ?? 0,
     withReport: db.get<{ n: number }>("SELECT COUNT(*) n FROM source WHERE removed_at IS NULL AND report IS NOT NULL")?.n ?? 0,

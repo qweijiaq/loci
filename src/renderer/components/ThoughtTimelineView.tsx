@@ -1,7 +1,8 @@
 import { useEffect, useState } from 'react'
 
-import type { JudgmentTimelineItem } from '../../shared/models.js'
+import type { JudgmentTimelineItem, Thesis } from '../../shared/models.js'
 import { readError, relativeTime } from '../lib.js'
+import { MarkdownAnswer } from './Markdown.js'
 
 export function ThoughtTimelineView({
   refreshKey,
@@ -69,6 +70,8 @@ export function ThoughtTimelineView({
         </div>
       )}
 
+      <ThesisPanel />
+
       {items.length > 0 && (
         <div className="thoughts-list">
           {items.map((item) => (
@@ -91,5 +94,144 @@ export function ThoughtTimelineView({
         </div>
       )}
     </div>
+  )
+}
+
+
+const KIND_LABELS: Record<Thesis['kind'], string> = {
+  tension: '对立',
+  converge: '共识',
+  gap: '缺口',
+}
+
+function ThesisPanel() {
+  const [theses, setTheses] = useState<Thesis[]>([])
+  const [busyId, setBusyId] = useState('')
+  const [notice, setNotice] = useState('')
+
+  const reload = () => {
+    void window.kg.thesisList().then(setTheses).catch(() => {})
+  }
+  useEffect(reload, [])
+
+  async function discover() {
+    setBusyId('discover')
+    setNotice('')
+    try {
+      const result = await window.kg.thesisDiscover()
+      setNotice(
+        result.created > 0
+          ? `发现了 ${result.created} 个值得写的线索`
+          : result.message ?? '暂时没有发现新的线索——多读几篇再来',
+      )
+      reload()
+    } catch (err) {
+      setNotice(readError(err))
+    } finally {
+      setBusyId('')
+    }
+  }
+
+  async function write(id: string) {
+    setBusyId(id)
+    setNotice('')
+    try {
+      const result = await window.kg.thesisWrite(id)
+      if (!result.ok) setNotice(result.message ?? '这次没写成')
+      reload()
+    } catch (err) {
+      setNotice(readError(err))
+    } finally {
+      setBusyId('')
+    }
+  }
+
+  async function decide(id: string, decision: 'approved' | 'rejected') {
+    setBusyId(id)
+    await window.kg.thesisDecide(id, decision)
+    reload()
+    setBusyId('')
+  }
+
+  async function promote(id: string) {
+    setBusyId(id)
+    setNotice('')
+    try {
+      const result = await window.kg.thesisPromote(id)
+      setNotice(result.ok ? '已存回资料库，可以被搜索，但不会充当其他问题的证据' : result.message ?? '失败')
+    } finally {
+      setBusyId('')
+    }
+  }
+
+  return (
+    <section className="panel thesis-panel">
+      <div className="thesis-head">
+        <div>
+          <h3>系统发散</h3>
+          <p className="hint">
+            基于你存过的东西，系统自己发现的线索：矛盾、共识与缺口。写成文章后由你认可。
+          </p>
+        </div>
+        <button className="btn btn-small" disabled={busyId === 'discover'} onClick={() => void discover()}>
+          {busyId === 'discover' ? '正在看…' : '发现新线索'}
+        </button>
+      </div>
+      {notice && <div className="inbox-notice">{notice}</div>}
+      {theses.length === 0 && <div className="hint thesis-empty">还没有线索。先多存、多读几篇相关内容。</div>}
+      {theses.map((thesis) => (
+        <article className="thesis-card" key={thesis.id}>
+          <div className="thesis-meta">
+            <span className="thesis-kind">{KIND_LABELS[thesis.kind]}</span>
+            <span className="hint">{thesis.evidence.length} 条证据 · {relativeTime(thesis.updatedAt)}</span>
+          </div>
+          <div className="thesis-statement">{thesis.statement}</div>
+          {thesis.article ? (
+            <div className="thesis-article">
+              <MarkdownAnswer text={thesis.article} claims={[]} onCite={() => {}} />
+            </div>
+          ) : (
+            <div className="thesis-evidence">
+              {thesis.evidence.map((e) => (
+                <span className="hint" key={e.claimId}>
+                  {e.stance === 'oppose' ? '⚔ ' : ''}《{e.sourceTitle}》
+                </span>
+              ))}
+            </div>
+          )}
+          <div className="thesis-actions">
+            {thesis.status === 'candidate' && (
+              <button className="btn btn-small btn-primary" disabled={busyId === thesis.id} onClick={() => void write(thesis.id)}>
+                {busyId === thesis.id ? '正在写（约 1 分钟）…' : '写成文章'}
+              </button>
+            )}
+            {thesis.status === 'written' && (
+              <>
+                <button className="btn btn-small" disabled={busyId === thesis.id} onClick={() => void decide(thesis.id, 'approved')}>
+                  认可
+                </button>
+                <button className="btn btn-small btn-ghost" disabled={busyId === thesis.id} onClick={() => void write(thesis.id)}>
+                  重写
+                </button>
+                <button className="btn btn-small btn-ghost" disabled={busyId === thesis.id} onClick={() => void decide(thesis.id, 'rejected')}>
+                  不对，收起来
+                </button>
+              </>
+            )}
+            {thesis.status === 'approved' && (
+              <button className="btn btn-small" disabled={busyId === thesis.id} onClick={() => void promote(thesis.id)}>
+                {busyId === thesis.id ? '存回中…' : '存回资料库'}
+              </button>
+            )}
+          </div>
+        </article>
+      ))}
+
+      {theses.length > 0 && (
+        <div className="hint">
+          这些是系统基于你的资料提出的线索，写不写都由你。
+        </div>
+      )}
+    </section>
   )
 }

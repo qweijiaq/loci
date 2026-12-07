@@ -22,6 +22,7 @@ import type {
   ItemDetail,
   Judgment,
   JudgmentTimelineItem,
+  Thesis,
   SourceLinkView,
   TopicMergeSuggestion,
   ResearchAddedSource,
@@ -392,6 +393,11 @@ export interface KgApi {
   generateReportNow(sourceId: string): Promise<{ ok: boolean; message?: string }>
   reportStats(): Promise<{ ready: number; withReport: number }>
   backfillReports(limit?: number): Promise<{ started: boolean; total: number }>
+  thesisList(): Promise<Thesis[]>
+  thesisDiscover(): Promise<{ created: number; message?: string }>
+  thesisWrite(thesisId: string): Promise<{ ok: boolean; message?: string }>
+  thesisDecide(thesisId: string, decision: 'approved' | 'rejected'): Promise<{ ok: boolean }>
+  thesisPromote(thesisId: string): Promise<{ ok: boolean; sourceId?: string; message?: string }>
   sourceLinks(sourceId: string): Promise<SourceLinkView[]>
   translatePassages(passageIds: string[]): Promise<{
     translations: Array<{ passageId: string; text: string }>
@@ -508,6 +514,11 @@ export const IPC = {
   generateReportNow: 'kg:generate-report-now',
   reportStats: 'kg:report-stats',
   backfillReports: 'kg:backfill-reports',
+  thesisList: 'kg:thesis-list',
+  thesisDiscover: 'kg:thesis-discover',
+  thesisWrite: 'kg:thesis-write',
+  thesisDecide: 'kg:thesis-decide',
+  thesisPromote: 'kg:thesis-promote',
   feedback: 'kg:feedback',
   previewCollectionImport: 'kg:preview-collection-import',
   runCollectionImport: 'kg:run-collection-import',

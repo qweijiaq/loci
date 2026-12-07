@@ -93,6 +93,12 @@ const api: KgApi = {
   generateReportNow: (sourceId: string) => invoke(IPC.generateReportNow, sourceId),
   reportStats: () => invoke(IPC.reportStats),
   backfillReports: (limit?: number) => invoke(IPC.backfillReports, limit),
+  thesisList: () => invoke(IPC.thesisList),
+  thesisDiscover: () => invoke(IPC.thesisDiscover),
+  thesisWrite: (thesisId: string) => invoke(IPC.thesisWrite, thesisId),
+  thesisDecide: (thesisId: string, decision: 'approved' | 'rejected') =>
+    invoke(IPC.thesisDecide, thesisId, decision),
+  thesisPromote: (thesisId: string) => invoke(IPC.thesisPromote, thesisId),
   sourceLinks: (sourceId: string) => invoke(IPC.sourceLinks, sourceId),
   previewCollectionImport: () => invoke(IPC.previewCollectionImport),
   runCollectionImport: (items, onlyUnread?: boolean) =>

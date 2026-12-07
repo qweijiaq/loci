@@ -154,6 +154,8 @@ function sourceFilter(
 ): { sql: string; params: string[] } {
   const clauses: string[] = []
   const params: string[] = []
+  // 系统发散文章（synthesis）可以被搜到、被读，但不充当其他问题的证据
+  clauses.push('p.source_id NOT IN (SELECT id FROM source WHERE is_synthesis = 1)')
   if (ids.length > 0) {
     clauses.push(`p.source_id IN (${ids.map(() => '?').join(',')})`)
     params.push(...ids)
@@ -164,7 +166,6 @@ function sourceFilter(
     )
     params.push(String(Date.now() - sinceDays * 24 * 60 * 60 * 1000))
   }
-  if (clauses.length === 0) return { sql: '', params: [] }
   return { sql: ` AND ${clauses.join(' AND ')}`, params }
 }
 
@@ -493,7 +494,7 @@ export function retrieve(
       `SELECT c.id
        FROM claim c
        JOIN passage p ON p.id = c.passage_id
-       JOIN source s ON s.id = p.source_id AND s.removed_at IS NULL
+       JOIN source s ON s.id = p.source_id AND s.removed_at IS NULL AND s.is_synthesis = 0
        WHERE c.superseded_by IS NULL AND s.fetched_at >= ?
        ORDER BY c.salience DESC, c.created_at ASC
        LIMIT 20`,
