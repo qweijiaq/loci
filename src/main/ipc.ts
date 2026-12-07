@@ -743,7 +743,11 @@ export function registerMainIpc(): void {
       void (async () => {
         for (const row of rows) {
           try {
-            await generateReport(db, row.id, { runtime: context.runtime, modelRef: context.strongModel })
+            await generateReport(db, row.id, {
+              runtime: context.runtime,
+              modelRef: context.strongModel,
+              fastModel: context.fastModel,
+            })
           } catch {
             /* 单篇失败继续下一篇 */
           }
@@ -762,6 +766,7 @@ export function registerMainIpc(): void {
       const doc = await generateReport(db, sourceId, {
         runtime: context.runtime,
         modelRef: context.strongModel,
+        fastModel: context.fastModel,
       })
       return doc ? { ok: true } : { ok: false, message: '正文太短或模型未能成文，可以稍后重试' }
     } catch (error) {

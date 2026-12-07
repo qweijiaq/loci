@@ -16,7 +16,10 @@ export type { ReportDoc, ReportSection }
 
 export interface ReportOptions {
   runtime: AiRuntime
+  /** 成文用的强模型 */
   modelRef: string
+  /** 读薄/提取/核对/修复用的快模型；默认回落到 modelRef */
+  fastModel?: string
   /** 测试注入 */
   generateJson?: (req: LlmRequest<unknown>) => Promise<unknown>
   onProgress?: (message: string) => void
@@ -112,9 +115,9 @@ export async function generateReport(db: Db, sourceId: string, options: ReportOp
         const result = (await call({
           db,
           runtime: options.runtime,
-          modelRef: options.modelRef,
           promptVersion: 'condense@v1',
           schema: CondenseSchema,
+          modelRef: options.fastModel ?? options.modelRef,
           system: '你把材料读薄：保留事实、数字、观点及其性质，输出连贯中文段落。',
           prompt: `压缩到原文的 45–60%，输出连贯段落，禁止列表和“本章/作者认为”式元话语；不要重复上一段已写过的内容。
 ${tail ? `上一块结尾（衔接用）：……${tail}` : ''}
@@ -138,8 +141,8 @@ ${chunk}
     const key = (await call({
       db,
       runtime: options.runtime,
-      modelRef: options.modelRef,
       promptVersion: 'key@v1',
+      modelRef: options.fastModel ?? options.modelRef,
       schema: KeySchema,
       system: '你从材料里提取必须覆盖的关键信息。',
       prompt: `从下面材料提取：entities（专有名词/数字结论/机构产品名，最多20个，每个≤15字）；viewpoints（作者的核心主张，最多5个，每个≤30字）。
@@ -184,8 +187,8 @@ ${material.slice(0, 24000)}
     const viewCheck = (await call({
       db,
       runtime: options.runtime,
-      modelRef: options.modelRef,
       promptVersion: 'viewcheck@v1',
+      modelRef: options.fastModel ?? options.modelRef,
       schema: ViewCheckSchema,
       system: '你核对报告是否覆盖了给定的观点。',
       prompt: `下面是一份报告和它应当覆盖的观点列表。逐观点判断报告正文是否实质覆盖（意思到位即可，不要求原话）。只返回未覆盖的观点原文，全部覆盖则返回空数组。
@@ -209,8 +212,8 @@ ${reportTextOf(doc).slice(0, 20000)}`,
         const repairedRaw = (await call({
           db,
           runtime: options.runtime,
-          modelRef: options.modelRef,
           promptVersion: 'repair@v1',
+          modelRef: options.fastModel ?? options.modelRef,
           schema: WriteSchema,
           system: `${WRITER_RULES}\n这是一次定向修复：只做最小改动补入缺失项，其余内容原样保留。`,
           prompt: `当前报告：

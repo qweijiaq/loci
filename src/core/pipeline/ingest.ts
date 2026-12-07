@@ -276,6 +276,7 @@ async function ingestDoc(doc: ParsedDoc, uri: string, ctx: IngestContext): Promi
         await generateReport(ctx.db, sourceId, {
           runtime: ctx.runtime,
           modelRef: ctx.strongModel,
+          fastModel: ctx.fastModel,
         })
       } catch {
         /* 报告失败不阻断入库；页面可重试 */
