@@ -136,6 +136,57 @@ describe('cleanTranscript', () => {
   })
 })
 
+describe('整理稿优先锚定', () => {
+  it('有 transcript_clean 时模型读整理稿、引语映射回原始碎片入库', async () => {
+    seed('s7', ['前半句讲述一致性哈希适合', '均匀打散的场景很多团队误解了这一点'])
+    db.run(
+      `UPDATE source SET transcript_clean = ? WHERE id = 's7'`,
+      '前半句讲述一致性哈希适合均匀打散的场景，但很多团队误解了这一点，实际落地时还要看访问模式。' +
+        '很多人以为分库分表能解决所有性能问题，这个想法是不对的。' +
+        '正确的做法是先判断访问模式，再选择合适的分片策略，避免为了分库而分库带来的跨库事务的大麻烦，这一点非常关键。',
+    )
+    let promptSeen = ''
+    const fake = async (req: LlmRequest<unknown>) => {
+      promptSeen = String(req.prompt)
+      return {
+        tldr: '讲了分片策略选型。',
+        learnings: [
+          {
+            text: '一致性哈希适合均匀打散，但常被误解',
+            quote: '前半句讲述一致性哈希适合均匀打散的场景，但很多团队误解了这一点',
+          },
+        ],
+        facts: [],
+        opinions: [],
+        limitations: [],
+        worthReading: 'read_original',
+        readingMinutes: 5,
+        suggestedQuestions: [],
+      }
+    }
+    const digest = await buildTranscriptDigest(db, 's7', {
+      runtime: {} as never,
+      modelRef: 'mock:m',
+      generateJson: fake as never,
+    })
+    expect(promptSeen).toContain('但很多团队误解了这一点，实际落地')
+    expect(digest?.learnings.length).toBe(1)
+    const claim = db.get<{ quote: string; passage_id: string }>(
+      `SELECT c.quote, c.passage_id FROM claim c
+       JOIN passage p ON p.id = c.passage_id WHERE p.source_id = 's7'`,
+    )
+    // 入库引语必须是原始碎片里的逐字文本
+    expect(claim?.passage_id).toBe('p-s7-0')
+    expect(claim!.quote.length).toBeGreaterThan(0)
+    const hostText = db.get<{ text: string }>(
+      'SELECT text FROM passage WHERE id = ?',
+      claim!.passage_id,
+    )!.text
+    // 入库引语逐字存在于宿主原始片段中
+    expect(hostText.includes(claim!.quote)).toBe(true)
+  })
+})
+
 describe('跨碎片引语锚定', () => {
   it('引语横跨两个碎片段时挂到起点段而不是丢弃', async () => {
     seed('s6', [
@@ -173,7 +224,7 @@ describe('跨碎片引语锚定', () => {
        JOIN passage p ON p.id = c.passage_id WHERE p.source_id = 's6'`,
     )
     expect(claims.length).toBe(1)
-    expect(claims[0].passage_id).toBe('p-s6-0')
-    expect(claims[0].quote.length).toBeGreaterThan(0)
+    expect(claims[0]?.passage_id).toBe('p-s6-0')
+    expect((claims[0]?.quote ?? '').length).toBeGreaterThan(0)
   })
 })

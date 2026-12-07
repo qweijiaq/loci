@@ -68,6 +68,32 @@ export async function buildTranscriptDigest(
   if (passages.length === 0) return null
   const original = passages.map((row) => row.text).join('\n\n')
   const { text: corrected, reverse } = applyCorrections(original, transcriptCorrections(db, sourceId))
+  // 有整理稿时优先用它：连贯、已修专名，引语锚得上 → 导读不再因碎片而丢条
+  const cleanRow = db.get<{ transcript_clean: string | null }>(
+    'SELECT transcript_clean FROM source WHERE id = ?',
+    sourceId,
+  )
+  const clean = cleanRow?.transcript_clean?.trim() ?? ''
+  const useClean = clean.length >= 120
+  const material = useClean ? clean : corrected
+
+  // 整理稿引语映射回最贴合的原始片段做宿主（外键需指向真实 passage）
+  const hostForQuote = (quote: string): { host: PassageRow; loc: { start: number; end: number } } | null => {
+    if (useClean) {
+      for (const p of passages) {
+        const loc = locateQuote(p.text, quote)
+        if (loc) return { host: p, loc }
+      }
+      // 跨碎片：从长到短找能整体落进某段的最大前缀
+      for (let n = Math.min(quote.length, 40); n >= 8; n--) {
+        const head = quote.slice(0, n)
+        const host = passages.find((p) => locateQuote(p.text, head))
+        if (host) return { host, loc: locateQuote(host.text, head)! }
+      }
+      return null
+    }
+    return null
+  }
 
   // 原始转写里每段的起始偏移，用于把跨碎片的引语挂到覆盖其起点的段上
   const offsets: Array<{ id: string; start: number; end: number }> = []
@@ -96,7 +122,7 @@ export async function buildTranscriptDigest(
         '先完整理解再输出，不逐段摘要。',
       prompt: `素材标题：${title || '（无）'}
 完整转写（含时间顺序）：
-${corrected.slice(0, 24000)}
+${material.slice(0, 24000)}
 
 输出 JSON：
 {
@@ -144,23 +170,38 @@ ${corrected.slice(0, 24000)}
       const text = point.text.trim()
       if (!text) continue
       let verbatim = point.quote
-      if (!locateQuote(original, verbatim)) verbatim = reverseQuote(point.quote, reverse)
-      const located = locateQuote(original, verbatim)
-      if (!located) continue // 锚不回原文的条目宁可不显示
-      let host = passages.find((p) => locateQuote(p.text, verbatim))
-      let hostLoc = host ? locateQuote(host.text, verbatim)! : null
-      if (!host || !hostLoc) {
-        // 引语跨越 ASR 碎片边界：挂到覆盖起点的段，偏移夹到该段范围
-        const span = hostSpan(located.start)
-        const row = span && passages.find((p) => p.id === span.id)
-        if (!row) continue
-        const start = Math.max(0, located.start - span!.start)
-        const end = Math.min(row.text.length, located.end - span!.start)
-        if (end <= start) continue
-        host = row
-        hostLoc = { start, end }
-        verbatim = row.text.slice(start, end)
+      let host: PassageRow | undefined
+      let hostLoc: { start: number; end: number } | null = null
+      if (useClean) {
+        // 引语出自整理稿；映射回最贴合的原始碎片，入库引语取原文逐字，锚点不失真
+        const mapped = hostForQuote(verbatim) ?? (() => {
+          const back = reverseQuote(verbatim, reverse)
+          return back === verbatim ? null : hostForQuote(back)
+        })()
+        if (!mapped) continue
+        host = mapped.host
+        hostLoc = mapped.loc
+        verbatim = host.text.slice(hostLoc.start, hostLoc.end)
+      } else {
+        if (!locateQuote(original, verbatim)) verbatim = reverseQuote(point.quote, reverse)
+        const located = locateQuote(original, verbatim)
+        if (!located) continue // 锚不回原文的条目宁可不显示
+        host = passages.find((p) => locateQuote(p.text, verbatim))
+        hostLoc = host ? locateQuote(host.text, verbatim)! : null
+        if (!host || !hostLoc) {
+          // 引语跨越 ASR 碎片边界：挂到覆盖起点的段，偏移夹到该段范围
+          const span = hostSpan(located.start)
+          const row = span && passages.find((p) => p.id === span.id)
+          if (!row) continue
+          const start = Math.max(0, located.start - span!.start)
+          const end = Math.min(row.text.length, located.end - span!.start)
+          if (end <= start) continue
+          host = row
+          hostLoc = { start, end }
+          verbatim = row.text.slice(start, end)
+        }
       }
+      if (!host || !hostLoc) continue
       const fp = claimFingerprint(text)
       const existing = db.get<{ id: string }>(
         `SELECT c.id FROM claim c JOIN passage p ON p.id = c.passage_id
