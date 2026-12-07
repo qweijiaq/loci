@@ -151,6 +151,7 @@ export interface PublicSettings {
   ocr: boolean
   autoTranslate: boolean
   autoLink: boolean
+  asrModel: string
   lanCapture: boolean
   /** 本机采集服务访问 token（扩展和手机页面用它写入） */
   captureToken: string
@@ -193,6 +194,7 @@ export interface SettingsPatch {
   ocr?: boolean
   autoTranslate?: boolean
   autoLink?: boolean
+  asrModel?: string
   lanCapture?: boolean
   captureToken?: string
   weeklyBriefEnabled?: boolean

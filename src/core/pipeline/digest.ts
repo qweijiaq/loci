@@ -357,7 +357,7 @@ function extractiveDigest(claims: DigestClaimRow[]): SourceDigest {
   }
 }
 
-function persistDigest(
+export function persistDigest(
   db: Db,
   sourceId: string,
   digest: SourceDigest,

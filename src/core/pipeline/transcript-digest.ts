@@ -1,0 +1,192 @@
+import { z } from 'zod'
+
+import { generateJson, type LlmRequest } from '../ai/llm.js'
+import type { AiRuntime } from '../ai/models.js'
+import type { Db } from '../db/db.js'
+import type { ClaimEvidence, DigestItem, SourceDigest, SourceKind } from '../../shared/models.js'
+import { locateQuote } from './extract.js'
+import { persistDigest } from './digest.js'
+import { applyCorrections, transcriptCorrections } from './transcript-correct.js'
+import { claimFingerprint } from '../util/hash.js'
+import { ulid } from '../util/id.js'
+import { searchText } from '../util/tokenize.js'
+
+/** 视频/音频走“整篇转写一次理解”的导读通道，不再逐片段碎抽。 */
+export function usesTranscriptPipeline(kind: SourceKind): boolean {
+  return kind === 'video' || kind === 'audio'
+}
+
+export const TRANSCRIPT_DIGEST_VERSION = 'digest-transcript@v1'
+
+const PointSchema = z.object({ text: z.string(), quote: z.string() })
+const Schema = z.object({
+  tldr: z.string(),
+  learnings: z.array(PointSchema).default([]),
+  facts: z.array(PointSchema).default([]),
+  opinions: z.array(PointSchema).default([]),
+  limitations: z.array(z.string()).default([]),
+  worthReading: z.enum(['summary_only', 'read_original']).default('summary_only'),
+  readingMinutes: z.number().int().positive().default(5),
+  suggestedQuestions: z.array(z.string()).default([]),
+})
+
+interface PassageRow {
+  id: string
+  text: string
+  seq: number
+  start_ms: number | null
+}
+
+export interface TranscriptDigestOptions {
+  runtime: AiRuntime
+  modelRef: string
+  generateJson?: (req: LlmRequest<unknown>) => Promise<unknown>
+}
+
+/** 把修正版引语里的 to→from 还原，保证入库引语逐字命中原始转写。 */
+function reverseQuote(quote: string, reverse: Map<string, string>): string {
+  let out = quote
+  for (const [to, from] of reverse) {
+    if (out.includes(to)) out = out.split(to).join(from)
+  }
+  return out
+}
+
+/**
+ * 音视频导读：整篇转写（含术语求证副本）一次给强模型，
+ * 产出要点必须逐字锚回原始转写，锚不上的丢弃——溯源诚实优先于条数。
+ */
+export async function buildTranscriptDigest(
+  db: Db,
+  sourceId: string,
+  options: TranscriptDigestOptions,
+): Promise<SourceDigest | null> {
+  const passages = db.all<PassageRow>(
+    'SELECT id, text, seq, start_ms FROM passage WHERE source_id = ? ORDER BY seq',
+    sourceId,
+  )
+  if (passages.length === 0) return null
+  const original = passages.map((row) => row.text).join('\n\n')
+  const { text: corrected, reverse } = applyCorrections(original, transcriptCorrections(db, sourceId))
+
+  const title = db.get<{ title: string | null }>('SELECT title FROM source WHERE id = ?', sourceId)?.title ?? ''
+  const call = options.generateJson ?? (generateJson as unknown as (req: LlmRequest<unknown>) => Promise<unknown>)
+  let raw: z.infer<typeof Schema>
+  try {
+    raw = (await call({
+      db,
+      runtime: options.runtime,
+      modelRef: options.modelRef,
+      promptVersion: TRANSCRIPT_DIGEST_VERSION,
+      schema: Schema,
+      system:
+        '你是严谨的编辑，把一段音视频转写整理成结构化导读。你只使用给定材料，不编造；' +
+        '先完整理解再输出，不逐段摘要。',
+      prompt: `素材标题：${title || '（无）'}
+完整转写（含时间顺序）：
+${corrected.slice(0, 24000)}
+
+输出 JSON：
+{
+  "tldr": "脉络一句话开头：这段视频/音频在解决什么问题、给出的答案是什么，随后 2–4 句展开",
+  "learnings": [{"text": "一句可带走的结论", "quote": "支撑它的转写原文逐字片段（20–120字）"}],
+  "facts": [{"text": "可直接引用的事实/数字/条件", "quote": "转写原文逐字片段"}],
+  "opinions": [{"text": "讲述者的判断或预测", "quote": "转写原文逐字片段"}],
+  "limitations": ["样本、前提、没讲到的部分，最多4条"],
+  "worthReading": "summary_only|read_original",
+  "readingMinutes": 8,
+  "suggestedQuestions": ["3个具体问题"]
+}
+
+规则：
+1. learnings 3–5 条、facts 最多 5 条、opinions 最多 3 条；每条的 quote 必须逐字摘自上面的转写，找不到依据的观点不要写。
+2. 商业推广（赞助披露、优惠引导、购买话术及其专属铺垫）不进入任何条目；混合段只保留独立成立的信息。
+3. 保留原文的不确定性强度（“可能”不升格为结论）、数字的单位与“约”、动作的时态；相关/先后不写成因果。
+4. 归属分清实际说话人；不把转述写成亲历。
+5. quote 之外的 text 用常用词直接陈述内容，不写“视频提到”“讲述者认为”这类转述包装，不写“本期/这段视频”等自我指涉。`,
+      temperature: 0,
+      maxOutputTokens: 3000,
+      timeoutMs: 150_000,
+    })) as z.infer<typeof Schema>
+  } catch {
+    return null
+  }
+
+  const runId = ulid()
+  const now = Date.now()
+  db.run(
+    `INSERT INTO extraction_run (id, source_id, stage, provider, model, prompt_version, code_version, status, started_at, finished_at)
+     VALUES (?, ?, 'transcript', ?, ?, ?, '0.1.0', 'ok', ?, ?)`,
+    runId,
+    sourceId,
+    options.modelRef.split(':')[0] ?? 'unknown',
+    options.modelRef,
+    TRANSCRIPT_DIGEST_VERSION,
+    now,
+    now,
+  )
+
+  const bind = (points: z.infer<typeof PointSchema>[], kind: 'fact' | 'opinion'): DigestItem[] => {
+    const out: DigestItem[] = []
+    for (const point of points) {
+      const text = point.text.trim()
+      if (!text) continue
+      let verbatim = point.quote
+      if (!locateQuote(original, verbatim)) verbatim = reverseQuote(point.quote, reverse)
+      const located = locateQuote(original, verbatim)
+      if (!located) continue // 锚不回原文的条目宁可不显示
+      const host = passages.find((p) => locateQuote(p.text, verbatim))
+      if (!host) continue
+      const hostLoc = locateQuote(host.text, verbatim)!
+      const fp = claimFingerprint(text)
+      const existing = db.get<{ id: string }>(
+        `SELECT c.id FROM claim c JOIN passage p ON p.id = c.passage_id
+         WHERE p.source_id = ? AND c.fingerprint = ? LIMIT 1`,
+        sourceId,
+        fp,
+      )
+      let claimId = existing?.id
+      if (!claimId) {
+        claimId = ulid()
+        db.run(
+          `INSERT INTO claim (id, passage_id, run_id, quote, quote_start, quote_end, text, search_text,
+             kind, confidence, salience, derivation_depth, fingerprint, evidence, created_at)
+           VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, 0.85, 0.7, 0, ?, ?, ?)`,
+          claimId,
+          host.id,
+          runId,
+          verbatim,
+          hostLoc.start,
+          hostLoc.end,
+          text,
+          searchText(text),
+          kind,
+          fp,
+          JSON.stringify([{ text, quote: verbatim, quoteStart: hostLoc.start, passageId: host.id }]),
+          now,
+        )
+      }
+      out.push({ text, claimIds: [claimId] })
+    }
+    return out
+  }
+
+  const learnings = bind(raw.learnings, 'fact')
+  const facts = bind(raw.facts, 'fact')
+  const opinions = bind(raw.opinions, 'opinion')
+  const tldr = raw.tldr.trim()
+  if (!tldr || (learnings.length === 0 && facts.length === 0)) return null
+
+  const digest: SourceDigest = {
+    tldr,
+    learnings,
+    facts,
+    opinions,
+    limitations: raw.limitations.slice(0, 4),
+    worthReading: raw.worthReading,
+    readingMinutes: raw.readingMinutes,
+    suggestedQuestions: raw.suggestedQuestions.slice(0, 6),
+  }
+  persistDigest(db, sourceId, digest, options.modelRef, TRANSCRIPT_DIGEST_VERSION)
+  return digest
+}

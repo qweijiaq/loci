@@ -541,7 +541,8 @@ export async function fetchMedia(url: string, referer?: string): Promise<Buffer>
   return Buffer.from(await response.arrayBuffer())
 }
 
-export function asrConfig(): { apiKey: string; baseUrl?: string } | undefined {
+export function asrConfig(): { apiKey: string; baseUrl?: string; model?: string } | undefined {
+  const model = readSettings().asrModel || 'qwen3-asr-flash'
   const runtime = getRuntime()
   const connection = runtime.connections.find(
     (item) => item.provider === 'alibaba' && (item.apiKey || process.env.ALIBABA_API_KEY),
@@ -552,9 +553,9 @@ export function asrConfig(): { apiKey: string; baseUrl?: string } | undefined {
     const baseUrl = raw.includes('/compatible-mode/')
       ? raw.replace(/\/+$/, '')
       : 'https://dashscope.aliyuncs.com/compatible-mode/v1'
-    return { apiKey: connection.apiKey || process.env.ALIBABA_API_KEY || '', baseUrl }
+    return { apiKey: connection.apiKey || process.env.ALIBABA_API_KEY || '', baseUrl, model }
   }
-  if (process.env.ALIBABA_API_KEY) return { apiKey: process.env.ALIBABA_API_KEY }
+  if (process.env.ALIBABA_API_KEY) return { apiKey: process.env.ALIBABA_API_KEY, model }
   return undefined
 }
 

@@ -11,7 +11,59 @@ import { UnsupportedInputError } from './types.js'
 
 const CHUNK_SECONDS = 120
 const SAMPLE_RATE = 16000
-const MAX_FRAMES = 40
+const MAX_FRAMES = 12
+
+/**
+ * 把一段 ASR 文本按句子切开，并按字符数比例分配时间戳。
+ * 短句自动合并到 ~20 字以上，单条 cue 不超过 60 字；块尾对齐 chunk 结束。
+ */
+export function splitTranscriptWithTime(
+  text: string,
+  startMs: number,
+  endMs: number,
+): Array<{ text: string; startMs: number; endMs: number }> {
+  const trimmed = text.trim()
+  if (!trimmed) return []
+  const sentences: string[] = []
+  let buf = ''
+  for (let i = 0; i < trimmed.length; i++) {
+    const ch = trimmed[i]!
+    buf += ch
+    const next = trimmed[i + 1]
+    const isBreak =
+      '。！？；'.includes(ch) ||
+      (ch !== '.' && ['!', '?', ';'].includes(ch)) ||
+      (ch === '.' && !(next !== undefined && /[0-9]/.test(next)))
+    if (isBreak) {
+      if (buf.trim()) sentences.push(buf.trim())
+      buf = ''
+    }
+  }
+  if (buf.trim()) sentences.push(buf.trim())
+
+  const cues: string[] = []
+  let acc = ''
+  for (const s of sentences) {
+    if (acc && (acc.length >= 10 || (acc + s).length > 60)) {
+      cues.push(acc)
+      acc = s
+    } else {
+      acc += s
+    }
+  }
+  if (acc) cues.push(acc)
+
+  const totalChars = cues.reduce((sum, c) => sum + c.length, 0) || 1
+  const duration = endMs - startMs
+  let cursor = startMs
+  return cues.map((c, index) => {
+    const span =
+      index === cues.length - 1 ? endMs - cursor : Math.round((c.length / totalChars) * duration)
+    const cue = { text: c, startMs: cursor, endMs: cursor + span }
+    cursor += span
+    return cue
+  })
+}
 
 export interface AsrConfig {
   apiKey: string
@@ -81,12 +133,18 @@ export async function parseMedia(
         continue
       }
       if (!text.trim()) continue
-      audioBlocks.push({
+      for (const cue of splitTranscriptWithTime(
         text,
-        modality: 'text',
-        startMs: Math.round(start * 1000),
-        endMs: Math.round(end * 1000),
-      })
+        Math.round(start * 1000),
+        Math.round(end * 1000),
+      )) {
+        audioBlocks.push({
+          text: cue.text,
+          modality: 'text',
+          startMs: cue.startMs,
+          endMs: cue.endMs,
+        })
+      }
     }
 
     let frameBlocks: Block[] = []

@@ -38,6 +38,7 @@ interface StoredSettings {
   ocr: boolean
   autoTranslate: boolean
   autoLink: boolean
+  asrModel: string
   lanCapture: boolean
   /** 本机采集服务的访问 token，首次启动自动生成 */
   captureToken: string
@@ -89,6 +90,7 @@ const DEFAULTS: StoredSettings = {
   ocr: process.env.KG_OCR === '1',
   autoTranslate: true,
   autoLink: true,
+  asrModel: 'qwen3-asr-flash',
   lanCapture: false,
   captureToken: '',
   weeklyBriefEnabled: false,
@@ -538,6 +540,7 @@ export function publicSettings(stored = readSettings()): PublicSettings {
     ocr: stored.ocr ?? false,
     autoTranslate: stored.autoTranslate ?? true,
     autoLink: stored.autoLink ?? true,
+    asrModel: stored.asrModel || 'qwen3-asr-flash',
     lanCapture: stored.lanCapture ?? false,
     captureToken: stored.captureToken ?? '',
     weeklyBriefEnabled: stored.weeklyBriefEnabled ?? false,
@@ -587,6 +590,7 @@ export function patchSettings(patch: SettingsPatch): PublicSettings {
   if (typeof patch.ocr === 'boolean') stored.ocr = patch.ocr
   if (typeof patch.autoTranslate === 'boolean') stored.autoTranslate = patch.autoTranslate
   if (typeof patch.autoLink === 'boolean') stored.autoLink = patch.autoLink
+  if (typeof patch.asrModel === 'string' && patch.asrModel.trim()) stored.asrModel = patch.asrModel.trim()
   if (typeof patch.lanCapture === 'boolean') stored.lanCapture = patch.lanCapture
   if (typeof patch.captureToken === 'string') stored.captureToken = patch.captureToken
   if (typeof patch.weeklyBriefEnabled === 'boolean') {

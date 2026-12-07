@@ -16,6 +16,12 @@ import { ulid } from '../util/id.js'
 import { EXTRACT_VERSION, buildMockTerms, extractPassage } from './extract.js'
 import { persistClaims } from './persist.js'
 import { generateDigest } from './digest.js'
+import {
+  TRANSCRIPT_DIGEST_VERSION,
+  buildTranscriptDigest,
+  usesTranscriptPipeline,
+} from './transcript-digest.js'
+import { correctTranscriptTerms } from './transcript-correct.js'
 import { embedSourceClaims } from './embeddings.js'
 import { segmentDoc } from './segment.js'
 import { longFormLength } from '../research/quality.js'
@@ -246,6 +252,73 @@ async function ingestDoc(doc: ParsedDoc, uri: string, ctx: IngestContext): Promi
         Date.now(),
       )
       passages.push({ id: passageId, draft })
+    }
+
+    // 视频/音频：整篇转写一次理解（术语求证 → 全文导读），不逐片段碎抽
+    if (usesTranscriptPipeline(doc.kind) && canUseModel) {
+      progress({ stage: 'extract', message: '正在通读完整转写并生成导读…' })
+      try {
+        await correctTranscriptTerms(ctx.db, sourceId, {
+          runtime: ctx.runtime,
+          modelRef: ctx.fastModel,
+        })
+      } catch {
+        /* 术语求证失败不影响导读 */
+      }
+      const transcriptDigest = await buildTranscriptDigest(ctx.db, sourceId, {
+        runtime: ctx.runtime,
+        modelRef: ctx.strongModel,
+      })
+      const boundClaimIds = new Set<string>()
+      if (transcriptDigest) {
+        for (const item of [
+          ...transcriptDigest.learnings,
+          ...transcriptDigest.facts,
+          ...transcriptDigest.opinions,
+        ]) {
+          for (const id of item.claimIds) boundClaimIds.add(id)
+        }
+        try {
+          await embedSourceClaims(ctx.db, sourceId, ctx.runtime)
+        } catch {
+          /* 向量失败不阻塞 */
+        }
+        setStatus(ctx.db, sourceId, 'ready')
+      } else {
+        setStatus(ctx.db, sourceId, 'raw', '转写导读没有生成，原文已保留，可以重试')
+      }
+      ctx.db.run(
+        `UPDATE extraction_run SET status = 'ok', finished_at = ? WHERE id = ?`,
+        Date.now(),
+        runId,
+      )
+      return {
+        sourceId,
+        title: doc.title,
+        kind: doc.kind,
+        duplicate: false,
+        passages: passages.length,
+        claimsExtracted: boundClaimIds.size,
+        claimsKept: boundClaimIds.size,
+        claimsDropped: 0,
+        claimsAfterMerge: boundClaimIds.size,
+        extractVersion: TRANSCRIPT_DIGEST_VERSION,
+        dropReasons: {},
+        newConcepts: 0,
+        conceptsTouched: 0,
+        edgesCreated: 0,
+        corroborations: 0,
+        contradictions: 0,
+        failedPassages: 0,
+        models: [ctx.strongModel],
+        visionModel,
+        digest: !!transcriptDigest,
+        contentChars: contentStats.chars,
+        contentHan: contentStats.han,
+        contentWords: contentStats.words,
+        durationMs: Date.now() - started,
+        errors: [],
+      }
     }
 
     const mockTerms = ctx.demoMode ? buildMockTerms(text) : []
