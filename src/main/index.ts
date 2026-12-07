@@ -78,6 +78,8 @@ import {
   startWeeklyScheduler,
   waitForJobsIdle,
 } from './runtime.js'
+import { buildTranscriptDigest } from '../core/pipeline/transcript-digest.js'
+import { correctTranscriptTerms } from '../core/pipeline/transcript-correct.js'
 import { registerMainIpc } from './ipc.js'
 import {
   listDeleted,
@@ -296,6 +298,72 @@ function createWindow(): BrowserWindow {
 
 app.whenReady().then(async () => {
   registerMainIpc()
+
+  // 一次性入库（在 Electron 内运行，具备 FTS5）：npx electron dist/main/index.cjs --ingest '<url>'
+  const ingestFlag = process.argv.indexOf('--ingest')
+  if (ingestFlag >= 0 && process.argv[ingestFlag + 1]) {
+    const target = process.argv[ingestFlag + 1]!
+    try {
+      const result = await executeIngest(
+        /^https?:\/\//i.test(target) ? { kind: 'url', url: target } : { kind: 'file', path: target },
+        (event) => process.stdout.write(`[${event.stage}] ${event.message}\n`),
+      )
+      const receipt = result.receipts[0]
+      process.stdout.write(
+        `INGEST_RESULT ${JSON.stringify({
+          ok: !!receipt,
+          sourceId: receipt?.sourceId,
+          title: receipt?.title,
+          kind: receipt?.kind,
+          passages: receipt?.passages,
+          claims: receipt?.claimsKept,
+          digest: receipt?.digest,
+          failures: result.failures,
+        })}\n`,
+      )
+      app.exit(receipt ? 0 : 1)
+    } catch (error) {
+      process.stdout.write(`INGEST_FAIL ${error instanceof Error ? error.message : String(error)}\n`)
+      app.exit(1)
+    }
+    return
+  }
+
+  // 一次性重生成导读（不重跑 ASR）：npx electron dist/main/index.cjs --digest <sourceId>
+  const digestFlag = process.argv.indexOf('--digest')
+  if (digestFlag >= 0 && process.argv[digestFlag + 1]) {
+    const sourceId = process.argv[digestFlag + 1]!
+    const context = modelContext()
+    try {
+      await correctTranscriptTerms(db, sourceId, {
+        runtime: context.runtime,
+        modelRef: context.strongModel,
+      })
+      const digest = await buildTranscriptDigest(db, sourceId, {
+        runtime: context.runtime,
+        modelRef: context.strongModel,
+      })
+      const source = db.get<{ title: string | null; status: string; meta: string | null; digest: string | null }>(
+        'SELECT title, status, meta, digest FROM source WHERE id = ?',
+        sourceId,
+      )
+      process.stdout.write(
+        `DIGEST_RESULT ${JSON.stringify({
+          ok: !!digest,
+          title: source?.title,
+          status: source?.status,
+          learnings: digest?.learnings.length ?? 0,
+          facts: digest?.facts.length ?? 0,
+          termCorrections: source?.meta ? (JSON.parse(source.meta).termCorrections?.length ?? 0) : 0,
+        })}\n`,
+      )
+      app.exit(digest ? 0 : 1)
+    } catch (error) {
+      process.stdout.write(`DIGEST_FAIL ${error instanceof Error ? error.message : String(error)}\n`)
+      app.exit(1)
+    }
+    return
+  }
 
   if (
     await runSmokeBranch({

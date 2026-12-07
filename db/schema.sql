@@ -59,6 +59,11 @@ CREATE TABLE source (
     digest            TEXT,                                  -- JSON：结构化导读（SourceDigest）
     digest_model      TEXT,                                  -- 生成导读用的模型
     digest_version    TEXT,                                  -- 导读 prompt/schema 版本
+    report            TEXT,                                  -- JSON：中文精读报告（主交付物）
+    report_model      TEXT,
+    report_version    TEXT,
+    report_generated_at INTEGER,
+    report_error      TEXT,
     processed_at      INTEGER,                               -- 最近一次处理结束时间
     opened_at         INTEGER,                               -- 最近一次打开时间（未读点用）
     removed_at        INTEGER,                               -- 软删除时间；超过保留期才物理清退

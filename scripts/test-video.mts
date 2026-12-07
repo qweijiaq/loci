@@ -4,7 +4,7 @@
 import fs from 'node:fs'
 import path from 'node:path'
 
-const HOME = path.resolve('.tmp/video-test')
+const HOME = process.env.KG_HOME ? path.resolve(process.env.KG_HOME) : path.resolve('.tmp/video-test')
 fs.mkdirSync(HOME, { recursive: true })
 process.env.KG_HOME = HOME
 

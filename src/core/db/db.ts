@@ -144,6 +144,11 @@ export class Db {
     add('processed_at', 'INTEGER')
     add('opened_at', 'INTEGER')
     add('removed_at', 'INTEGER')
+    add('report', 'TEXT')
+    add('report_model', 'TEXT')
+    add('report_version', 'TEXT')
+    add('report_generated_at', 'INTEGER')
+    add('report_error', 'TEXT')
   }
 
   private applyFtsSchema(): void {
