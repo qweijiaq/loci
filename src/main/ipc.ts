@@ -69,6 +69,7 @@ import {
 import { listLegacySources, upgradeLegacySource } from '../core/pipeline/legacy-upgrade.js'
 import { buildTranscriptDigest, usesTranscriptPipeline } from '../core/pipeline/transcript-digest.js'
 import { correctTranscriptTerms } from '../core/pipeline/transcript-correct.js'
+import { cleanTranscript } from '../core/pipeline/transcript-clean.js'
 import {
   auditArticle,
   draftArticle,
@@ -1104,6 +1105,14 @@ export function registerMainIpc(): void {
         })
       } catch {
         /* 术语修正失败不阻断导读 */
+      }
+      try {
+        await cleanTranscript(db, id, {
+          runtime: context.runtime,
+          modelRef: context.strongModel,
+        })
+      } catch {
+        /* 整理失败退回原始转写 */
       }
       const digest = await buildTranscriptDigest(db, id, {
         runtime: context.runtime,

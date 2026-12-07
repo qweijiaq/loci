@@ -22,6 +22,7 @@ import {
   usesTranscriptPipeline,
 } from './transcript-digest.js'
 import { correctTranscriptTerms } from './transcript-correct.js'
+import { cleanTranscript } from './transcript-clean.js'
 import { generateReport } from '../report/report.js'
 import { embedSourceClaims } from './embeddings.js'
 import { segmentDoc } from './segment.js'
@@ -266,6 +267,15 @@ async function ingestDoc(doc: ParsedDoc, uri: string, ctx: IngestContext): Promi
         })
       } catch {
         /* 术语求证失败不影响导读 */
+      }
+      // 整理稿：缝合碎片段 + 修明显错字/专名，供原文展示与精读报告复用
+      try {
+        await cleanTranscript(ctx.db, sourceId, {
+          runtime: ctx.runtime,
+          modelRef: ctx.strongModel,
+        })
+      } catch {
+        /* 整理失败退回原始转写 */
       }
       const transcriptDigest = await buildTranscriptDigest(ctx.db, sourceId, {
         runtime: ctx.runtime,

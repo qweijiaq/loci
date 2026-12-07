@@ -63,6 +63,8 @@ export function ItemView({
   const [feedbackValue, setFeedbackValue] = useState<-1 | 1 | null>(null)
   const restoredReadingRef = useRef<string | null>(null)
   const [originalQuery, setOriginalQuery] = useState('')
+  // 音视频整理稿优先展示；切到逐段原稿后记住选择
+  const [showRawTranscript, setShowRawTranscript] = useState(false)
   const [selectedQuote, setSelectedQuote] = useState('')
   const [notePickerOpen, setNotePickerOpen] = useState(false)
   const [pickerNotes, setPickerNotes] = useState<NoteSummary[]>([])
@@ -622,8 +624,53 @@ export function ItemView({
         </div>
       </div>
 
-      {passagesOpen && (
+      {passagesOpen && detail?.transcriptClean && !showRawTranscript ? (
+        <div className="transcript-clean-wrap">
+          <div className="item-original-search">
+            <span className="hint">
+              整理稿：缝合碎片句、修正明显错字与专有名词；原始逐字稿仍保留
+            </span>
+            <span className="transcript-clean-tools">
+              <button
+                type="button"
+                className="btn btn-small btn-ghost"
+                onClick={() => setShowRawTranscript(true)}
+              >
+                看逐段原稿（{detail.passages.length} 段）
+              </button>
+              <button
+                type="button"
+                className="btn btn-small btn-ghost"
+                onClick={() => {
+                  void navigator.clipboard.writeText(detail.transcriptClean ?? '').then(() =>
+                    setNotice('已复制整理稿'),
+                  )
+                }}
+              >
+                复制整理稿
+              </button>
+            </span>
+          </div>
+          {detail.transcriptClean.split(/\n{2,}/).map((para, index) => (
+            <p className="transcript-clean-para" key={index}>
+              {para}
+            </p>
+          ))}
+        </div>
+      ) : passagesOpen ? (
         <>
+          {detail?.transcriptClean && (
+            <div className="item-original-search">
+              <span className="hint">正在看 ASR 逐段原稿（碎片为转写原始形态）</span>
+              <button
+                type="button"
+                className="btn btn-small btn-ghost"
+                onClick={() => setShowRawTranscript(false)}
+              >
+                回到整理稿
+              </button>
+            </div>
+          )}
           <div className="item-original-search">
             <TextField
               value={originalQuery}
@@ -769,7 +816,7 @@ export function ItemView({
             </div>
           )}
         </>
-      )}
+      ) : null}
     </section>
   )
 

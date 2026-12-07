@@ -69,6 +69,18 @@ export async function buildTranscriptDigest(
   const original = passages.map((row) => row.text).join('\n\n')
   const { text: corrected, reverse } = applyCorrections(original, transcriptCorrections(db, sourceId))
 
+  // 原始转写里每段的起始偏移，用于把跨碎片的引语挂到覆盖其起点的段上
+  const offsets: Array<{ id: string; start: number; end: number }> = []
+  {
+    let cursor = 0
+    for (const p of passages) {
+      offsets.push({ id: p.id, start: cursor, end: cursor + p.text.length })
+      cursor += p.text.length + 2 // '\n\n'
+    }
+  }
+  const hostSpan = (start: number): (typeof offsets)[number] | undefined =>
+    offsets.find((o) => start >= o.start && start < o.end) ?? offsets.find((o) => o.start >= start)
+
   const title = db.get<{ title: string | null }>('SELECT title FROM source WHERE id = ?', sourceId)?.title ?? ''
   const call = options.generateJson ?? (generateJson as unknown as (req: LlmRequest<unknown>) => Promise<unknown>)
   let raw: z.infer<typeof Schema>
@@ -135,9 +147,20 @@ ${corrected.slice(0, 24000)}
       if (!locateQuote(original, verbatim)) verbatim = reverseQuote(point.quote, reverse)
       const located = locateQuote(original, verbatim)
       if (!located) continue // 锚不回原文的条目宁可不显示
-      const host = passages.find((p) => locateQuote(p.text, verbatim))
-      if (!host) continue
-      const hostLoc = locateQuote(host.text, verbatim)!
+      let host = passages.find((p) => locateQuote(p.text, verbatim))
+      let hostLoc = host ? locateQuote(host.text, verbatim)! : null
+      if (!host || !hostLoc) {
+        // 引语跨越 ASR 碎片边界：挂到覆盖起点的段，偏移夹到该段范围
+        const span = hostSpan(located.start)
+        const row = span && passages.find((p) => p.id === span.id)
+        if (!row) continue
+        const start = Math.max(0, located.start - span!.start)
+        const end = Math.min(row.text.length, located.end - span!.start)
+        if (end <= start) continue
+        host = row
+        hostLoc = { start, end }
+        verbatim = row.text.slice(start, end)
+      }
       const fp = claimFingerprint(text)
       const existing = db.get<{ id: string }>(
         `SELECT c.id FROM claim c JOIN passage p ON p.id = c.passage_id

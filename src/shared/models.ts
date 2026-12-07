@@ -160,6 +160,8 @@ export interface ItemDetail {
   report?: ReportDoc | null
   reportError?: string | null
   reportGeneratedAt?: number | null
+  /** 音视频整理稿（模型缝合碎片+修错字）；无则原文视图退回碎片段 */
+  transcriptClean?: string | null
 }
 
 export interface Receipt {

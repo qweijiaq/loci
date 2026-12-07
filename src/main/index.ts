@@ -81,6 +81,7 @@ import {
 import { buildTranscriptDigest } from '../core/pipeline/transcript-digest.js'
 import { generateReport } from '../core/report/report.js'
 import { correctTranscriptTerms } from '../core/pipeline/transcript-correct.js'
+import { cleanTranscript } from '../core/pipeline/transcript-clean.js'
 import { registerMainIpc } from './ipc.js'
 import {
   listDeleted,
@@ -335,7 +336,16 @@ app.whenReady().then(async () => {
   if (reportFlag >= 0 && process.argv[reportFlag + 1]) {
     const context = modelContext()
     try {
-      const doc = await generateReport(db, process.argv[reportFlag + 1]!, {
+      const reportId = process.argv[reportFlag + 1]!
+      await correctTranscriptTerms(db, reportId, {
+        runtime: context.runtime,
+        modelRef: context.strongModel,
+      })
+      await cleanTranscript(db, reportId, {
+        runtime: context.runtime,
+        modelRef: context.strongModel,
+      })
+      const doc = await generateReport(db, reportId, {
         runtime: context.runtime,
         modelRef: context.strongModel,
         onProgress: (message) => process.stdout.write(`[report] ${message}\n`),
@@ -362,6 +372,10 @@ app.whenReady().then(async () => {
     const context = modelContext()
     try {
       await correctTranscriptTerms(db, sourceId, {
+        runtime: context.runtime,
+        modelRef: context.strongModel,
+      })
+      await cleanTranscript(db, sourceId, {
         runtime: context.runtime,
         modelRef: context.strongModel,
       })

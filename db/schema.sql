@@ -64,6 +64,8 @@ CREATE TABLE source (
     report_version    TEXT,
     report_generated_at INTEGER,
     report_error      TEXT,
+    transcript_clean  TEXT,                                  -- 音视频：模型整理的连贯转写（修碎片/错字/专名）
+    transcript_clean_at INTEGER,
     processed_at      INTEGER,                               -- 最近一次处理结束时间
     opened_at         INTEGER,                               -- 最近一次打开时间（未读点用）
     removed_at        INTEGER,                               -- 软删除时间；超过保留期才物理清退

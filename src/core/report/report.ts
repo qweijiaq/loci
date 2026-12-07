@@ -3,6 +3,7 @@ import { z } from 'zod'
 import { generateJson, type LlmRequest } from '../ai/llm.js'
 import type { AiRuntime } from '../ai/models.js'
 import type { Db } from '../db/db.js'
+import { cleanTranscriptFor } from '../pipeline/transcript-clean.js'
 
 export const REPORT_VERSION = 'report@v1'
 
@@ -92,7 +93,11 @@ export async function generateReport(db: Db, sourceId: string, options: ReportOp
     'SELECT text FROM passage WHERE source_id = ? ORDER BY seq',
     sourceId,
   )
-  const fullText = passages.map((row) => row.text).join('\n\n')
+  const fullText = cleanTranscriptFor(
+    db,
+    sourceId,
+    passages.map((row) => row.text).join('\n\n'),
+  )
   if (fullText.trim().length < 40) return null
 
   const fail = (message: string) => {

@@ -75,6 +75,8 @@ export class Db {
       ['translate_model', 'TEXT'],
       ['translate_attempts', 'INTEGER NOT NULL DEFAULT 0'],
       ['translate_error', 'TEXT'],
+      ['transcript_clean', 'TEXT'],
+      ['transcript_clean_at', 'INTEGER'],
     ] as const) {
       if (columns.includes(name)) continue
       try {
