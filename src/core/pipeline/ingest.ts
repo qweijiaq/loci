@@ -258,9 +258,10 @@ async function ingestDoc(doc: ParsedDoc, uri: string, ctx: IngestContext): Promi
     if (usesTranscriptPipeline(doc.kind) && canUseModel) {
       progress({ stage: 'extract', message: '正在通读完整转写并生成导读…' })
       try {
+        // 术语求证是质量关键单程调用：走强模型（flash 额度耗尽时会静默返回 0 条）
         await correctTranscriptTerms(ctx.db, sourceId, {
           runtime: ctx.runtime,
-          modelRef: ctx.fastModel,
+          modelRef: ctx.strongModel,
         })
       } catch {
         /* 术语求证失败不影响导读 */
