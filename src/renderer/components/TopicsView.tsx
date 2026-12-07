@@ -11,6 +11,7 @@ import type {
 import { Select, TextField } from './controls.js'
 import { TopicGraphView } from './TopicGraphView.js'
 import { readError } from '../lib.js'
+import { InlineText } from './Markdown.js'
 
 const SLOT_ORDER: CoverageSlot[] = [
   'definition',
@@ -648,7 +649,7 @@ function TopicDetail({
                 key={claim.claimId}
                 onClick={() => onOpenItem(claim.sourceId, claim.passageId)}
               >
-                <span className="topic-claim-quote">{claim.quote}</span>
+                <span className="topic-claim-quote"><InlineText text={claim.quote} /></span>
                 <span className="topic-claim-meta">
                   {claim.sourceTitle ?? claim.sourceUri}
                 </span>

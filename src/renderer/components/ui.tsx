@@ -2,6 +2,7 @@ import { useEffect } from 'react'
 
 import type { ClaimEvidence } from '../../shared/models.js'
 import type { ProgressEvent } from '../../shared/protocol.js'
+import { InlineText } from './Markdown.js'
 
 export function Metric({
   value,
@@ -99,7 +100,7 @@ export function EvidenceDrawer({
                 className="evidence-item"
                 style={{ cursor: 'default', marginBottom: 8 }}
               >
-                <div className="evidence-quote">{item.text ?? item.quote}</div>
+                <div className="evidence-quote"><InlineText text={item.text ?? item.quote ?? ''} /></div>
               </div>
             ))}
           </div>

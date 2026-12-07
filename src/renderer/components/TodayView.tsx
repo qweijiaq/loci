@@ -207,7 +207,7 @@ export function TodayView({
                 <button className="btn" onClick={() => onOpenLibrary('list')}>
                   去存一篇
                 </button>
-                <button className="btn btn-small btn-ghost" onClick={rotate}>
+                <button className="btn btn-ghost" onClick={rotate}>
                   换一批
                 </button>
               </div>
@@ -252,11 +252,11 @@ export function TodayView({
                   >
                     开始阅读
                   </button>
-                  <button className="btn btn-small btn-ghost" onClick={rotate}>
+                  <button className="btn btn-ghost" onClick={rotate}>
                     换一篇
                   </button>
                   <button
-                    className="btn btn-small btn-ghost"
+                    className="btn btn-ghost"
                     disabled={busyId === lead.sourceId}
                     onClick={() => void notInterested(lead)}
                   >

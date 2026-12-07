@@ -67,7 +67,7 @@ export function Onboarding({
             <div className="onboarding-actions">
               {!hasConnection && (
                 <button
-                  className="btn btn-small"
+                  className="btn"
                   onClick={() => {
                     finish()
                     onOpenSettings()

@@ -16,6 +16,7 @@ import { MarkdownAnswer } from './Markdown.js'
 import { insertAfterSection, replaceSectionHeading } from '../../core/writing/markdown.js'
 import { EvidenceDrawer } from './ui.js'
 import { readError } from '../lib.js'
+import { InlineText } from './Markdown.js'
 
 interface Draft {
   markdown: string
@@ -775,7 +776,7 @@ export function WriteView({
                   <div className="write-material-list">
                     {materials.map((claim) => (
                       <div className="write-material" key={claim.claimId}>
-                        <span className="write-material-quote">{claim.quote}</span>
+                        <span className="write-material-quote"><InlineText text={claim.quote} /></span>
                         <div className="write-material-actions">
                           <span className="write-material-source">
                             {claim.sourceTitle ?? claim.sourceUri}

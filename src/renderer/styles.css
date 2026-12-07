@@ -1950,10 +1950,6 @@ mark {
   line-height: 1.7;
 }
 
-.item-retry {
-  margin-top: 14px;
-}
-
 .digest-tldr {
   margin: 0;
   color: var(--text);

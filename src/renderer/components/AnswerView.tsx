@@ -8,7 +8,7 @@ import type {
 } from '../../shared/models.js'
 import type { AskEvent } from '../../shared/protocol.js'
 import { TextArea } from './controls.js'
-import { MarkdownAnswer } from './Markdown.js'
+import { InlineText, MarkdownAnswer } from './Markdown.js'
 import { EvidenceDrawer } from './ui.js'
 import { readError } from '../lib.js'
 
@@ -620,7 +620,7 @@ export function AnswerView({
             <div className="conflict-row" key={`${pair.left.claimId}-${pair.right.claimId}-${index}`}>
               <div className="conflict-side">
                 <span className="conflict-badge">{badge(pair.left, scopeMode)}</span>
-                <p>{pair.left.quote}</p>
+                <p><InlineText text={pair.left.quote} /></p>
                 <div className="conflict-source">
                   {pair.left.sourceTitle ?? pair.left.sourceUri}
                 </div>
@@ -628,7 +628,7 @@ export function AnswerView({
               <div className="conflict-vs">VS</div>
               <div className="conflict-side">
                 <span className="conflict-badge">{badge(pair.right, scopeMode)}</span>
-                <p>{pair.right.quote}</p>
+                <p><InlineText text={pair.right.quote} /></p>
                 <div className="conflict-source">
                   {pair.right.sourceTitle ?? pair.right.sourceUri}
                 </div>
@@ -666,7 +666,7 @@ export function AnswerView({
                     key={claim.claimId}
                     onClick={() => setDrawer(claim)}
                   >
-                    <span className="answer-evidence-quote">“{claim.quote}”</span>
+                    <span className="answer-evidence-quote">“<InlineText text={claim.quote} />”</span>
                     <span className="answer-evidence-meta">
                       {claim.page ? `第 ${claim.page} 页 · ` : ''}
                       {claim.corroborationCount > 0

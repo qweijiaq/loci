@@ -10,6 +10,7 @@ import { TextArea } from './controls.js'
 import { MarkdownAnswer } from './Markdown.js'
 import { EvidenceDrawer } from './ui.js'
 import { readError, relativeTime } from '../lib.js'
+import { InlineText } from './Markdown.js'
 
 const FOLLOW_UPS = ['这个结论有原文依据吗？', '有哪些相反的说法？', '还缺什么资料？']
 
@@ -194,7 +195,7 @@ export function ThreadsView({
                           <span className="thread-citation-source">
                             [{citation.scope === 'related' ? '相关' : '本篇'}] {citation.sourceTitle ?? citation.sourceUri}
                           </span>
-                          <span className="thread-citation-quote">{citation.quote}</span>
+                          <span className="thread-citation-quote"><InlineText text={citation.quote} /></span>
                         </button>
                       ))}
                     </div>

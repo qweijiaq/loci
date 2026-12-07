@@ -193,7 +193,7 @@ export function WeeklyView({
 
           <div className="weekly-actions">
             <button
-              className="btn btn-small"
+              className="btn"
               disabled={briefBusy || weekly.sourceIds.length === 0}
               onClick={() => void generateBrief()}
             >

@@ -1150,11 +1150,11 @@ export function ItemView({
                   <button className="btn btn-primary" onClick={focusFollowUp}>
                     问这一篇
                   </button>
-                  <button className="btn btn-small" onClick={() => setViewMode('digest')}>
+                  <button className="btn" onClick={() => setViewMode('digest')}>
                     看完整导读
                   </button>
                   {onOpenWeekly && (
-                    <button className="btn btn-small btn-ghost" onClick={onOpenWeekly}>
+                    <button className="btn btn-ghost" onClick={onOpenWeekly}>
                       回本周看看
                     </button>
                   )}

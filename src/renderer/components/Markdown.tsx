@@ -90,6 +90,12 @@ function parseBlocks(source: string): Block[] {
   return blocks
 }
 
+/** 短文本（引语/摘录）的内联渲染：去掉行首列表符，处理加粗/行内代码。 */
+export function InlineText({ text }: { text: string }) {
+  const cleaned = text.replace(/^\s*[-•*]\s*/, '').replace(/\s*\n\s*/g, ' ')
+  return <>{inline(cleaned, new Map(), [], () => {}, 'it')}</>
+}
+
 function inline(
   text: string,
   claimIndex: Map<string, number>,
