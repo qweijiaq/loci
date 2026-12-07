@@ -10,19 +10,9 @@ export const REPORT_VERSION = 'report@v1'
 const CONDENSE_TRIGGER = 24000
 const CONDENSE_CHUNK = 6000
 
-export interface ReportSection {
-  title: string
-  paragraphs: string[]
-}
+import type { ReportDoc, ReportSection } from '../../shared/models.js'
 
-export interface ReportDoc {
-  title: string
-  dek: string
-  sections: ReportSection[]
-  closing: string[]
-  uncertain: string[]
-  coverage: { missingEntities: string[]; missingViewpoints: string[] }
-}
+export type { ReportDoc, ReportSection }
 
 export interface ReportOptions {
   runtime: AiRuntime

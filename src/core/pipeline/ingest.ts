@@ -22,6 +22,7 @@ import {
   usesTranscriptPipeline,
 } from './transcript-digest.js'
 import { correctTranscriptTerms } from './transcript-correct.js'
+import { generateReport } from '../report/report.js'
 import { embedSourceClaims } from './embeddings.js'
 import { segmentDoc } from './segment.js'
 import { longFormLength } from '../research/quality.js'
@@ -270,6 +271,15 @@ async function ingestDoc(doc: ParsedDoc, uri: string, ctx: IngestContext): Promi
         runtime: ctx.runtime,
         modelRef: ctx.strongModel,
       })
+      progress({ stage: 'persist', message: '正在撰写中文精读报告…' })
+      try {
+        await generateReport(ctx.db, sourceId, {
+          runtime: ctx.runtime,
+          modelRef: ctx.strongModel,
+        })
+      } catch {
+        /* 报告失败不阻断入库；页面可重试 */
+      }
       const boundClaimIds = new Set<string>()
       if (transcriptDigest) {
         for (const item of [
@@ -446,6 +456,15 @@ async function ingestDoc(doc: ParsedDoc, uri: string, ctx: IngestContext): Promi
       }
       if (digest) {
         digestGenerated = true
+        progress({ stage: 'persist', message: '正在撰写中文精读报告…' })
+        try {
+          await generateReport(ctx.db, sourceId, {
+            runtime: ctx.runtime,
+            modelRef: ctx.strongModel,
+          })
+        } catch {
+          /* 报告失败不阻断；导读仍在 */
+        }
         setStatus(ctx.db, sourceId, 'ready')
       } else {
         setStatus(ctx.db, sourceId, 'raw', '导读生成失败')

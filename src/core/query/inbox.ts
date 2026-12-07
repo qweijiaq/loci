@@ -533,12 +533,27 @@ export function itemDetail(db: Db, id: string): ItemDetail {
           }
         : null
 
+  const reportRow = db.get<{
+    report: string | null
+    report_error: string | null
+    report_generated_at: number | null
+  }>('SELECT report, report_error, report_generated_at FROM source WHERE id = ?', id)
+  let report: ItemDetail['report'] = null
+  try {
+    report = reportRow?.report ? (JSON.parse(reportRow.report) as ItemDetail['report']) : null
+  } catch {
+    report = null
+  }
+
   return {
     item: toInboxItem({ ...row, opened_at: openedAt }),
     claims: loadEvidence(db, claimIds),
     passages,
     related: relatedSources(db, id),
     reading,
+    report,
+    reportError: reportRow?.report_error ?? null,
+    reportGeneratedAt: reportRow?.report_generated_at ?? null,
   }
 }
 

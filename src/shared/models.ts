@@ -136,12 +136,30 @@ export interface SourceReadingState {
   updatedAt: number
 }
 
+export interface ReportSection {
+  title: string
+  paragraphs: string[]
+}
+
+/** 中文精读报告：主交付物 */
+export interface ReportDoc {
+  title: string
+  dek: string
+  sections: ReportSection[]
+  closing: string[]
+  uncertain: string[]
+  coverage: { missingEntities: string[]; missingViewpoints: string[] }
+}
+
 export interface ItemDetail {
   item: InboxItem | null
   claims: ClaimEvidence[]
   passages: InboxPassage[]
   related: RelatedSource[]
   reading?: SourceReadingState | null
+  report?: ReportDoc | null
+  reportError?: string | null
+  reportGeneratedAt?: number | null
 }
 
 export interface Receipt {
