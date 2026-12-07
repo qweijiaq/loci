@@ -23,6 +23,8 @@ export interface ReportOptions {
   fastModel?: string
   /** 测试注入 */
   generateJson?: (req: LlmRequest<unknown>) => Promise<unknown>
+  /** 跳过单薄章节的扩写轮（测试/低成本场景用） */
+  skipExpand?: boolean
   onProgress?: (message: string) => void
 }
 
@@ -41,6 +43,11 @@ const WriteSchema = z.object({
   uncertain: z.array(z.string()).default([]),
 })
 const ViewCheckSchema = z.object({ missing: z.array(z.string()).default([]) })
+const ExpandSchema = z.object({ paragraphs: z.array(z.string()).default([]) })
+
+/** 单节少于 3 段或 550 字就值得扩写一轮。 */
+const THIN_SECTION_CHARS = 550
+const THIN_SECTION_PARAS = 3
 
 const DE_AI =
   '禁用“首先/其次/综上所述/值得注意的是/赋能/底层逻辑/抓手”式表达；不写三连排比；长短句交替；用具体名词和动词。'
@@ -185,6 +192,66 @@ ${material.slice(0, 24000)}
 
     let doc = clampDocs(written)
     if (!doc) return fail('报告结构不完整')
+
+    // 3.5) 一轮扩写：单节太薄就基于材料重写厚一些；失败保留原节
+    const thin = doc.sections.filter(
+      (s) =>
+        s.paragraphs.length < THIN_SECTION_PARAS ||
+        s.paragraphs.join('').length < THIN_SECTION_CHARS,
+    )
+    if (thin.length > 0 && !options.skipExpand) {
+      options.onProgress?.(`正在扩写 ${thin.length} 个单薄的章节…`)
+      const expanded = [...doc.sections]
+      for (let i = 0; i < doc.sections.length; i++) {
+        const section = doc.sections[i]!
+        if (
+          section.paragraphs.length >= THIN_SECTION_PARAS &&
+          section.paragraphs.join('').length >= THIN_SECTION_CHARS
+        )
+          continue
+        try {
+          const result = (await call({
+            db,
+            runtime: options.runtime,
+            modelRef: options.modelRef,
+            promptVersion: 'expand@v1',
+            schema: ExpandSchema,
+            system: WRITER_RULES,
+            prompt: `把这份精读报告里的这一节扩写厚实，其他节的内容与文风保持一致：
+
+本节标题：${section.title}
+现有内容：
+${section.paragraphs.join('\n\n') || '（空）'}
+
+必须覆盖的实体：${key.entities.join('、') || '（无）'}
+必须覆盖的观点：${key.viewpoints.join('、') || '（无）'}
+
+<material>
+${material.slice(0, 24000)}
+</material>
+
+要求：3–5 段、每段不超过 500 字；只使用材料里的事实、数字与论述展开（补背景解释、
+因果链条、作者的论证过程与反方考虑），不得引入材料之外的新事实；保留并充实现有段落
+的每个论断，不删已有信息，不复述其他章节已写透的内容，不写空话套话。
+输出 JSON：{"paragraphs":["…","…"]}`,
+            temperature: 0.4,
+            maxOutputTokens: 3000,
+            timeoutMs: 180_000,
+          })) as z.infer<typeof ExpandSchema>
+          const paragraphs = result.paragraphs.map((p) => p.trim()).filter(Boolean)
+          // 采用条件：确实变厚且没丢原意规模（新段总字数 ≥ 原段 1.2 倍）
+          if (
+            paragraphs.length >= THIN_SECTION_PARAS &&
+            paragraphs.join('').length >= Math.max(THIN_SECTION_CHARS, section.paragraphs.join('').length * 1.2)
+          ) {
+            expanded[i] = { title: section.title, paragraphs }
+          }
+        } catch {
+          /* 扩写失败保留原节 */
+        }
+      }
+      doc = { ...doc, sections: expanded }
+    }
 
     // 4) 观点级覆盖回查
     options.onProgress?.('正在核对覆盖与归属…')

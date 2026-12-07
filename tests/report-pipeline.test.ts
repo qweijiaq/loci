@@ -198,3 +198,82 @@ describe('generateReport', () => {
     db.close()
   })
 })
+
+describe('扩写轮 expand@v1', () => {
+  const thinWrite = {
+    ...WRITE_REPLY,
+    sections: [{ title: '一致性哈希的迁移原理', paragraphs: ['键和节点映射到哈希环。', '扩容只影响相邻区间。'] }],
+  }
+  const fatParagraph = (tag: string) =>
+    `${tag}：作者展开论证时说，一致性哈希环上每个节点负责一段区间，新节点插入只接管邻区，` +
+    `理论上受影响的键只占总量的一小部分，远小于取模分片接近全部的重新映射；配合虚拟节点可以让负载更均匀，` +
+    `每个物理节点在环上放置几十到几百个点，把区间切得足够细。但虚拟节点过多会增加元数据体积与查找开销，` +
+    `需要在均匀度和成本之间权衡。他还提醒，缓存雪崩的根因往往不是算法选择而是变更流程，` +
+    `灰度发布、连接预热与回源限流这些工程细节比选型本身更影响稳定性，需要结合访问模式逐条判断。`
+
+  it('单薄章节被扩写采用，报告变厚', async () => {
+    const db = seed('x1', ['一致性哈希把节点和键都映射到同一个哈希环上，扩容时只迁移相邻区间的数据，配合虚拟节点可以进一步平衡各节点的负载，避免热点集中。'])
+    const calls: string[] = []
+    const fake = async (req: LlmRequest<unknown>) => {
+      calls.push(String(req.promptVersion))
+      const v = String(req.promptVersion)
+      if (v.startsWith('key@')) return { entities: ['一致性哈希'], viewpoints: ['灰度比选型重要'] }
+      if (v.startsWith('write@')) return thinWrite
+      if (v.startsWith('expand@')) return { paragraphs: [fatParagraph('一'), fatParagraph('二'), fatParagraph('三')] }
+      if (v.startsWith('viewcheck@')) return { missing: [] }
+      if (v.startsWith('condense@')) return { text: '概述。' }
+      throw new Error(`unexpected ${v}`)
+    }
+    const doc = await generateReport(db, 'x1', {
+      runtime: {} as never,
+      modelRef: 'mock:m',
+      generateJson: fake as never,
+    })
+    expect(calls.some((v) => v.startsWith('expand@'))).toBe(true)
+    expect(doc!.sections[0]!.paragraphs.length).toBe(3)
+    expect(doc!.sections[0]!.paragraphs.join('').length).toBeGreaterThan(550)
+    db.close()
+  })
+
+  it('没有变厚 1.2 倍就不采用', async () => {
+    const db = seed('x2', ['一致性哈希把节点和键都映射到同一个哈希环上，扩容时只有新节点相邻区间的数据需要迁移，其余节点的归属保持不变，因此对在线服务的冲击很小。'])
+    const fake = async (req: LlmRequest<unknown>) => {
+      const v = String(req.promptVersion)
+      if (v.startsWith('key@')) return { entities: [], viewpoints: [] }
+      if (v.startsWith('write@')) return thinWrite
+      if (v.startsWith('expand@')) return { paragraphs: ['还是原来那么薄。', '没有新增内容。'] }
+      if (v.startsWith('viewcheck@')) return { missing: [] }
+      if (v.startsWith('condense@')) return { text: '概述。' }
+      throw new Error(`unexpected ${v}`)
+    }
+    const doc = await generateReport(db, 'x2', {
+      runtime: {} as never,
+      modelRef: 'mock:m',
+      generateJson: fake as never,
+    })
+    expect(doc!.sections[0]!.paragraphs.join('')).toBe(thinWrite.sections[0]!.paragraphs.join(''))
+    db.close()
+  })
+
+  it('skipExpand 时不调用扩写', async () => {
+    const db = seed('x3', ['一致性哈希把节点和键都映射到同一个哈希环上，扩容时只有相邻区间的数据需要迁移，虚拟节点数量决定了负载均匀程度和元数据开销之间的平衡。'])
+    const calls: string[] = []
+    const fake = async (req: LlmRequest<unknown>) => {
+      calls.push(String(req.promptVersion))
+      const v = String(req.promptVersion)
+      if (v.startsWith('key@')) return { entities: [], viewpoints: [] }
+      if (v.startsWith('write@')) return thinWrite
+      if (v.startsWith('viewcheck@')) return { missing: [] }
+      if (v.startsWith('condense@')) return { text: '概述。' }
+      throw new Error(`unexpected ${v}`)
+    }
+    await generateReport(db, 'x3', {
+      runtime: {} as never,
+      modelRef: 'mock:m',
+      skipExpand: true,
+      generateJson: fake as never,
+    })
+    expect(calls.some((v) => v.startsWith('expand@'))).toBe(false)
+    db.close()
+  })
+})
