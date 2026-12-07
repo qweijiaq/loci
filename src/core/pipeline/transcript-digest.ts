@@ -90,6 +90,28 @@ export async function buildTranscriptDigest(
         const host = passages.find((p) => locateQuote(p.text, head))
         if (host) return { host, loc: locateQuote(host.text, head)! }
       }
+      // 整理稿会删语气词，前缀可能整体失效：用 6 字滑窗找命中最多的宿主段，
+      // 引语取该段内真实覆盖区间（保证逐字锚点不失真）
+      const hits = new Map<string, number>()
+      for (let i = 0; i + 8 <= quote.length; i += 3) {
+        const w = quote.slice(i, i + 8)
+        for (const p of passages) if (p.text.includes(w)) hits.set(p.id, (hits.get(p.id) ?? 0) + 1)
+      }
+      const top = [...hits.entries()].sort((a, b) => b[1] - a[1])[0]
+      if (top && top[1] >= 2) {
+        const host = passages.find((p) => p.id === top[0])
+        if (host) {
+          let start = -1
+          let end = -1
+          for (let i = 0; i + 8 <= quote.length; i += 3) {
+            const idx = host.text.indexOf(quote.slice(i, i + 8))
+            if (idx < 0) continue
+            if (start < 0 || idx < start) start = idx
+            if (idx + 8 > end) end = idx + 8
+          }
+          if (start >= 0 && end > start) return { host, loc: { start, end: Math.min(end, host.text.length) } }
+        }
+      }
       return null
     }
     return null
