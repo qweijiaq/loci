@@ -156,8 +156,34 @@ export async function listConnectionModels(
   }
 }
 
-async function fetchLiveModels(providerId: string, key: string, customBase?: string): Promise<string[]> {
-  const base = normalizeBaseUrl(customBase) || BASE_URL[providerId]
+/** 未保存的表单也能按协议+地址试拉模型列表。 */
+export async function previewProviderModels(input: {
+  provider: string
+  baseUrl?: string
+  apiKey?: string
+}): Promise<ModelList> {
+  const info = providerInfo(input.provider)
+  const fallback = info?.models ?? []
+  const apiKey = input.apiKey?.trim() || resolveApiKey(input.provider)
+  if (!apiKey && input.provider !== 'opencode-go') {
+    return { provider: input.provider, models: fallback, source: 'catalog', note: '未配置 Key，显示内置列表' }
+  }
+  try {
+    const live = await fetchLiveModels(
+      input.provider,
+      apiKey ?? '',
+      normalizeBaseUrl(input.baseUrl) || info?.baseURL,
+    )
+    if (live.length === 0) {
+      return { provider: input.provider, models: fallback, source: 'catalog', note: '端点没有返回模型，显示内置列表' }
+    }
+    return { provider: input.provider, models: Array.from(new Set([...live, ...fallback])), source: 'live' }
+  } catch (error) {
+    return { provider: input.provider, models: fallback, source: 'catalog', note: explain(error) }
+  }
+}
+
+async function fetchLiveModels(providerId: string, key: string, customBase?: string): Promise<string[]> {  const base = normalizeBaseUrl(customBase) || BASE_URL[providerId]
   if (!base) throw new Error('没有可用的模型列表端点')
 
   const headers: Record<string, string> = { accept: 'application/json' }

@@ -197,7 +197,7 @@ import {
   saveConnection,
   webSearchConfig,
 } from './settings.js'
-import { listConnectionModels, testConnection } from './connectivity.js'
+import { listConnectionModels, previewProviderModels, testConnection } from './connectivity.js'
 import {
   CAPTURE_PORT,
   captureUrl,
@@ -1129,6 +1129,12 @@ export function registerMainIpc(): void {
     }
     return listConnectionModels(connection)
   })
+
+  ipcMain.handle(
+    IPC.previewProviderModels,
+    (_event, input: { provider: string; baseUrl?: string; apiKey?: string }) =>
+      previewProviderModels(input),
+  )
 
   ipcMain.handle(IPC.pickFile, async () => {
     const window = BrowserWindow.getFocusedWindow() ?? getMainWindow()

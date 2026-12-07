@@ -1313,6 +1313,56 @@ mark {
   text-decoration: underline;
 }
 
+.conn-model-pool {
+  margin-top: 8px;
+  padding: 10px;
+  border: 1px solid var(--line, rgba(255, 255, 255, 0.08));
+  border-radius: 8px;
+  background: var(--panel-2, rgba(255, 255, 255, 0.02));
+}
+
+.conn-model-pool-label {
+  font-size: 12px;
+  color: var(--muted, #8a8f98);
+  margin-bottom: 8px;
+}
+
+.conn-model-chips {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+}
+
+.model-chip {
+  border: 1px solid var(--line, rgba(255, 255, 255, 0.12));
+  background: transparent;
+  color: inherit;
+  border-radius: 999px;
+  padding: 3px 10px;
+  font-size: 12px;
+  cursor: pointer;
+}
+
+.model-chip:hover {
+  border-color: var(--accent, #7aa2f7);
+}
+
+.model-chip.on {
+  background: var(--accent, #7aa2f7);
+  border-color: var(--accent, #7aa2f7);
+  color: #0e0f13;
+}
+
+.conn-model-manual {
+  margin-top: 10px;
+  font-size: 12px;
+  color: var(--muted, #8a8f98);
+}
+
+.conn-model-manual summary {
+  cursor: pointer;
+}
+
 .ui-input.conn-name {
   background: transparent;
   border: 0;

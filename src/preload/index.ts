@@ -160,6 +160,8 @@ const api: KgApi = {
   testConnection: (id: string, apiKey?: string, model?: string) =>
     invoke(IPC.testConnection, id, apiKey, model),
   listConnectionModels: (id: string) => invoke(IPC.listConnectionModels, id),
+  previewProviderModels: (input: { provider: string; baseUrl?: string; apiKey?: string }) =>
+    invoke(IPC.previewProviderModels, input),
 }
 
 contextBridge.exposeInMainWorld('kg', api)

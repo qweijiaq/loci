@@ -463,6 +463,11 @@ export interface KgApi {
   pathForFile(file: File): string
   testConnection(id: string, apiKey?: string, model?: string): Promise<TestResult>
   listConnectionModels(id: string): Promise<ModelList>
+  previewProviderModels(input: {
+    provider: string
+    baseUrl?: string
+    apiKey?: string
+  }): Promise<ModelList>
 }
 
 export const IPC = {
@@ -557,6 +562,7 @@ export const IPC = {
   readClipboard: 'kg:read-clipboard',
   testConnection: 'kg:test-connection',
   listConnectionModels: 'kg:list-connection-models',
+  previewProviderModels: 'kg:preview-provider-models',
 } as const
 
 /** 主进程单向推送给渲染层的通道（不走 ipcMain.handle，走 webContents.send） */

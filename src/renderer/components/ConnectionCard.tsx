@@ -64,6 +64,11 @@ export function ConnectionCard({
   const [state, setState] = useState<TestState>(undefined)
   const [error, setError] = useState('')
   const [busy, setBusy] = useState(false)
+  // 卡片里可点选的模型清单：默认内置目录，拉取端点后换成实时列表
+  const [suggested, setSuggested] = useState<string[]>(
+    () => providerInfo(draft?.provider ?? connection?.provider ?? 'opencode-go')?.models ?? [],
+  )
+  const [suggestedSource, setSuggestedSource] = useState<'catalog' | 'live'>('catalog')
 
   const isNew = !connection
 
@@ -71,6 +76,8 @@ export function ConnectionCard({
     const currentDefault = DEFAULT_BASE[provider] ?? ''
     const nextDefault = DEFAULT_BASE[next] ?? ''
     setProvider(next)
+    setSuggested(providerInfo(next)?.models ?? [])
+    setSuggestedSource('catalog')
     // 用户没手动改过端点时，跟着协议一起换成新协议的默认地址
     if (!baseUrl.trim() || baseUrl.trim() === currentDefault) {
       setBaseUrl(nextDefault)
@@ -118,25 +125,20 @@ export function ConnectionCard({
   }
 
   async function fetchModels() {
-    if (!connection) return
     setBusy(true)
     setError('')
     try {
-      const list = await window.kg.listConnectionModels(connection.id)
-      if (list.models.length > 0) {
-        const merged = [...new Set([...models, ...list.models])]
-        setModels(merged)
+      // 新建未落库时按表单当前协议/地址探测；已保存则按连接 id 探测
+      const list = connection
+        ? await window.kg.listConnectionModels(connection.id)
+        : await window.kg.previewProviderModels({ provider, baseUrl, apiKey: apiKey.trim() || undefined })
+      const found = list.models ?? []
+      if (found.length > 0) {
+        setSuggested(found)
+        setSuggestedSource(list.source === 'live' ? 'live' : 'catalog')
         setShowModels(true)
-        setState({
-          ok: true,
-          message:
-            list.source === 'live'
-              ? `已从端点拉到 ${list.models.length} 个模型`
-              : `端点没有 /models，已用内置目录的 ${list.models.length} 个模型`,
-          latencyMs: 0,
-        } as TestResult)
       } else {
-        setError(list.note ?? '没有拉到模型，可手动补充')
+        setError(list.note ?? '这个端点没有返回模型列表，可在下面手动填模型名')
       }
     } catch (err) {
       setError(String(err instanceof Error ? err.message : err).slice(0, 200))
@@ -219,22 +221,63 @@ export function ConnectionCard({
           className="btn btn-small"
           onClick={() => setShowModels((value) => !value)}
         >
-          {showModels ? '收起补充模型' : `补充模型${models.length > 0 ? `（${models.length}）` : ''}`}
+          {showModels ? '收起模型' : `选择模型${models.length > 0 ? `（已选 ${models.length}）` : ''}`}
         </button>
-        {!isNew && (
-          <button type="button" className="btn btn-small" onClick={() => void fetchModels()} disabled={busy}>
-            从端点拉取模型
-          </button>
-        )}
-        <span className="hint">可选；不填就只用内置目录</span>
+        <button
+          type="button"
+          className="btn btn-small"
+          onClick={() => void fetchModels()}
+          disabled={busy}
+          title="从端点读取这个连接实际可用的模型"
+        >
+          {suggestedSource === 'live' ? '重新拉取' : '拉取端点模型'}
+        </button>
+        <span className="hint">点下面的模型名即可选用；不选就只用内置目录</span>
       </div>
       {showModels && (
-        <div style={{ marginTop: 8 }}>
-          <ChipInput
-            value={models}
-            onChange={setModels}
-            placeholder="输入模型名，回车添加"
-          />
+        <div className="conn-model-pool">
+          <div className="conn-model-pool-label">
+            {suggestedSource === 'live'
+              ? `端点可用模型（${suggested.length}）`
+              : `内置模型（${suggested.length}）`}
+            {suggested.length === 0 && ' — 点「拉取端点模型」读取'}
+          </div>
+          {suggested.length > 0 && (
+            <div className="conn-model-chips">
+              {suggested.map((model) => {
+                const on = models.includes(model)
+                return (
+                  <button
+                    type="button"
+                    key={model}
+                    className={on ? 'model-chip on' : 'model-chip'}
+                    aria-pressed={on}
+                    onClick={() =>
+                      setModels((current) =>
+                        current.includes(model)
+                          ? current.filter((item) => item !== model)
+                          : [...current, model],
+                      )
+                    }
+                  >
+                    {model}
+                  </button>
+                )
+              })}
+            </div>
+          )}
+          <details className="conn-model-manual">
+            <summary>手动填写模型 id</summary>
+            <div style={{ marginTop: 8 }}>
+              <ChipInput
+                value={models.filter((model) => !suggested.includes(model))}
+                onChange={(manual) =>
+                  setModels([...suggested.filter((model) => models.includes(model)), ...manual])
+                }
+                placeholder="输入模型名，回车添加"
+              />
+            </div>
+          </details>
         </div>
       )}
 
