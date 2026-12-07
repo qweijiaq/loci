@@ -726,6 +726,33 @@ export function registerMainIpc(): void {
   ipcMain.handle(IPC.judgments, (_event, sourceId: string) => judgmentHistory(db, sourceId))
   ipcMain.handle(IPC.judgmentTimeline, () => judgmentTimeline(db))
   ipcMain.handle(IPC.sourceLinks, (_event, sourceId: string) => sourceLinks(db, sourceId))
+  ipcMain.handle(IPC.reportStats, () => ({
+    ready: db.get<{ n: number }>("SELECT COUNT(*) n FROM source WHERE removed_at IS NULL AND status = 'ready'")?.n ?? 0,
+    withReport: db.get<{ n: number }>("SELECT COUNT(*) n FROM source WHERE removed_at IS NULL AND report IS NOT NULL")?.n ?? 0,
+  }))
+  ipcMain.handle(IPC.backfillReports, async (_event, limit = 5) => {
+    const context = modelContext()
+    if (context.demoMode || !hasUsableConnection(context.runtime)) {
+      return { started: false, total: 0 }
+    }
+    const rows = db.all<{ id: string }>(
+      "SELECT id FROM source WHERE removed_at IS NULL AND status = 'ready' AND report IS NULL ORDER BY fetched_at DESC LIMIT ?",
+      Math.max(1, Math.min(20, limit)),
+    )
+    setImmediate(() => {
+      void (async () => {
+        for (const row of rows) {
+          try {
+            await generateReport(db, row.id, { runtime: context.runtime, modelRef: context.strongModel })
+          } catch {
+            /* 单篇失败继续下一篇 */
+          }
+          broadcastDiscovery()
+        }
+      })()
+    })
+    return { started: true, total: rows.length }
+  })
   ipcMain.handle(IPC.generateReportNow, async (_event, sourceId: string) => {
     const context = modelContext()
     if (context.demoMode || !hasUsableConnection(context.runtime)) {

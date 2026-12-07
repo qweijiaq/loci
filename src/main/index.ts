@@ -79,6 +79,7 @@ import {
   waitForJobsIdle,
 } from './runtime.js'
 import { buildTranscriptDigest } from '../core/pipeline/transcript-digest.js'
+import { generateReport } from '../core/report/report.js'
 import { correctTranscriptTerms } from '../core/pipeline/transcript-correct.js'
 import { registerMainIpc } from './ipc.js'
 import {
@@ -324,6 +325,31 @@ app.whenReady().then(async () => {
       app.exit(receipt ? 0 : 1)
     } catch (error) {
       process.stdout.write(`INGEST_FAIL ${error instanceof Error ? error.message : String(error)}\n`)
+      app.exit(1)
+    }
+    return
+  }
+
+  // 一次性生成精读报告：npx electron dist/main/index.cjs --report <sourceId>
+  const reportFlag = process.argv.indexOf('--report')
+  if (reportFlag >= 0 && process.argv[reportFlag + 1]) {
+    const context = modelContext()
+    try {
+      const doc = await generateReport(db, process.argv[reportFlag + 1]!, {
+        runtime: context.runtime,
+        modelRef: context.strongModel,
+        onProgress: (message) => process.stdout.write(`[report] ${message}\n`),
+      })
+      process.stdout.write(
+        `REPORT_RESULT ${JSON.stringify({
+          ok: !!doc,
+          sections: doc?.sections.length ?? 0,
+          missingEntities: doc?.coverage.missingEntities.length ?? 0,
+        })}\n`,
+      )
+      app.exit(doc ? 0 : 1)
+    } catch (error) {
+      process.stdout.write(`REPORT_FAIL ${String(error)}\n`)
       app.exit(1)
     }
     return

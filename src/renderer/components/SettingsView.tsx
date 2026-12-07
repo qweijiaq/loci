@@ -44,6 +44,8 @@ export function SettingsView({
   const [ocr, setOcr] = useState(false)
   const [autoTranslate, setAutoTranslate] = useState(true)
   const [autoLink, setAutoLink] = useState(true)
+  const [reportStats, setReportStats] = useState<{ ready: number; withReport: number }>({ ready: 0, withReport: 0 })
+  const [backfillBusy, setBackfillBusy] = useState(false)
   const [translation, setTranslation] = useState<TranslationStatus>({
     total: 0,
     translated: 0,
@@ -133,6 +135,7 @@ export function SettingsView({
     setOcr(health.settings.ocr)
     setAutoTranslate(health.settings.autoTranslate)
     setAutoLink(health.settings.autoLink)
+    void window.kg.reportStats().then(setReportStats).catch(() => {})
     setCapturePort(health.capturePort)
     setCaptureUrl(health.captureUrl)
     setLanCapture(health.lanCapture)
@@ -1038,6 +1041,29 @@ export function SettingsView({
         <p>
           应用不再每天自动找文章。需要时，你可以在主题缺口或答案页主动发起一轮深挖；下面是深挖时的偏好。
         </p>
+        <div className="toggle">
+          <div>
+            <div style={{ fontSize: 13 }}>存量资料的精读报告</div>
+            <div className="hint">
+              {reportStats.ready > 0
+                ? `${reportStats.ready} 篇可读内容中 ${reportStats.withReport} 篇已有报告。每篇约 1–3 分钟与几次模型调用。`
+                : '库里还没有可读内容。'}
+            </div>
+          </div>
+          <button
+            className="btn btn-small"
+            disabled={backfillBusy || reportStats.ready === reportStats.withReport}
+            onClick={() => {
+              setBackfillBusy(true)
+              void window.kg
+                .backfillReports(5)
+                .then(() => setTimeout(() => void window.kg.reportStats().then(setReportStats), 1000))
+                .finally(() => setBackfillBusy(false))
+            }}
+          >
+            {backfillBusy ? '生成中…' : '补 5 篇'}
+          </button>
+        </div>
 
         <div className="toggle" style={{ marginTop: 14 }}>
           <div>
