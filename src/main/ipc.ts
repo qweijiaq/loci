@@ -67,6 +67,8 @@ import {
   softDeleteResource,
 } from '../core/pipeline/soft-delete.js'
 import { listLegacySources, upgradeLegacySource } from '../core/pipeline/legacy-upgrade.js'
+import { buildTranscriptDigest, usesTranscriptPipeline } from '../core/pipeline/transcript-digest.js'
+import { correctTranscriptTerms } from '../core/pipeline/transcript-correct.js'
 import {
   auditArticle,
   draftArticle,
@@ -183,6 +185,7 @@ import type {
   ResearchAddedSource,
   ResearchCandidate,
   SourceStatus,
+  SourceKind,
 } from '../shared/models.js'
 import {
   connectionRuntime,
@@ -1090,6 +1093,36 @@ export function registerMainIpc(): void {
 
   ipcMain.handle(IPC.regenerateDigest, async (_event, id: string) => {
     const context = modelContext()
+    const source = db.get<{ kind: string }>('SELECT kind FROM source WHERE id = ?', id)
+    // 音视频走转写管线：buildTranscriptDigest 会自己建 claim+存导读；
+    // 基于 claim 的 generateDigest 对 0-claim 的视频永远返回 null。
+    if (source && usesTranscriptPipeline(source.kind as SourceKind)) {
+      try {
+        await correctTranscriptTerms(db, id, {
+          runtime: context.runtime,
+          modelRef: context.strongModel,
+        })
+      } catch {
+        /* 术语修正失败不阻断导读 */
+      }
+      const digest = await buildTranscriptDigest(db, id, {
+        runtime: context.runtime,
+        modelRef: context.strongModel,
+      })
+      if (!digest) {
+        db.run(
+          `UPDATE source SET status = 'raw', status_error = '导读生成失败' WHERE id = ?`,
+          id,
+        )
+        return { ok: false }
+      }
+      db.run(
+        `UPDATE source SET status = 'ready', status_error = NULL, processed_at = ? WHERE id = ?`,
+        Date.now(),
+        id,
+      )
+      return { ok: true }
+    }
     const ok = await upgradeLegacySource(db, id, {
       runtime: context.runtime,
       modelRef: context.fastModel,
