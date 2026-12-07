@@ -2138,13 +2138,13 @@ mark {
 
 .item-original-head {
   display: flex;
-  align-items: flex-end;
+  align-items: center;
   justify-content: space-between;
   gap: 14px;
 }
 
 .item-original-head .section-label {
-  margin-bottom: 12px;
+  margin: 0;
 }
 
 .item-passages {
@@ -4669,7 +4669,9 @@ mark {
 
 .discovery-feed-discover {
   display: flex;
+  align-items: center;
   justify-content: flex-start;
+  gap: 10px;
 }
 
 .discovery-feed-suggestions {
@@ -4905,12 +4907,12 @@ mark {
 }
 
 .reader-mode button {
-  padding: 4px 8px;
+  padding: 6px 10px;
   border: 0;
   border-right: 1px solid var(--line);
   background: transparent;
   color: var(--dim);
-  font-size: 10.5px;
+  font-size: 11px;
   cursor: pointer;
 }
 

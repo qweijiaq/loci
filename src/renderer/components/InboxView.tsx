@@ -303,7 +303,7 @@ export function InboxView({
 
         <div className="inbox-composer-actions">
           <button
-            className="btn btn-primary"
+            className="btn btn-primary btn-small"
             disabled={!draft.trim() || ingesting}
             onClick={() => void saveDraft()}
           >

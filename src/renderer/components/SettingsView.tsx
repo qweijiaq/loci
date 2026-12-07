@@ -1,6 +1,5 @@
 import { useEffect, useMemo, useRef, useState } from 'react'
 
-import { DISCOVERY_CATEGORIES } from '../../shared/discovery.js'
 import type {
   CollectionImportPreview,
   FeedSuggestion,
@@ -74,13 +73,6 @@ export function SettingsView({
   const [lastWeeklyBriefAt, setLastWeeklyBriefAt] = useState<number | null>(null)
   const [autoResearch, setAutoResearch] = useState(false)
   const [preferChinese, setPreferChinese] = useState(true)
-  const [discoveryCategories, setDiscoveryCategories] = useState<string[]>([
-    'tech',
-    'growth',
-    'health',
-  ])
-  const [discoveryTags, setDiscoveryTags] = useState<string[]>([])
-  const [tagInput, setTagInput] = useState('')
   const [discoveryFeeds, setDiscoveryFeeds] = useState<string[]>([])
   const [feedInput, setFeedInput] = useState('')
   const [feedError, setFeedError] = useState('')
@@ -146,8 +138,6 @@ export function SettingsView({
     setLastWeeklyBriefAt(health.settings.lastWeeklyBriefAt)
     setAutoResearch(health.settings.autoResearch)
     setPreferChinese(health.settings.preferChinese)
-    setDiscoveryCategories(health.settings.discoveryCategories)
-    setDiscoveryTags(health.settings.discoveryTags)
     setDiscoveryFeeds(health.settings.discoveryFeeds)
     setSearchProvider(health.settings.searchProvider)
     setSearchKeyConfigured(health.settings.searchKeyConfigured)
@@ -410,21 +400,6 @@ export function SettingsView({
     return saveChainRef.current
   }
 
-  function addDiscoveryTag() {
-    const tag = tagInput.trim().replace(/^#/, '')
-    if (
-      tag.length < 2 ||
-      tag.length > 24 ||
-      discoveryTags.includes(tag) ||
-      discoveryTags.length >= 12
-    ) {
-      return
-    }
-    const next = [...discoveryTags, tag]
-    setDiscoveryTags(next)
-    setTagInput('')
-    void saveSettings({ discoveryTags: next })
-  }
 
   async function backupLibrary() {
     setBackupBusy(true)
@@ -1091,7 +1066,7 @@ export function SettingsView({
           <div>
             <div style={{ fontSize: 13 }}>中文内容优先</div>
             <div className="hint">
-              排序和发现时给中文内容更高权重；英文长文仍作为补充，并自动补中文标题和摘要
+              深挖排序时给中文内容更高权重；英文长文仍作为补充，并自动补中文标题和摘要
             </div>
           </div>
           <button
@@ -1105,78 +1080,6 @@ export function SettingsView({
             }}
             aria-label="toggle prefer Chinese"
           />
-        </div>
-
-        <div className="discovery-interest">
-          <div className="discovery-feeds-head">
-            <span>想找什么</span>
-            <span className="hint">可多选；每天从选中的方向里轮换</span>
-          </div>
-          <div className="topic-filters">
-            {DISCOVERY_CATEGORIES.map((category) => {
-              const active = discoveryCategories.includes(category.id)
-              return (
-                <button
-                  key={category.id}
-                  className={active ? 'topic-filter active' : 'topic-filter'}
-                  onClick={() => {
-                    const next = active
-                      ? discoveryCategories.filter((item) => item !== category.id)
-                      : [...discoveryCategories, category.id]
-                    if (next.length === 0 && discoveryTags.length === 0) return
-                    setDiscoveryCategories(next)
-                    void saveSettings({
-                      discoveryCategories: next,
-                      interestTech: next.includes('tech'),
-                      interestGrowth: next.includes('growth'),
-                      interestHealth: next.includes('health'),
-                    })
-                  }}
-                >
-                  {category.label}
-                </button>
-              )
-            })}
-          </div>
-
-          <div className="discovery-tags-head">
-            <span>自定义标签</span>
-            <span className="hint">比如 Rust、心理学、组织管理；最多 12 个</span>
-          </div>
-          <div className="discovery-tags">
-            {discoveryTags.map((tag) => (
-              <button
-                key={tag}
-                className="discovery-tag"
-                title="点击移除"
-                onClick={() => {
-                  const next = discoveryTags.filter((item) => item !== tag)
-                  setDiscoveryTags(next)
-                  void saveSettings({ discoveryTags: next })
-                }}
-              >
-                {tag} ×
-              </button>
-            ))}
-            <TextField
-              value={tagInput}
-              onChange={setTagInput}
-              placeholder="补充一个标签"
-              onKeyDown={(event) => {
-                if (event.key === 'Enter') {
-                  event.preventDefault()
-                  addDiscoveryTag()
-                }
-              }}
-            />
-            <button
-              className="btn btn-small"
-              disabled={!tagInput.trim() || discoveryTags.length >= 12}
-              onClick={addDiscoveryTag}
-            >
-              添加
-            </button>
-          </div>
         </div>
 
         <div className="discovery-feeds">
@@ -1214,7 +1117,7 @@ export function SettingsView({
               disabled={feedDiscovering}
               onClick={() => void discoverFeeds()}
             >
-              {feedDiscovering ? '正在扫描已存网站…' : '从已存网站自动发现'}
+              {feedDiscovering ? '正在扫描已存网站…' : '扫描已存网站的订阅'}
             </button>
           </div>
           {feedDiscoverError && (

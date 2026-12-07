@@ -528,7 +528,7 @@ function QuickCapture({ onSaved }: { onSaved: (message: string) => void }) {
         aria-label="一句话速记"
       />
       <button
-        className="btn btn-small"
+        className="btn"
         disabled={busy || text.trim().length === 0}
         onClick={() => void capture()}
       >

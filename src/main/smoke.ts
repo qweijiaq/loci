@@ -1871,7 +1871,7 @@ for layer in encoder_layers:
   await new Promise((resolve) => setTimeout(resolve, 500))
   await window.webContents.executeJavaScript(
     `(() => {
-      const target = document.querySelector('.discovery-interest')
+      const target = document.querySelector('.discovery-feeds')
       const main = document.querySelector('.main')
       if (target) {
         const top = target.getBoundingClientRect().top
