@@ -8,3 +8,4 @@ data
 coverage
 .npm-cache
 .dev.log
+shots/
