@@ -167,28 +167,34 @@ const MOBILE_PAGE = `<!doctype html>
 <head>
   <meta charset="utf-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover" />
-  <title>Second Brain</title>
+  <title>Loci</title>
   <style>
-    :root { color-scheme: dark; }
+    :root { color-scheme: light dark; --paper:#f7f4ec; --panel:#fffdf7; --sunk:#efeadf; --ink:#23231f; --ink-2:#5c594f; --ink-3:#8c887b; --line:#e1dacb; --line-2:#cfc6b4; --moss:#3e5c4b; --on-moss:#fffdf7; --danger:#a63a2b; }
+    @media (prefers-color-scheme: dark) {
+      :root { --paper:#16160f; --panel:#1d1c15; --sunk:#23221a; --ink:#ede8dc; --ink-2:#a9a495; --ink-3:#7c786c; --line:#302e27; --line-2:#3d3a31; --moss:#a7c4b0; --on-moss:#16160f; --danger:#e09080; }
+    }
     * { box-sizing: border-box; }
-    body { margin: 0; background: #0e0f13; color: #e8e9ee; font: 15px/1.7 -apple-system, BlinkMacSystemFont, "PingFang SC", sans-serif; }
-    main { max-width: 560px; margin: 0 auto; padding: 28px 18px 60px; }
-    h1 { font-size: 22px; margin: 0 0 4px; }
-    p.sub { color: #8b8d98; margin: 0 0 24px; font-size: 13px; }
-    section { background: #15171e; border: 1px solid #262833; border-radius: 14px; padding: 16px; margin-bottom: 16px; }
-    label { display: block; font-size: 12px; color: #8b8d98; margin-bottom: 8px; }
-    input, textarea { width: 100%; background: #101117; border: 1px solid #2a2c36; color: #e8e9ee; border-radius: 9px; padding: 11px 12px; font: inherit; outline: none; }
-    input:focus, textarea:focus { border-color: #8b7cf6; }
+    body { margin: 0; background: var(--paper); color: var(--ink); font: 15px/1.7 -apple-system, BlinkMacSystemFont, "PingFang SC", sans-serif; -webkit-font-smoothing: antialiased; }
+    main { max-width: 560px; margin: 0 auto; padding: 32px 18px 64px; }
+    .brand { display: flex; align-items: baseline; gap: 8px; margin-bottom: 2px; }
+    h1 { font-family: 'Songti SC', 'Source Han Serif SC', Georgia, serif; font-size: 23px; font-weight: 500; margin: 0; letter-spacing: .01em; }
+    .brand span { color: var(--ink-3); font-size: 11px; letter-spacing: .18em; }
+    p.sub { color: var(--ink-3); margin: 6px 0 26px; font-size: 13px; }
+    section { background: var(--panel); border: 1px solid var(--line); border-radius: 12px; padding: 16px; margin-bottom: 14px; box-shadow: 0 1px 0 rgba(35,35,31,.04); }
+    label { display: block; font-size: 12px; color: var(--ink-2); margin-bottom: 8px; }
+    input, textarea { width: 100%; background: var(--sunk); border: 1px solid var(--line); color: var(--ink); border-radius: 9px; padding: 11px 12px; font: inherit; outline: none; transition: border-color 120ms ease, box-shadow 120ms ease; }
+    input:focus, textarea:focus { border-color: var(--moss); box-shadow: 0 0 0 3px color-mix(in srgb, var(--moss) 22%, transparent); }
     textarea { min-height: 130px; resize: vertical; }
-    button { width: 100%; margin-top: 10px; border: 0; border-radius: 9px; background: #8b7cf6; color: #fff; padding: 12px; font: inherit; font-weight: 600; }
+    ::placeholder { color: var(--ink-3); }
+    button { width: 100%; margin-top: 10px; border: 1px solid var(--moss); border-radius: 9px; background: var(--moss); color: var(--on-moss); padding: 12px; font: inherit; font-weight: 600; cursor: pointer; transition: background 120ms ease; }
     button:disabled { opacity: .5; }
-    .status { min-height: 22px; margin-top: 10px; font-size: 12px; color: #5eead4; }
-    .status.err { color: #f87171; }
+    .status { min-height: 22px; margin-top: 10px; font-size: 12px; color: var(--moss); }
+    .status.err { color: var(--danger); }
   </style>
 </head>
 <body>
 <main>
-  <h1>Second Brain</h1>
+  <div class="brand"><h1>Loci</h1><span>忆所</span></div>
   <p class="sub">在同一 Wi-Fi 下把内容存进电脑上的收件箱。</p>
 
   <section>
@@ -287,7 +293,7 @@ export async function startCaptureServer(
     }
 
     if (req.method === 'GET' && req.url === '/health') {
-      send(res, 200, { ok: true, name: 'second-brain' }, origin)
+      send(res, 200, { ok: true, name: 'loci' }, origin)
       return
     }
 

@@ -183,7 +183,7 @@ export async function exportLibraryMarkdown(
   now = new Date(),
 ): Promise<LibraryExportResult> {
   const stamp = now.toISOString().slice(0, 16).replace(/[:T]/g, '-')
-  const dir = path.join(parentDir, `second-brain-${stamp}`)
+  const dir = path.join(parentDir, `loci-${stamp}`)
   const sourcesDir = path.join(dir, 'sources')
   await fs.mkdir(sourcesDir, { recursive: true })
 
@@ -212,7 +212,7 @@ export async function exportLibraryMarkdown(
   await fs.writeFile(path.join(dir, 'notes.md'), notesMarkdown(db, sourceTitles), 'utf8')
   await fs.writeFile(path.join(dir, 'topics.md'), topicsMarkdown(db), 'utf8')
   const indexLines = [
-    '# Second Brain 导出',
+    '# Loci 导出',
     '',
     `导出时间：${dateLabel(now.getTime())}`,
     '',

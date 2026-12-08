@@ -124,7 +124,7 @@ export async function buildDocx(title: string, markdown: string): Promise<Buffer
   }
 
   const doc = new Document({
-    creator: 'Second Brain',
+    creator: 'Loci',
     title,
     numbering: {
       config: [

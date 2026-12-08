@@ -57,7 +57,7 @@ describe('backup and restore', () => {
     dirs.push(home)
     for (const day of ['01', '02', '03', '04', '05']) {
       await fs.writeFile(
-        path.join(home, `second-brain-backup-2026-01-${day}.zip`),
+        path.join(home, `loci-backup-2026-01-${day}.zip`),
         'x',
         'utf8',
       )

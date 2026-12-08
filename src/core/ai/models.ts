@@ -88,7 +88,7 @@ const OPENCODE_SESSION = randomUUID()
 
 function openCodeHeaders(): Record<string, string> {
   return {
-    'user-agent': 'knowledge-graph/0.1.0',
+    'user-agent': 'loci/0.1.0',
     'x-opencode-session': OPENCODE_SESSION,
   }
 }

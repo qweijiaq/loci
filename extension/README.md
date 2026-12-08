@@ -1,10 +1,10 @@
-# Second Brain Capture（Chrome 扩展）
+# Loci Capture（Chrome 扩展）
 
-把当前网页一键存入本机的 Second Brain。
+把当前网页一键存入本机的 Loci（忆所）。
 
 ## 安装
 
-1. 先启动 Second Brain 桌面应用（保持运行）
+1. 先启动 Loci 桌面应用（保持运行）
 2. Chrome 打开 `chrome://extensions`
 3. 打开右上角「开发者模式」
 4. 点「加载已解压的扩展程序」，选择项目里的 `extension/` 目录
@@ -22,7 +22,7 @@
 
 也可以在页面上右键：
 
-- 「存入 Second Brain」：存当前页面
+- 「存入 Loci」：存当前页面
 - 「存入选中文字」：只存选中的一段话
 - 「存入这个链接」：存右键点到的链接
 
@@ -30,3 +30,10 @@
 
 扩展把 `{ url, title }` POST 到 `http://127.0.0.1:47821/capture`。
 应用收到后立即入队，后台抓取、生成导读、建索引；处理期间你可以继续浏览。
+
+## 发布到 Chrome 商店（可选）
+
+`manifest.json` 里的 `name` / `description` / `default_title` 已经改好；上架前还需要：
+
+- 一个 128×128 的图标（`icons` 字段）
+- 商店截图和隐私说明（扩展只与本机 `127.0.0.1` 通信）

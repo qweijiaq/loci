@@ -599,13 +599,13 @@ async function runUiSmoke(): Promise<void> {
     await waitFor(() => document.querySelectorAll('.topic-card').length > 0, 8000)
     const topicCards = document.querySelectorAll('.topic-card').length
     const graphButton = [...document.querySelectorAll('button')].find(
-      (button) => button.textContent?.trim() === '关系图',
+      (button) => button.textContent?.trim() === '看关系图',
     )
     graphButton?.click()
     await waitFor(() => Boolean(document.querySelector('.topic-graph')), 5000)
     const topicGraphVisible = Boolean(document.querySelector('.topic-graph'))
     const listButton = [...document.querySelectorAll('.topics-view .page-head button')]
-      .filter((button) => button.textContent?.trim() === '列表')
+      .filter((button) => button.textContent?.trim() === '看列表')
       .pop()
     listButton?.click()
     await sleep(300)
@@ -1503,13 +1503,19 @@ async function runLiveSmoke(): Promise<void> {
 
 async function runScreenshots(): Promise<void> {
   patchSettings({ demoMode: true })
+  const existingConnections = readSettings().connections
+  const demoConnection = (name: string) => ({
+    id: existingConnections.find((connection) => connection.name === name)?.id,
+  })
   saveConnection({
+    ...demoConnection('opencode-go'),
     name: 'opencode-go',
     provider: 'opencode-go',
     apiKey: 'sk-demo',
     models: ['deepseek-v4.1-flash'],
   })
   saveConnection({
+    ...demoConnection('backup'),
     name: 'backup',
     provider: 'openai-compatible',
     baseUrl: 'https://api.example.com/v1',
@@ -1661,7 +1667,7 @@ for layer in encoder_layers:
     height: 900,
     show: false,
     titleBarStyle: 'hiddenInset',
-    backgroundColor: '#0b0c10',
+    backgroundColor: '#f7f4ec',
     webPreferences: {
       preload: path.join(__dirname, 'preload.cjs'),
       contextIsolation: true,
@@ -1706,12 +1712,12 @@ for layer in encoder_layers:
 
   await window.webContents.executeJavaScript(
     `(() => {
-      localStorage.setItem('kg.theme', 'dark')
+      localStorage.setItem('kg.theme', 'light')
       localStorage.setItem('kg.tab', 'today')
       localStorage.setItem('kg.todayMode', 'read')
       localStorage.setItem('kg.readerMode', 'original')
-      document.documentElement.dataset.theme = 'dark'
-      document.documentElement.style.colorScheme = 'dark'
+      document.documentElement.dataset.theme = 'light'
+      document.documentElement.style.colorScheme = 'light'
       return true
     })()`,
   )
@@ -1800,17 +1806,17 @@ for layer in encoder_layers:
   await new Promise((resolve) => setTimeout(resolve, 300))
   await window.webContents.executeJavaScript(
     `(() => {
-      document.documentElement.dataset.theme = 'light'
-      document.documentElement.style.colorScheme = 'light'
+      document.documentElement.dataset.theme = 'dark'
+      document.documentElement.style.colorScheme = 'dark'
       return true
     })()`,
   )
   await new Promise((resolve) => setTimeout(resolve, 500))
-  await capture('09b-write-light.png')
+  await capture('09b-write-dark.png')
   await window.webContents.executeJavaScript(
     `(() => {
-      document.documentElement.dataset.theme = 'dark'
-      document.documentElement.style.colorScheme = 'dark'
+      document.documentElement.dataset.theme = 'light'
+      document.documentElement.style.colorScheme = 'light'
       localStorage.removeItem('kg.writePreview')
       document.querySelector('.write-view .item-head-actions button')?.click()
       return true
@@ -1981,7 +1987,7 @@ for layer in encoder_layers:
   await window.webContents.executeJavaScript(
     `(() => {
       const graph = [...document.querySelectorAll('button')].find(
-        (button) => button.textContent?.trim() === '关系图',
+        (button) => button.textContent?.trim() === '看关系图',
       )
       graph?.click()
       return true
@@ -1992,7 +1998,7 @@ for layer in encoder_layers:
   await window.webContents.executeJavaScript(
     `(() => {
       const list = [...document.querySelectorAll('.topics-view .page-head button')]
-        .filter((button) => button.textContent?.trim() === '列表')
+        .filter((button) => button.textContent?.trim() === '看列表')
         .pop()
       list?.click()
       return true
@@ -2028,6 +2034,29 @@ for layer in encoder_layers:
 
   await clickLibraryTab('发现')
   await capture('11-discovery.png')
+
+  // 深色回归:同一批关键视图再拍一遍,确认夜间不刺眼
+  await window.webContents.executeJavaScript(
+    `(() => {
+      document.documentElement.dataset.theme = 'dark'
+      document.documentElement.style.colorScheme = 'dark'
+      return true
+    })()`,
+  )
+  await clickNav('今天')
+  await capture('20-today-dark.png')
+  await clickLibraryTab('列表')
+  await window.webContents.executeJavaScript(
+    `(() => { document.querySelector('.inbox-row')?.click(); return true })()`,
+  )
+  await new Promise((resolve) => setTimeout(resolve, 900))
+  await capture('21-item-dark.png')
+  await window.webContents.executeJavaScript(
+    `(() => { document.querySelector('.item-back')?.click(); return true })()`,
+  )
+  await new Promise((resolve) => setTimeout(resolve, 600))
+  await clickNav('设置')
+  await capture('22-settings-dark.png')
 
   process.stdout.write(`SHOTS ${outDir}\n`)
   window.destroy()

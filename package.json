@@ -1,9 +1,9 @@
 {
-  "name": "knowledge-graph",
+  "name": "loci",
   "version": "0.1.0",
   "private": true,
   "type": "module",
-  "description": "Second Brain：收件箱 + 单篇导读 + 跨篇问答",
+  "description": "Loci（忆所）：收件箱 + 单篇导读 + 跨篇问答",
   "main": "dist/main/index.cjs",
   "scripts": {
     "dev": "npm run build && electron dist/main/index.cjs",

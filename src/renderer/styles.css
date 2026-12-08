@@ -1,51 +1,114 @@
-:root,
-[data-theme='dark'] {
-  --bg: #0b0c10;
-  --panel: #13151c;
-  --panel-2: #191c25;
-  --line: #232734;
-  --line-soft: #1b1e28;
-  --text: #e9eaf0;
-  --muted: #8b90a0;
-  --dim: #5f6475;
-  --accent: #8b7cf6;
-  --accent-soft: var(--accent-soft);
-  --mint: #5eead4;
-  --warn: #f5b544;
-  --danger: #f87171;
-  --sidebar: linear-gradient(180deg, #0e1016 0%, #0b0c10 100%);
-  --hover: rgba(255, 255, 255, 0.03);
-  --chip: #262a37;
-  --input-bg: #11131a;
-  --kind-causal: #fdba74;
-  --kind-procedure: #93c5fd;
-  --kind-quantity: #fde047;
-  --radius: 14px;
-  color-scheme: dark;
+/* ============================================================
+   Loci 设计基线 · 纸墨编辑感
+   规则:组件只引用这里的变量;要新颜色先加变量,不要在组件里写死 hex/rgba。
+   浅色是主色,深色只做同名覆盖,保证夜间不刺眼。
+   ============================================================ */
+
+:root {
+  /* —— 纸与墨 —— */
+  --paper: #f7f4ec;
+  --paper-2: #fffdf7;
+  --sunk: #efeadf;
+  --ink: #23231f;
+  --ink-2: #5c594f;
+  --ink-3: #8c887b;
+  --line: #e1dacb;
+  --line-2: #cfc6b4;
+  --line-soft: #ebe5d8;
+
+  /* —— 强调:墨绿克制,赭色只给"相反"与引用 —— */
+  --moss: #3e5c4b;
+  --moss-soft: #dce5dd;
+  --on-moss: #fffdf7;
+  --clay: #a2643c;
+  --clay-soft: #f0e2d5;
+  --ok: #4e7b62;
+  --warn: #9a6b21;
+  --danger: #a63a2b;
+
+  /* —— 语义别名(组件里用这一组) —— */
+  --bg: var(--paper);
+  --panel: var(--paper-2);
+  --panel-2: var(--sunk);
+  --text: var(--ink);
+  --muted: var(--ink-2);
+  --dim: var(--ink-3);
+  --accent: var(--moss);
+  --accent-soft: var(--moss-soft);
+  --mint: var(--ok);
+  --chip: #ece6d9;
+  --input-bg: var(--sunk);
+  --hover: rgba(35, 35, 31, 0.04);
+  --sidebar: #f3efe5;
+
+  /* —— 证据类型 —— */
+  --kind-causal: var(--clay);
+  --kind-procedure: #3f5e7a;
+  --kind-quantity: #8a6a1f;
+
+  /* —— 字体 —— */
+  --font-serif:
+    'Songti SC', 'Source Han Serif SC', 'Noto Serif CJK SC', 'STSong', Georgia, serif;
+  --font-sans:
+    -apple-system, BlinkMacSystemFont, 'SF Pro Text', 'PingFang SC', 'Hiragino Sans GB',
+    'Microsoft YaHei', sans-serif;
+  --font-mono: ui-monospace, 'SF Mono', Menlo, monospace;
+
+  /* —— 圆角 —— */
+  --radius-xs: 6px;
+  --radius-sm: 8px;
+  --radius: 10px;
+  --radius-lg: 12px;
+  --radius-pill: 999px;
+
+  /* —— 阴影:纸面靠线不靠影,只有浮层才用 —— */
+  --shadow-1: 0 1px 0 rgba(35, 35, 31, 0.04);
+  --shadow-2:
+    0 1px 2px rgba(35, 35, 31, 0.06), 0 8px 24px rgba(35, 35, 31, 0.08);
+  --shadow-3: 0 24px 64px rgba(35, 35, 31, 0.18);
+  --focus-ring: 0 0 0 3px color-mix(in srgb, var(--moss) 22%, transparent);
+
+  /* —— 动效:只有边框与底色,120ms —— */
+  --ease: 120ms ease;
+  --ease-slow: 300ms ease;
+
+  color-scheme: light;
 }
 
-[data-theme='light'] {
-  --bg: #f6f6f8;
-  --panel: #ffffff;
-  --panel-2: #f2f3f7;
-  --line: #e2e4ec;
-  --line-soft: #edeef4;
-  --text: #181a21;
-  --muted: #5d6273;
-  --dim: #8b90a0;
-  --accent: #6d5ce0;
-  --accent-soft: rgba(109, 92, 224, 0.1);
-  --mint: #0f9d8c;
-  --warn: #b45309;
-  --danger: #dc2626;
-  --sidebar: linear-gradient(180deg, #ffffff 0%, #f7f7fa 100%);
-  --hover: rgba(0, 0, 0, 0.035);
-  --chip: #eceef4;
-  --input-bg: #ffffff;
-  --kind-causal: #c2410c;
-  --kind-procedure: #1d4ed8;
-  --kind-quantity: #a16207;
-  color-scheme: light;
+[data-theme='dark'] {
+  --paper: #16160f;
+  --paper-2: #1d1c15;
+  --sunk: #23221a;
+  --ink: #ede8dc;
+  --ink-2: #a9a495;
+  --ink-3: #7c786c;
+  --line: #302e27;
+  --line-2: #3d3a31;
+  --line-soft: #27251f;
+
+  --moss: #a7c4b0;
+  --moss-soft: rgba(167, 196, 176, 0.14);
+  --on-moss: #16160f;
+  --clay: #c98f63;
+  --clay-soft: rgba(201, 143, 99, 0.14);
+  --ok: #9fc2ac;
+  --warn: #d8a85a;
+  --danger: #e09080;
+
+  --chip: #26251d;
+  --hover: rgba(237, 232, 220, 0.05);
+  --sidebar: #110f0b;
+
+  --kind-procedure: #8fa9c2;
+  --kind-quantity: #c9a85c;
+
+  --shadow-1: 0 1px 0 rgba(0, 0, 0, 0.3);
+  --shadow-2:
+    0 1px 2px rgba(0, 0, 0, 0.4), 0 8px 24px rgba(0, 0, 0, 0.35);
+  --shadow-3: 0 24px 64px rgba(0, 0, 0, 0.55);
+  --focus-ring: 0 0 0 3px color-mix(in srgb, var(--moss) 30%, transparent);
+
+  color-scheme: dark;
 }
 
 * {
@@ -62,37 +125,88 @@ body,
 body {
   background: var(--bg);
   color: var(--text);
-  font-family:
-    -apple-system, BlinkMacSystemFont, 'SF Pro Text', 'PingFang SC', 'Hiragino Sans GB',
-    'Microsoft YaHei', sans-serif;
-  font-size: 14px;
+  font-family: var(--font-sans);
+  font-size: 15px;
+  line-height: 1.75;
   -webkit-font-smoothing: antialiased;
+  text-rendering: optimizeLegibility;
   overflow: hidden;
 }
 
 button,
 input,
-textarea {
+textarea,
+select {
   font: inherit;
   color: inherit;
 }
 
+button {
+  line-height: 1.35;
+}
+
+input,
+select {
+  line-height: 1.4;
+}
+
+h1,
+h2,
+h3,
+h4 {
+  font-family: var(--font-serif);
+  font-weight: 500;
+  letter-spacing: 0.01em;
+}
+
 ::selection {
-  background: color-mix(in srgb, var(--accent) 35%, transparent);
+  background: color-mix(in srgb, var(--moss) 22%, transparent);
+}
+
+:focus-visible {
+  outline: 0;
+  box-shadow: var(--focus-ring);
+}
+
+* {
+  scrollbar-width: thin;
+  scrollbar-color: var(--line-2) transparent;
+}
+
+::-webkit-scrollbar {
+  width: 11px;
+  height: 11px;
+}
+
+::-webkit-scrollbar-track {
+  background: transparent;
+}
+
+::-webkit-scrollbar-thumb {
+  background: var(--line-2);
+  border: 3px solid transparent;
+  border-radius: var(--radius-pill);
+  background-clip: content-box;
+}
+
+::-webkit-scrollbar-thumb:hover {
+  background: var(--ink-3);
+  border: 3px solid transparent;
+  background-clip: content-box;
 }
 
 /* ---------- shell ---------- */
 
 .app {
   display: grid;
-  grid-template-columns: 236px 1fr;
+  grid-template-columns: 224px 1fr;
   height: 100%;
 }
 
 .sidebar {
   display: flex;
   flex-direction: column;
-  border-right: 1px solid var(--line-soft);
+  border-right: 1px solid var(--line);
   background: var(--sidebar);
   padding: 46px 14px 16px;
   -webkit-app-region: drag;
@@ -107,65 +221,91 @@ textarea {
   display: flex;
   align-items: center;
   gap: 10px;
-  padding: 6px 10px 26px;
+  padding: 6px 10px 22px;
 }
 
 .brand-mark {
-  width: 26px;
-  height: 26px;
-  border-radius: 8px;
-  background: radial-gradient(circle at 30% 25%, #b9a6ff, #6d5ce0 55%, #3a2f8f);
-  box-shadow: 0 0 22px color-mix(in srgb, var(--accent) 35%, transparent);
+  position: relative;
+  width: 24px;
+  height: 24px;
+  border-radius: var(--radius-sm);
+  background: var(--moss);
+  flex: none;
+}
+
+.brand-mark::after {
+  content: '';
+  position: absolute;
+  left: 50%;
+  top: 50%;
+  width: 8px;
+  height: 8px;
+  margin: -4px 0 0 -4px;
+  border-radius: 50%;
+  background: var(--paper-2);
 }
 
 .brand-title {
-  font-size: 13px;
-  font-weight: 600;
+  font-family: var(--font-serif);
+  font-size: 17px;
+  font-weight: 500;
   letter-spacing: 0.02em;
+  line-height: 1.3;
 }
 
 .brand-sub {
-  font-size: 10px;
-  color: var(--dim);
-  letter-spacing: 0.08em;
-  text-transform: uppercase;
+  font-size: 11px;
+  color: var(--ink-3);
+  letter-spacing: 0.14em;
+  line-height: 1.4;
 }
 
 .nav {
   display: flex;
   flex-direction: column;
-  gap: 3px;
+  gap: 2px;
 }
 
 .nav-item {
   display: flex;
   align-items: center;
   gap: 10px;
-  padding: 9px 11px;
-  border-radius: 9px;
+  padding: 8px 10px;
+  border-radius: var(--radius-sm);
   border: 0;
   background: transparent;
-  color: var(--muted);
+  color: var(--ink-2);
+  font-size: 14px;
   cursor: pointer;
   text-align: left;
-  transition: background 0.15s, color 0.15s;
+  transition:
+    background var(--ease),
+    color var(--ease);
 }
 
 .nav-item:hover {
   background: var(--hover);
-  color: var(--text);
+  color: var(--ink);
 }
 
 .nav-item.active {
-  background: var(--accent-soft);
-  color: var(--accent);
+  background: var(--moss-soft);
+  color: var(--moss);
+  font-weight: 500;
 }
 
 .nav-icon {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
   width: 16px;
-  text-align: center;
-  font-size: 13px;
-  opacity: 0.9;
+  height: 16px;
+  flex: none;
+  opacity: 0.85;
+}
+
+.nav-item.active .nav-icon {
+  opacity: 1;
 }
 
 .sidebar-foot {
@@ -189,12 +329,12 @@ textarea {
 }
 
 .badge-demo {
-  font-size: 10px;
+  font-size: 11px;
   color: var(--warn);
-  border: 1px solid rgba(245, 181, 68, 0.3);
-  background: rgba(245, 181, 68, 0.08);
-  padding: 3px 8px;
-  border-radius: 999px;
+  border: 1px solid color-mix(in srgb, var(--warn) 32%, transparent);
+  background: color-mix(in srgb, var(--warn) 8%, transparent);
+  padding: 3px 9px;
+  border-radius: var(--radius-pill);
   width: fit-content;
 }
 
@@ -202,7 +342,7 @@ textarea {
 
 .main {
   overflow-y: auto;
-  padding: 42px 40px 80px;
+  padding: 44px 44px 96px;
 }
 
 .main-inner {
@@ -214,19 +354,22 @@ textarea {
   display: flex;
   align-items: flex-end;
   justify-content: space-between;
-  margin-bottom: 26px;
+  gap: 16px;
+  margin-bottom: 28px;
 }
 
 .page-title {
-  font-size: 24px;
-  font-weight: 600;
-  letter-spacing: -0.01em;
+  font-family: var(--font-serif);
+  font-size: 26px;
+  font-weight: 500;
+  line-height: 1.35;
+  letter-spacing: 0.01em;
   margin: 0;
 }
 
 .page-sub {
-  color: var(--muted);
-  font-size: 13px;
+  color: var(--ink-2);
+  font-size: 13.5px;
   margin-top: 6px;
 }
 
@@ -235,11 +378,12 @@ textarea {
 .panel {
   background: var(--panel);
   border: 1px solid var(--line);
-  border-radius: var(--radius);
+  border-radius: var(--radius-lg);
+  box-shadow: var(--shadow-1);
 }
 
 .composer {
-  padding: 16px;
+  padding: 18px;
   display: flex;
   flex-direction: column;
   gap: 12px;
@@ -248,9 +392,9 @@ textarea {
 .segmented,
 .library-switch {
   display: inline-flex;
-  background: var(--panel-2);
+  background: var(--sunk);
   border: 1px solid var(--line);
-  border-radius: 10px;
+  border-radius: var(--radius);
   padding: 3px;
   width: fit-content;
 }
@@ -259,57 +403,75 @@ textarea {
 .library-switch button {
   border: 0;
   background: transparent;
-  color: var(--muted);
-  padding: 5px 12px;
-  border-radius: 7px;
+  color: var(--ink-2);
+  padding: 5px 13px;
+  border-radius: var(--radius-sm);
   cursor: pointer;
-  font-size: 11.5px;
+  font-size: 12.5px;
   white-space: nowrap;
+  transition:
+    background var(--ease),
+    color var(--ease),
+    box-shadow var(--ease);
+}
+
+.segmented button:hover,
+.library-switch button:hover {
+  color: var(--ink);
 }
 
 .segmented button.active,
 .library-switch button.active {
-  background: var(--accent-soft);
-  color: var(--text);
+  background: var(--paper-2);
+  color: var(--ink);
+  box-shadow: var(--shadow-1);
 }
 
-.dropzone-big.drag {
-  border-color: var(--accent);
-  background: var(--accent-soft);
-}
-
+.dropzone-big.drag,
 .dropzone.drag {
-  border-color: var(--accent);
-  background: var(--accent-soft);
+  border-color: var(--moss);
+  background: var(--moss-soft);
 }
 
 .input {
   flex: 1;
-  background: var(--panel-2);
+  background: var(--input-bg);
   border: 1px solid var(--line);
-  border-radius: 10px;
-  padding: 10px 13px;
+  border-radius: var(--radius);
+  padding: 9px 13px;
   outline: 0;
-  transition: border-color 0.15s;
+  transition:
+    border-color var(--ease),
+    box-shadow var(--ease);
+}
+
+.input::placeholder {
+  color: var(--ink-3);
 }
 
 .input:focus {
-  border-color: color-mix(in srgb, var(--accent) 55%, transparent);
+  border-color: var(--moss);
+  box-shadow: var(--focus-ring);
 }
 
 .btn {
   border: 1px solid var(--line);
-  background: var(--panel-2);
-  color: var(--text);
-  padding: 10px 16px;
-  border-radius: 10px;
+  background: var(--paper-2);
+  color: var(--ink);
+  padding: 9px 16px;
+  border-radius: var(--radius);
   cursor: pointer;
   white-space: nowrap;
-  transition: background 0.15s, border-color 0.15s, opacity 0.15s;
+  transition:
+    background var(--ease),
+    border-color var(--ease),
+    color var(--ease),
+    opacity var(--ease);
 }
 
 .btn:hover:not(:disabled) {
-  background: var(--chip);
+  background: var(--sunk);
+  border-color: var(--line-2);
 }
 
 .btn:disabled {
@@ -318,29 +480,38 @@ textarea {
 }
 
 .btn-primary {
-  background: linear-gradient(180deg, #9b8dfa, #7d6ce8);
-  border-color: transparent;
-  color: #12101f;
-  font-weight: 600;
+  background: var(--moss);
+  border-color: var(--moss);
+  color: var(--on-moss);
+  font-weight: 500;
 }
 
 .btn-primary:hover:not(:disabled) {
-  background: linear-gradient(180deg, #a99cff, #8577f0);
+  background: color-mix(in srgb, var(--moss) 88%, black);
+  border-color: color-mix(in srgb, var(--moss) 88%, black);
 }
 
 .btn-ghost {
   background: transparent;
+  border-color: var(--line);
+  color: var(--ink-2);
+}
+
+.btn-ghost:hover:not(:disabled) {
+  background: var(--sunk);
+  border-color: var(--line-2);
+  color: var(--ink);
 }
 
 .btn-small {
-  padding: 6px 11px;
-  font-size: 12px;
-  border-radius: 8px;
+  padding: 5px 11px;
+  font-size: 12.5px;
+  border-radius: var(--radius-sm);
 }
 
 .hint {
-  color: var(--dim);
-  font-size: 12px;
+  color: var(--ink-3);
+  font-size: 12.5px;
 }
 
 /* ---------- progress ---------- */
@@ -354,15 +525,15 @@ textarea {
 .progress-track {
   height: 4px;
   background: var(--line-soft);
-  border-radius: 999px;
+  border-radius: var(--radius-pill);
   overflow: hidden;
 }
 
 .progress-fill {
   height: 100%;
-  background: linear-gradient(90deg, var(--accent), var(--mint));
-  border-radius: 999px;
-  transition: width 0.3s ease;
+  background: var(--accent);
+  border-radius: var(--radius-pill);
+  transition: width var(--ease-slow);
 }
 
 .progress-meta {
@@ -389,15 +560,18 @@ textarea {
 .metric {
   background: var(--panel-2);
   border: 1px solid var(--line-soft);
-  border-radius: 11px;
+  border-radius: var(--radius);
   padding: 12px 13px;
 }
 
 .metric b {
   display: block;
-  font-size: 22px;
-  font-weight: 600;
-  letter-spacing: -0.02em;
+  font-family: var(--font-serif);
+  font-size: 24px;
+  font-weight: 500;
+  line-height: 1.25;
+  letter-spacing: 0;
+  font-variant-numeric: tabular-nums;
 }
 
 .metric span {
@@ -430,7 +604,7 @@ textarea {
   color: var(--muted);
   border: 1px solid var(--line);
   padding: 2px 7px;
-  border-radius: 999px;
+  border-radius: var(--radius-pill);
   text-transform: uppercase;
   letter-spacing: 0.05em;
 }
@@ -508,9 +682,10 @@ textarea {
 .answer blockquote {
   margin: 0 0 14px;
   padding: 8px 14px;
-  border-left: 2px solid var(--line);
-  color: var(--muted);
-  font-size: 12.5px;
+  border-left: 2px solid var(--line-2);
+  color: var(--ink-2);
+  font-size: 13px;
+  line-height: 1.75;
 }
 
 .answer hr {
@@ -522,7 +697,7 @@ textarea {
 .answer code {
   background: var(--panel-2);
   padding: 1px 5px;
-  border-radius: 5px;
+  border-radius: var(--radius-xs);
   font-size: 12px;
   font-family: 'SF Mono', ui-monospace, Menlo, monospace;
 }
@@ -546,14 +721,14 @@ textarea {
   height: 18px;
   padding: 0 5px;
   margin: 0 2px;
-  border-radius: 6px;
+  border-radius: var(--radius-xs);
   border: 1px solid color-mix(in srgb, var(--accent) 40%, transparent);
   background: var(--accent-soft);
   color: var(--accent);
   font-size: 10.5px;
   cursor: pointer;
   vertical-align: 2px;
-  transition: background 0.15s;
+  transition: background var(--ease);
 }
 
 .cite:hover {
@@ -562,14 +737,14 @@ textarea {
 
 .flag.warn {
   color: var(--warn);
-  border-color: rgba(245, 181, 68, 0.3);
-  background: rgba(245, 181, 68, 0.07);
+  border-color: color-mix(in srgb, var(--warn) 30%, transparent);
+  background: color-mix(in srgb, var(--warn) 7%, transparent);
 }
 
 .flag.ok {
   color: var(--mint);
-  border-color: rgba(94, 234, 212, 0.25);
-  background: rgba(94, 234, 212, 0.06);
+  border-color: color-mix(in srgb, var(--mint) 25%, transparent);
+  background: color-mix(in srgb, var(--mint) 6%, transparent);
 }
 
 .evidence {
@@ -582,10 +757,10 @@ textarea {
 .evidence-item {
   padding: 12px 14px;
   border: 1px solid var(--line-soft);
-  border-radius: 10px;
+  border-radius: var(--radius);
   background: var(--panel-2);
   cursor: pointer;
-  transition: border-color 0.15s;
+  transition: border-color var(--ease);
 }
 
 .evidence-item:hover {
@@ -618,10 +793,10 @@ textarea {
 
 .card {
   padding: 15px 16px;
-  border-radius: 13px;
+  border-radius: var(--radius-lg);
   background: var(--panel);
   border: 1px solid var(--line);
-  transition: border-color 0.15s, transform 0.15s;
+  transition: border-color var(--ease), transform var(--ease);
 }
 
 .card:hover {
@@ -653,12 +828,12 @@ textarea {
 .slot {
   flex: 1;
   height: 3px;
-  border-radius: 999px;
+  border-radius: var(--radius-pill);
   background: var(--line);
 }
 
 .slot.on {
-  background: linear-gradient(90deg, var(--accent), #b7a9ff);
+  background: var(--accent);
 }
 
 .tier {
@@ -702,7 +877,7 @@ textarea {
   display: inline-block;
   font-size: 11px;
   padding: 3px 8px;
-  border-radius: 999px;
+  border-radius: var(--radius-pill);
   border: 1px solid var(--line);
   color: var(--muted);
   max-width: 240px;
@@ -713,19 +888,19 @@ textarea {
 
 .test-chip.ok {
   color: var(--mint);
-  border-color: rgba(94, 234, 212, 0.25);
-  background: rgba(94, 234, 212, 0.06);
+  border-color: color-mix(in srgb, var(--mint) 25%, transparent);
+  background: color-mix(in srgb, var(--mint) 6%, transparent);
 }
 
 .test-chip.fail {
   color: var(--danger);
-  border-color: rgba(248, 113, 113, 0.3);
-  background: rgba(248, 113, 113, 0.07);
+  border-color: color-mix(in srgb, var(--danger) 30%, transparent);
+  background: color-mix(in srgb, var(--danger) 7%, transparent);
 }
 
 .test-chip.testing {
   color: var(--warn);
-  border-color: rgba(245, 181, 68, 0.3);
+  border-color: color-mix(in srgb, var(--warn) 30%, transparent);
 }
 
 .model-row {
@@ -756,7 +931,7 @@ textarea {
   margin-top: 12px;
   padding: 14px;
   border: 1px solid var(--line);
-  border-radius: 12px;
+  border-radius: var(--radius-lg);
   background: var(--panel-2);
 }
 
@@ -803,7 +978,7 @@ textarea {
 .conn-models textarea {
   background: var(--input-bg);
   border: 1px solid var(--line);
-  border-radius: 8px;
+  border-radius: var(--radius-sm);
   padding: 8px 10px;
   outline: 0;
   font-size: 12.5px;
@@ -838,11 +1013,11 @@ textarea {
 
 .btn-danger {
   color: var(--danger);
-  border-color: rgba(248, 113, 113, 0.3);
+  border-color: color-mix(in srgb, var(--danger) 30%, transparent);
 }
 
 .btn-danger:hover:not(:disabled) {
-  background: rgba(248, 113, 113, 0.08);
+  background: color-mix(in srgb, var(--danger) 8%, transparent);
 }
 
 .model-row:last-of-type {
@@ -882,7 +1057,7 @@ textarea {
 
 .key-dot.on {
   background: var(--mint);
-  box-shadow: 0 0 8px rgba(94, 234, 212, 0.5);
+  box-shadow: 0 0 8px color-mix(in srgb, var(--mint) 50%, transparent);
 }
 
 .toggle {
@@ -896,12 +1071,12 @@ textarea {
 .switch {
   width: 40px;
   height: 22px;
-  border-radius: 999px;
+  border-radius: var(--radius-pill);
   background: var(--line);
   border: 0;
   position: relative;
   cursor: pointer;
-  transition: background 0.18s;
+  transition: background var(--ease);
 }
 
 .switch::after {
@@ -912,8 +1087,8 @@ textarea {
   width: 16px;
   height: 16px;
   border-radius: 50%;
-  background: #fff;
-  transition: transform 0.18s;
+  background: var(--paper-2);
+  transition: transform var(--ease);
 }
 
 .switch.on {
@@ -935,7 +1110,7 @@ textarea {
 .drawer-backdrop {
   position: fixed;
   inset: 0;
-  background: rgba(5, 6, 9, 0.62);
+  background: color-mix(in srgb, var(--ink) 36%, transparent);
   backdrop-filter: blur(4px);
   display: flex;
   justify-content: flex-end;
@@ -969,7 +1144,7 @@ textarea {
 .passage {
   background: var(--panel);
   border: 1px solid var(--line);
-  border-radius: 12px;
+  border-radius: var(--radius-lg);
   padding: 18px;
   line-height: 2;
   font-size: 13.5px;
@@ -993,9 +1168,9 @@ mark {
 .error {
   margin-top: 14px;
   padding: 12px 14px;
-  border-radius: 10px;
-  border: 1px solid rgba(248, 113, 113, 0.3);
-  background: rgba(248, 113, 113, 0.08);
+  border-radius: var(--radius);
+  border: 1px solid color-mix(in srgb, var(--danger) 30%, transparent);
+  background: color-mix(in srgb, var(--danger) 8%, transparent);
   color: var(--danger);
   font-size: 12.5px;
   line-height: 1.6;
@@ -1055,7 +1230,7 @@ mark {
 
 ::-webkit-scrollbar-thumb {
   background: var(--line);
-  border-radius: 10px;
+  border-radius: var(--radius);
   border: 3px solid var(--bg);
 }
 
@@ -1081,7 +1256,7 @@ mark {
   border: 1px solid color-mix(in srgb, var(--accent) 35%, transparent);
   background: var(--accent-soft);
   padding: 1px 6px;
-  border-radius: 999px;
+  border-radius: var(--radius-pill);
   margin-left: 6px;
 }
 
@@ -1092,14 +1267,14 @@ mark {
   -webkit-appearance: none;
   background: var(--input-bg);
   border: 1px solid var(--line);
-  border-radius: 8px;
+  border-radius: var(--radius-sm);
   padding: 8px 11px;
   color: var(--text);
   font: inherit;
   font-size: 12.5px;
   outline: none;
   width: 100%;
-  transition: border-color 0.15s;
+  transition: border-color var(--ease);
 }
 
 .ui-input::placeholder {
@@ -1119,7 +1294,7 @@ mark {
   -webkit-appearance: none;
   background: var(--input-bg);
   border: 1px solid var(--line);
-  border-radius: 10px;
+  border-radius: var(--radius);
   padding: 12px 14px;
   color: var(--text);
   font: inherit;
@@ -1129,7 +1304,7 @@ mark {
   width: 100%;
   min-height: 110px;
   resize: none;
-  transition: border-color 0.15s;
+  transition: border-color var(--ease);
 }
 
 .ui-textarea::placeholder {
@@ -1153,7 +1328,7 @@ mark {
   width: 100%;
   background: var(--input-bg);
   border: 1px solid var(--line);
-  border-radius: 8px;
+  border-radius: var(--radius-sm);
   padding: 8px 11px;
   color: var(--text);
   cursor: pointer;
@@ -1180,9 +1355,9 @@ mark {
   overflow-y: auto;
   background: var(--panel);
   border: 1px solid var(--line);
-  border-radius: 10px;
+  border-radius: var(--radius);
   padding: 4px;
-  box-shadow: 0 16px 40px rgba(0, 0, 0, 0.35);
+  box-shadow: var(--shadow-2);
 }
 
 .ui-option {
@@ -1193,7 +1368,7 @@ mark {
   border: 0;
   color: var(--text);
   padding: 7px 9px;
-  border-radius: 7px;
+  border-radius: var(--radius-sm);
   cursor: pointer;
   font-size: 12.5px;
 }
@@ -1227,7 +1402,7 @@ mark {
 .ui-number button {
   width: 28px;
   height: 28px;
-  border-radius: 7px;
+  border-radius: var(--radius-sm);
   border: 1px solid var(--line);
   background: var(--panel-2);
   color: var(--text);
@@ -1247,7 +1422,7 @@ mark {
   gap: 6px;
   padding: 8px;
   border: 1px solid var(--line);
-  border-radius: 10px;
+  border-radius: var(--radius);
   background: var(--input-bg);
 }
 
@@ -1257,7 +1432,7 @@ mark {
   gap: 6px;
   background: var(--accent-soft);
   color: var(--accent);
-  border-radius: 999px;
+  border-radius: var(--radius-pill);
   padding: 3px 8px;
   font-size: 11.5px;
 }
@@ -1297,7 +1472,7 @@ mark {
   gap: 8px;
   margin-top: 6px;
   font-size: 12px;
-  color: var(--muted, #8a8f98);
+  color: var(--muted);
 }
 
 .link-btn {
@@ -1305,7 +1480,7 @@ mark {
   border: 0;
   padding: 0;
   font: inherit;
-  color: var(--accent, #7aa2f7);
+  color: var(--accent);
   cursor: pointer;
 }
 
@@ -1316,14 +1491,14 @@ mark {
 .conn-model-pool {
   margin-top: 8px;
   padding: 10px;
-  border: 1px solid var(--line, rgba(255, 255, 255, 0.08));
-  border-radius: 8px;
-  background: var(--panel-2, rgba(255, 255, 255, 0.02));
+  border: 1px solid var(--line);
+  border-radius: var(--radius-sm);
+  background: var(--panel-2);
 }
 
 .conn-model-pool-label {
   font-size: 12px;
-  color: var(--muted, #8a8f98);
+  color: var(--muted);
   margin-bottom: 8px;
 }
 
@@ -1334,29 +1509,29 @@ mark {
 }
 
 .model-chip {
-  border: 1px solid var(--line, rgba(255, 255, 255, 0.12));
+  border: 1px solid var(--line);
   background: transparent;
   color: inherit;
-  border-radius: 999px;
+  border-radius: var(--radius-pill);
   padding: 3px 10px;
   font-size: 12px;
   cursor: pointer;
 }
 
 .model-chip:hover {
-  border-color: var(--accent, #7aa2f7);
+  border-color: var(--accent);
 }
 
 .model-chip.on {
-  background: var(--accent, #7aa2f7);
-  border-color: var(--accent, #7aa2f7);
-  color: #0e0f13;
+  background: var(--accent);
+  border-color: var(--accent);
+  color: var(--on-moss);
 }
 
 .conn-model-manual {
   margin-top: 10px;
   font-size: 12px;
-  color: var(--muted, #8a8f98);
+  color: var(--muted);
 }
 
 .conn-model-manual summary {
@@ -1404,9 +1579,9 @@ mark {
   flex-wrap: wrap;
   font-size: 11.5px;
   color: var(--warn);
-  border: 1px solid rgba(245, 181, 68, 0.25);
-  background: rgba(245, 181, 68, 0.06);
-  border-radius: 8px;
+  border: 1px solid color-mix(in srgb, var(--warn) 25%, transparent);
+  background: color-mix(in srgb, var(--warn) 6%, transparent);
+  border-radius: var(--radius-sm);
   padding: 6px 10px;
 }
 
@@ -1460,7 +1635,7 @@ mark {
 }
 
 .job-dot.failed {
-  background: var(--danger, #f87171);
+  background: var(--danger);
 }
 
 .job-label {
@@ -1478,7 +1653,7 @@ mark {
 }
 
 .job-meta.error-text {
-  color: var(--danger, #f87171);
+  color: var(--danger);
 }
 
 .progress-fill.done {
@@ -1486,7 +1661,7 @@ mark {
 }
 
 .progress-fill.failed {
-  background: #f87171;
+  background: var(--danger);
 }
 
 .progress-fill.indeterminate {
@@ -1539,7 +1714,7 @@ mark {
   height: 15px;
   padding: 0 4px;
   margin: 0 1px;
-  border-radius: 5px;
+  border-radius: var(--radius-xs);
   font-size: 9.5px;
   vertical-align: 2px;
 }
@@ -1555,7 +1730,7 @@ mark {
   flex-direction: column;
   gap: 12px;
   padding: 20px;
-  transition: border-color 0.15s, background 0.15s;
+  transition: border-color var(--ease), background var(--ease);
 }
 
 .inbox-composer.drag {
@@ -1601,9 +1776,9 @@ mark {
 
 .inbox-notice {
   padding: 8px 11px;
-  border: 1px solid rgba(94, 234, 212, 0.22);
-  border-radius: 8px;
-  background: rgba(94, 234, 212, 0.07);
+  border: 1px solid color-mix(in srgb, var(--mint) 22%, transparent);
+  border-radius: var(--radius-sm);
+  background: color-mix(in srgb, var(--mint) 7%, transparent);
   color: var(--mint);
   font-size: 12px;
   line-height: 1.6;
@@ -1638,10 +1813,10 @@ mark {
   gap: 12px;
   padding: 13px 14px;
   border: 1px solid var(--line-soft);
-  border-radius: 12px;
+  border-radius: var(--radius-lg);
   background: var(--panel);
   cursor: pointer;
-  transition: background 0.15s, border-color 0.15s;
+  transition: background var(--ease), border-color var(--ease);
 }
 
 .inbox-row:hover {
@@ -1663,13 +1838,13 @@ mark {
   margin-top: 2px;
   padding: 0;
   border: 1px solid var(--line);
-  border-radius: 5px;
+  border-radius: var(--radius-xs);
   background: var(--input-bg);
   color: transparent;
   font-size: 11px;
   line-height: 1;
   cursor: pointer;
-  transition: background 0.15s, border-color 0.15s, color 0.15s;
+  transition: background var(--ease), border-color var(--ease), color var(--ease);
 }
 
 .inbox-check:hover {
@@ -1679,7 +1854,7 @@ mark {
 .inbox-check.on {
   border-color: var(--accent);
   background: var(--accent);
-  color: #12101f;
+  color: var(--on-moss);
 }
 
 .inbox-row-body {
@@ -1698,7 +1873,7 @@ mark {
   flex: none;
   padding: 1px 7px;
   border: 1px solid var(--line);
-  border-radius: 999px;
+  border-radius: var(--radius-pill);
   color: var(--dim);
   font-size: 10.5px;
   white-space: nowrap;
@@ -1727,14 +1902,14 @@ mark {
 .inbox-status {
   flex: none;
   padding: 2px 8px;
-  border-radius: 999px;
+  border-radius: var(--radius-pill);
   font-size: 10.5px;
   white-space: nowrap;
 }
 
 .inbox-status.status-ready {
-  border: 1px solid rgba(94, 234, 212, 0.24);
-  background: rgba(94, 234, 212, 0.09);
+  border: 1px solid color-mix(in srgb, var(--mint) 24%, transparent);
+  background: color-mix(in srgb, var(--mint) 9%, transparent);
   color: var(--mint);
 }
 
@@ -1751,8 +1926,8 @@ mark {
 }
 
 .inbox-status.status-failed {
-  border: 1px solid rgba(248, 113, 113, 0.28);
-  background: rgba(248, 113, 113, 0.08);
+  border: 1px solid color-mix(in srgb, var(--danger) 28%, transparent);
+  background: color-mix(in srgb, var(--danger) 8%, transparent);
   color: var(--danger);
 }
 
@@ -1814,9 +1989,9 @@ mark {
   margin-top: 14px;
   padding: 10px 14px;
   border: 1px solid color-mix(in srgb, var(--accent) 42%, transparent);
-  border-radius: 12px;
+  border-radius: var(--radius-lg);
   background: var(--panel);
-  box-shadow: 0 14px 38px rgba(0, 0, 0, 0.32);
+  box-shadow: var(--shadow-2);
   backdrop-filter: blur(10px);
   animation: rise 0.2s ease;
 }
@@ -1899,7 +2074,7 @@ mark {
 }
 
 .item-metrics .metric {
-  border-radius: 10px;
+  border-radius: var(--radius);
   padding: 10px 12px;
 }
 
@@ -1918,7 +2093,7 @@ mark {
   margin-top: 18px;
   padding: 11px 14px;
   border: 1px solid color-mix(in srgb, var(--accent) 28%, transparent);
-  border-radius: 10px;
+  border-radius: var(--radius);
   background: var(--accent-soft);
   color: var(--accent);
   font-size: 12.5px;
@@ -1929,13 +2104,13 @@ mark {
   margin-top: 20px;
   padding: 20px 22px;
   border: 1px solid var(--line);
-  border-radius: 12px;
+  border-radius: var(--radius-lg);
   background: var(--panel);
 }
 
 .item-status-panel.failed {
-  border-color: rgba(248, 113, 113, 0.28);
-  background: rgba(248, 113, 113, 0.05);
+  border-color: color-mix(in srgb, var(--danger) 28%, transparent);
+  background: color-mix(in srgb, var(--danger) 5%, transparent);
 }
 
 .item-status-title {
@@ -1971,7 +2146,7 @@ mark {
   padding: 10px 13px;
   border: 1px solid var(--line-soft);
   border-left: 2px solid color-mix(in srgb, var(--accent) 45%, transparent);
-  border-radius: 9px;
+  border-radius: var(--radius);
   background: var(--panel);
 }
 
@@ -2007,20 +2182,20 @@ mark {
   display: inline-flex;
   align-items: center;
   padding: 7px 12px;
-  border-radius: 999px;
+  border-radius: var(--radius-pill);
   font-size: 12px;
   line-height: 1.4;
 }
 
 .worth-badge.summary-only {
-  border: 1px solid rgba(94, 234, 212, 0.25);
-  background: rgba(94, 234, 212, 0.08);
+  border: 1px solid color-mix(in srgb, var(--mint) 25%, transparent);
+  background: color-mix(in srgb, var(--mint) 8%, transparent);
   color: var(--mint);
 }
 
 .worth-badge.read-original {
-  border: 1px solid rgba(245, 181, 68, 0.3);
-  background: rgba(245, 181, 68, 0.08);
+  border: 1px solid color-mix(in srgb, var(--warn) 30%, transparent);
+  background: color-mix(in srgb, var(--warn) 8%, transparent);
   color: var(--warn);
 }
 
@@ -2035,14 +2210,14 @@ mark {
   width: 100%;
   padding: 11px 34px 11px 14px;
   border: 1px solid var(--line-soft);
-  border-radius: 10px;
+  border-radius: var(--radius);
   background: var(--panel);
   color: var(--text);
   font-size: 13px;
   line-height: 1.55;
   text-align: left;
   cursor: pointer;
-  transition: border-color 0.15s, background 0.15s;
+  transition: border-color var(--ease), background var(--ease);
 }
 
 .suggested-question::after {
@@ -2067,7 +2242,7 @@ mark {
 .item-followup {
   padding: 14px;
   border: 1px solid var(--line);
-  border-radius: 12px;
+  border-radius: var(--radius-lg);
   background: var(--panel);
 }
 
@@ -2097,12 +2272,12 @@ mark {
   width: 100%;
   padding: 11px 14px;
   border: 1px solid var(--line-soft);
-  border-radius: 10px;
+  border-radius: var(--radius);
   background: var(--panel);
   color: var(--text);
   text-align: left;
   cursor: pointer;
-  transition: border-color 0.15s, background 0.15s;
+  transition: border-color var(--ease), background var(--ease);
 }
 
 .related-item:hover {
@@ -2152,7 +2327,7 @@ mark {
 .item-passage {
   padding: 13px 15px;
   border: 1px solid var(--line-soft);
-  border-radius: 10px;
+  border-radius: var(--radius);
   background: var(--panel);
 }
 
@@ -2201,7 +2376,7 @@ mark {
 .answer-scope {
   padding: 3px 9px;
   border: 1px solid color-mix(in srgb, var(--accent) 30%, transparent);
-  border-radius: 999px;
+  border-radius: var(--radius-pill);
   background: var(--accent-soft);
   color: var(--accent);
   font-size: 10.5px;
@@ -2217,12 +2392,12 @@ mark {
 .scope-toggle {
   padding: 4px 10px;
   border: 1px solid var(--line);
-  border-radius: 999px;
+  border-radius: var(--radius-pill);
   background: transparent;
   color: var(--muted);
   font-size: 11.5px;
   cursor: pointer;
-  transition: border-color 0.15s, color 0.15s, background 0.15s;
+  transition: border-color var(--ease), color var(--ease), background var(--ease);
 }
 
 .scope-toggle:hover {
@@ -2315,15 +2490,16 @@ mark {
   margin: 4px 0 14px;
   padding: 10px 14px;
   border-left: 2px solid color-mix(in srgb, var(--accent) 45%, transparent);
-  border-radius: 0 8px 8px 0;
+  border-radius: 0 var(--radius-sm) var(--radius-sm) 0;
   background: var(--panel-2);
-  color: var(--muted);
-  font-size: 12.5px;
+  color: var(--ink-2);
+  font-size: 13px;
+  line-height: 1.75;
 }
 
 .answer-body code {
   padding: 1px 5px;
-  border-radius: 5px;
+  border-radius: var(--radius-xs);
   background: var(--chip);
   font-size: 12px;
 }
@@ -2351,7 +2527,7 @@ mark {
 .answer-evidence-group {
   padding: 13px 15px;
   border: 1px solid var(--line-soft);
-  border-radius: 11px;
+  border-radius: var(--radius);
   background: var(--panel);
 }
 
@@ -2366,14 +2542,14 @@ mark {
 .answer-evidence-badge {
   flex: none;
   padding: 2px 8px;
-  border-radius: 999px;
+  border-radius: var(--radius-pill);
   font-size: 10.5px;
   letter-spacing: 0.04em;
 }
 
 .answer-evidence-badge.primary {
-  border: 1px solid rgba(94, 234, 212, 0.28);
-  background: rgba(94, 234, 212, 0.08);
+  border: 1px solid color-mix(in srgb, var(--mint) 28%, transparent);
+  background: color-mix(in srgb, var(--mint) 8%, transparent);
   color: var(--mint);
 }
 
@@ -2400,12 +2576,12 @@ mark {
   margin-top: 7px;
   padding: 10px 12px;
   border: 1px solid var(--line-soft);
-  border-radius: 9px;
+  border-radius: var(--radius);
   background: var(--panel-2);
   color: var(--text);
   text-align: left;
   cursor: pointer;
-  transition: border-color 0.15s, background 0.15s;
+  transition: border-color var(--ease), background var(--ease);
 }
 
 .answer-evidence:hover {
@@ -2426,9 +2602,9 @@ mark {
 .conflict-box {
   margin-top: 18px;
   padding: 16px 18px;
-  border: 1px solid rgba(245, 181, 68, 0.3);
-  border-radius: 12px;
-  background: rgba(245, 181, 68, 0.05);
+  border: 1px solid color-mix(in srgb, var(--warn) 30%, transparent);
+  border-radius: var(--radius-lg);
+  background: color-mix(in srgb, var(--warn) 5%, transparent);
 }
 
 .conflict-title {
@@ -2448,7 +2624,7 @@ mark {
 .conflict-row + .conflict-row {
   margin-top: 12px;
   padding-top: 12px;
-  border-top: 1px solid rgba(245, 181, 68, 0.16);
+  border-top: 1px solid color-mix(in srgb, var(--warn) 16%, transparent);
 }
 
 .conflict-side {
@@ -2456,7 +2632,7 @@ mark {
   min-width: 0;
   padding: 10px 12px;
   border: 1px solid var(--line-soft);
-  border-radius: 9px;
+  border-radius: var(--radius);
   background: var(--panel);
 }
 
@@ -2505,8 +2681,8 @@ mark {
 }
 
 .save-note.saved {
-  border-color: rgba(94, 234, 212, 0.35);
-  background: rgba(94, 234, 212, 0.08);
+  border-color: color-mix(in srgb, var(--mint) 35%, transparent);
+  background: color-mix(in srgb, var(--mint) 8%, transparent);
   color: var(--mint);
 }
 
@@ -2514,7 +2690,7 @@ mark {
   margin-top: 18px;
   padding: 14px;
   border: 1px solid var(--line);
-  border-radius: 12px;
+  border-radius: var(--radius-lg);
   background: var(--panel);
 }
 
@@ -2540,12 +2716,12 @@ mark {
 .followup-suggestion {
   padding: 7px 12px;
   border: 1px solid var(--line-soft);
-  border-radius: 999px;
+  border-radius: var(--radius-pill);
   background: var(--panel);
   color: var(--muted);
   font-size: 12px;
   cursor: pointer;
-  transition: border-color 0.15s, color 0.15s, background 0.15s;
+  transition: border-color var(--ease), color var(--ease), background var(--ease);
 }
 
 .followup-suggestion:hover {
@@ -2570,12 +2746,12 @@ mark {
   width: 100%;
   padding: 13px 15px;
   border: 1px solid var(--line-soft);
-  border-radius: 11px;
+  border-radius: var(--radius);
   background: var(--panel);
   color: var(--text);
   text-align: left;
   cursor: pointer;
-  transition: border-color 0.15s, background 0.15s;
+  transition: border-color var(--ease), background var(--ease);
 }
 
 .thread-row:hover {
@@ -2639,7 +2815,7 @@ mark {
 .thread-message {
   padding: 14px 16px;
   border: 1px solid var(--line-soft);
-  border-radius: 12px;
+  border-radius: var(--radius-lg);
   background: var(--panel);
 }
 
@@ -2683,7 +2859,7 @@ mark {
   margin: 4px 0 11px;
   padding: 8px 12px;
   border-left: 2px solid color-mix(in srgb, var(--accent) 45%, transparent);
-  border-radius: 0 8px 8px 0;
+  border-radius: 0 var(--radius-sm) var(--radius-sm) 0;
   background: var(--panel-2);
   color: var(--muted);
   font-size: 12px;
@@ -2705,7 +2881,7 @@ mark {
   width: 100%;
   padding: 8px 10px;
   border: 1px solid var(--line-soft);
-  border-radius: 8px;
+  border-radius: var(--radius-sm);
   background: var(--panel-2);
   color: var(--text);
   text-align: left;
@@ -2722,9 +2898,9 @@ mark {
 }
 
 .thread-citation-quote {
-  color: var(--muted);
-  font-size: 12px;
-  line-height: 1.7;
+  color: var(--ink-2);
+  font-size: 12.5px;
+  line-height: 1.75;
 }
 
 .thread-model {
@@ -2737,7 +2913,7 @@ mark {
   margin-top: 24px;
   padding: 15px;
   border: 1px solid var(--line);
-  border-radius: 12px;
+  border-radius: var(--radius-lg);
   background: var(--panel);
 }
 
@@ -2755,9 +2931,9 @@ mark {
 
 .note-row {
   border: 1px solid var(--line-soft);
-  border-radius: 11px;
+  border-radius: var(--radius);
   background: var(--panel);
-  transition: border-color 0.15s;
+  transition: border-color var(--ease);
 }
 
 .note-row:hover,
@@ -2802,7 +2978,7 @@ mark {
 .note-body {
   padding: 13px 14px;
   border: 1px solid var(--line-soft);
-  border-radius: 9px;
+  border-radius: var(--radius);
   background: var(--panel-2);
   color: var(--muted);
   font-size: 13px;
@@ -2847,9 +3023,9 @@ mark {
 }
 
 .conflict-pair {
-  border: 1px solid rgba(245, 181, 68, 0.22);
-  background: rgba(245, 181, 68, 0.04);
-  border-radius: 10px;
+  border: 1px solid color-mix(in srgb, var(--warn) 22%, transparent);
+  background: color-mix(in srgb, var(--warn) 4%, transparent);
+  border-radius: var(--radius);
   padding: 12px 14px;
   display: flex;
   flex-direction: column;
@@ -2871,7 +3047,7 @@ mark {
   color: var(--dim);
   margin-right: 8px;
   border: 1px solid var(--line);
-  border-radius: 999px;
+  border-radius: var(--radius-pill);
   padding: 1px 6px;
 }
 
@@ -2895,7 +3071,7 @@ mark {
   border: 1px solid var(--line);
   background: var(--panel-2);
   color: var(--muted);
-  border-radius: 999px;
+  border-radius: var(--radius-pill);
   padding: 2px 8px;
   font-size: 11px;
 }
@@ -3009,7 +3185,7 @@ mark {
 
 .outline-section {
   border: 1px solid var(--line);
-  border-radius: 12px;
+  border-radius: var(--radius-lg);
   padding: 14px;
   background: var(--panel-2);
   min-width: 0;
@@ -3031,7 +3207,7 @@ mark {
 .outline-index {
   width: 22px;
   height: 22px;
-  border-radius: 7px;
+  border-radius: var(--radius-sm);
   background: var(--accent-soft);
   color: var(--accent);
   font-size: 11px;
@@ -3150,14 +3326,14 @@ mark {
   flex-direction: column;
   gap: 4px;
   border: 1px solid var(--line);
-  border-radius: 8px;
+  border-radius: var(--radius-sm);
   padding: 9px 11px;
 }
 
 .audit-kind {
   font-size: 10px;
   align-self: flex-start;
-  border-radius: 999px;
+  border-radius: var(--radius-pill);
   padding: 1px 7px;
   border: 1px solid var(--line);
   color: var(--warn);
@@ -3166,7 +3342,7 @@ mark {
 .audit-unsupported,
 .audit-conflict {
   color: var(--warn);
-  border-color: rgba(245, 181, 68, 0.3);
+  border-color: color-mix(in srgb, var(--warn) 30%, transparent);
 }
 
 .audit-missing,
@@ -3189,7 +3365,7 @@ mark {
   flex-wrap: wrap;
   padding: 3px;
   border: 1px solid var(--line);
-  border-radius: 9px;
+  border-radius: var(--radius);
   background: var(--panel-2);
 }
 
@@ -3199,7 +3375,7 @@ mark {
   color: var(--muted);
   font-size: 11.5px;
   padding: 6px 10px;
-  border-radius: 6px;
+  border-radius: var(--radius-xs);
   cursor: pointer;
 }
 
@@ -3257,44 +3433,6 @@ mark {
   font-size: 15px;
   line-height: 1.5;
   font-weight: 600;
-}
-
-/* 桌面端滚动条：细、暗、不抢视觉 */
-.main {
-  scrollbar-width: thin;
-  scrollbar-color: rgba(255, 255, 255, 0.14) transparent;
-}
-
-.main::-webkit-scrollbar {
-  width: 7px;
-  height: 7px;
-}
-
-.main::-webkit-scrollbar-track {
-  background: transparent;
-}
-
-.main::-webkit-scrollbar-thumb {
-  background: rgba(255, 255, 255, 0.14);
-  border-radius: 999px;
-}
-
-.main::-webkit-scrollbar-thumb:hover {
-  background: rgba(255, 255, 255, 0.24);
-}
-
-.write-view .ui-textarea {
-  scrollbar-width: thin;
-  scrollbar-color: rgba(255, 255, 255, 0.12) transparent;
-}
-
-.write-view .ui-textarea::-webkit-scrollbar {
-  width: 6px;
-}
-
-.write-view .ui-textarea::-webkit-scrollbar-thumb {
-  background: rgba(255, 255, 255, 0.12);
-  border-radius: 999px;
 }
 
 .outline-section-head .ui-input {
@@ -3375,7 +3513,7 @@ mark {
   margin: 18px 0 10px;
   padding: 8px 12px;
   border: 1px solid var(--line);
-  border-radius: 9px;
+  border-radius: var(--radius);
   background: var(--panel-2);
   color: var(--muted);
   font: inherit;
@@ -3392,7 +3530,7 @@ mark {
   font-size: 10px;
   color: var(--dim);
   border: 1px solid var(--line);
-  border-radius: 5px;
+  border-radius: var(--radius-xs);
   padding: 1px 5px;
 }
 
@@ -3400,7 +3538,7 @@ mark {
   position: fixed;
   inset: 0;
   z-index: 100;
-  background: rgba(4, 5, 8, 0.55);
+  background: color-mix(in srgb, var(--ink) 30%, transparent);
   backdrop-filter: blur(6px);
   display: flex;
   align-items: flex-start;
@@ -3416,8 +3554,8 @@ mark {
   flex-direction: column;
   background: var(--panel);
   border: 1px solid var(--line);
-  border-radius: 16px;
-  box-shadow: 0 30px 90px rgba(0, 0, 0, 0.45);
+  border-radius: var(--radius-lg);
+  box-shadow: var(--shadow-3);
 }
 
 .palette-search {
@@ -3453,7 +3591,7 @@ mark {
   font-size: 10px;
   color: var(--dim);
   border: 1px solid var(--line);
-  border-radius: 5px;
+  border-radius: var(--radius-xs);
   padding: 1px 5px;
 }
 
@@ -3488,7 +3626,7 @@ mark {
   gap: 4px;
   width: 100%;
   border: 0;
-  border-radius: 9px;
+  border-radius: var(--radius);
   background: transparent;
   color: var(--text);
   padding: 9px 10px;
@@ -3574,7 +3712,7 @@ mark {
   border: 1px solid transparent;
   background: transparent;
   color: var(--muted);
-  border-radius: 999px;
+  border-radius: var(--radius-pill);
   padding: 3px 10px;
   font-size: 10.5px;
   cursor: pointer;
@@ -3672,7 +3810,7 @@ mark {
   position: fixed;
   inset: 0;
   z-index: 120;
-  background: rgba(4, 5, 8, 0.55);
+  background: color-mix(in srgb, var(--ink) 30%, transparent);
   backdrop-filter: blur(6px);
   display: flex;
   align-items: flex-start;
@@ -3688,9 +3826,9 @@ mark {
   gap: 12px;
   background: var(--panel);
   border: 1px solid var(--line);
-  border-radius: 14px;
+  border-radius: var(--radius-lg);
   padding: 16px;
-  box-shadow: 0 30px 90px rgba(0, 0, 0, 0.45);
+  box-shadow: var(--shadow-3);
 }
 
 .note-picker-head {
@@ -3719,7 +3857,7 @@ mark {
   width: 100%;
   text-align: left;
   border: 0;
-  border-radius: 8px;
+  border-radius: var(--radius-sm);
   background: transparent;
   color: var(--text);
   padding: 9px 10px;
@@ -3753,7 +3891,7 @@ mark {
   padding: 10px 12px;
   border: 1px solid color-mix(in srgb, var(--accent) 28%, transparent);
   background: var(--accent-soft);
-  border-radius: 10px;
+  border-radius: var(--radius);
 }
 
 .item-passage-focus {
@@ -3776,7 +3914,7 @@ mark {
   gap: 10px;
   flex-wrap: wrap;
   border: 1px solid var(--line);
-  border-radius: 9px;
+  border-radius: var(--radius);
   padding: 9px 11px;
 }
 
@@ -3878,20 +4016,14 @@ mark {
   align-items: center;
   height: 16px;
   padding: 0 5px;
-  border-radius: 5px;
-  border: 1px solid rgba(94, 234, 212, 0.28);
-  background: rgba(94, 234, 212, 0.08);
-  color: #5eead4;
+  border-radius: var(--radius-xs);
+  border: 1px solid color-mix(in srgb, var(--mint) 28%, transparent);
+  background: color-mix(in srgb, var(--mint) 8%, transparent);
+  color: var(--mint);
   font-size: 9.5px;
   line-height: 1;
   letter-spacing: 0.02em;
   flex: none;
-}
-
-:root[data-theme='light'] .match-badge {
-  border-color: rgba(13, 148, 136, 0.25);
-  background: rgba(13, 148, 136, 0.08);
-  color: #0f766e;
 }
 
 .topic-toolbar {
@@ -3916,12 +4048,12 @@ mark {
 .topic-filter {
   padding: 6px 12px;
   border: 1px solid var(--line);
-  border-radius: 999px;
+  border-radius: var(--radius-pill);
   background: transparent;
   color: var(--muted);
   font-size: 11px;
   cursor: pointer;
-  transition: border-color 0.15s ease, background 0.15s ease, color 0.15s ease;
+  transition: border-color var(--ease), background var(--ease), color var(--ease);
 }
 
 .topic-filter:hover {
@@ -3950,9 +4082,9 @@ mark {
   color: var(--text);
   background: var(--panel);
   border: 1px solid var(--line);
-  border-radius: 12px;
+  border-radius: var(--radius-lg);
   cursor: pointer;
-  transition: border-color 0.15s ease, background 0.15s ease, transform 0.15s ease;
+  transition: border-color var(--ease), background var(--ease), transform var(--ease);
 }
 
 .topic-card:hover {
@@ -3980,7 +4112,7 @@ mark {
 }
 
 .topic-dot.on {
-  background: rgba(94, 234, 212, 0.72);
+  background: var(--mint);
 }
 
 .topic-detail {
@@ -3996,10 +4128,8 @@ mark {
   gap: 16px;
   padding: 20px 22px;
   border: 1px solid var(--line);
-  border-radius: 14px;
-  background:
-    radial-gradient(circle at 100% 0, color-mix(in srgb, var(--accent) 10%, transparent), transparent 38%),
-    var(--panel);
+  border-radius: var(--radius-lg);
+  background: var(--panel);
 }
 
 .topic-detail-name {
@@ -4025,13 +4155,13 @@ mark {
   gap: 9px;
   padding: 10px 12px;
   border: 1px solid var(--line);
-  border-radius: 10px;
+  border-radius: var(--radius);
   background: var(--panel);
 }
 
 .topic-slot.on {
-  border-color: rgba(94, 234, 212, 0.24);
-  background: rgba(94, 234, 212, 0.045);
+  border-color: color-mix(in srgb, var(--mint) 24%, transparent);
+  background: color-mix(in srgb, var(--mint) 4%, transparent);
 }
 
 .topic-slot-dot {
@@ -4044,8 +4174,8 @@ mark {
 }
 
 .topic-slot.on .topic-slot-dot {
-  background: #5eead4;
-  box-shadow: 0 0 0 3px rgba(94, 234, 212, 0.12);
+  background: var(--mint);
+  box-shadow: 0 0 0 3px color-mix(in srgb, var(--mint) 12%, transparent);
 }
 
 .topic-slot-name {
@@ -4097,7 +4227,7 @@ mark {
   line-height: 1.6;
   text-overflow: ellipsis;
   white-space: nowrap;
-  transition: color 0.15s ease;
+  transition: color var(--ease);
 }
 
 .topic-source:hover .topic-source-title {
@@ -4159,10 +4289,10 @@ mark {
   color: var(--text);
   background: transparent;
   border: 1px solid var(--line);
-  border-radius: 9px;
+  border-radius: var(--radius);
   font-size: 12px;
   cursor: pointer;
-  transition: border-color 0.15s ease, background 0.15s ease;
+  transition: border-color var(--ease), background var(--ease);
 }
 
 .topic-related-chip:hover {
@@ -4180,11 +4310,6 @@ mark {
   text-align: center;
   color: var(--dim);
   font-size: 12px;
-}
-
-:root[data-theme='light'] .topic-dot.on,
-:root[data-theme='light'] .topic-slot.on .topic-slot-dot {
-  background: #0d9488;
 }
 
 @media (max-width: 1080px) {
@@ -4212,9 +4337,7 @@ mark {
   margin-bottom: 16px;
   padding: 16px 18px;
   border-color: color-mix(in srgb, var(--accent) 28%, transparent);
-  background:
-    radial-gradient(circle at 100% 0, color-mix(in srgb, var(--accent) 8%, transparent), transparent 40%),
-    var(--panel);
+  background: var(--panel);
 }
 
 .topic-merge-head {
@@ -4254,7 +4377,7 @@ mark {
   gap: 5px;
   padding: 4px 8px;
   border: 1px solid var(--line);
-  border-radius: 6px;
+  border-radius: var(--radius-xs);
   background: var(--panel-2);
   font-size: 11.5px;
 }
@@ -4329,7 +4452,7 @@ mark {
 .answer-research-query {
   padding: 3px 8px;
   border: 1px solid var(--line);
-  border-radius: 6px;
+  border-radius: var(--radius-xs);
   color: var(--dim);
   font-size: 10.5px;
 }
@@ -4389,9 +4512,9 @@ mark {
 
 .answer-research-added-item {
   padding: 3px 8px;
-  border: 1px solid rgba(94, 234, 212, 0.22);
-  border-radius: 6px;
-  background: rgba(94, 234, 212, 0.05);
+  border: 1px solid color-mix(in srgb, var(--mint) 22%, transparent);
+  border-radius: var(--radius-xs);
+  background: color-mix(in srgb, var(--mint) 5%, transparent);
   color: var(--muted);
   font-size: 10.5px;
 }
@@ -4416,8 +4539,8 @@ mark {
 }
 
 .discovery-dot.on {
-  background: #5eead4;
-  box-shadow: 0 0 0 3px rgba(94, 234, 212, 0.1);
+  background: var(--mint);
+  box-shadow: 0 0 0 3px color-mix(in srgb, var(--mint) 10%, transparent);
 }
 
 .discovery-running {
@@ -4469,7 +4592,7 @@ mark {
 }
 
 .discovery-run-plus {
-  color: #5eead4;
+  color: var(--mint);
   font-size: 22px;
   font-weight: 600;
   font-variant-numeric: tabular-nums;
@@ -4485,7 +4608,7 @@ mark {
 .discovery-query {
   padding: 3px 8px;
   border: 1px solid var(--line);
-  border-radius: 6px;
+  border-radius: var(--radius-xs);
   color: var(--dim);
   font-size: 10.5px;
 }
@@ -4504,7 +4627,7 @@ mark {
   max-width: 100%;
   padding: 6px 9px;
   border: 1px solid var(--line);
-  border-radius: 7px;
+  border-radius: var(--radius-sm);
   background: transparent;
   color: var(--text);
   font-size: 11.5px;
@@ -4600,14 +4723,6 @@ mark {
   white-space: nowrap;
 }
 
-:root[data-theme='light'] .discovery-dot.on {
-  background: #0d9488;
-}
-
-:root[data-theme='light'] .discovery-run-plus {
-  color: #0f766e;
-}
-
 @media (max-width: 760px) {
   .discovery-candidate {
     align-items: flex-start;
@@ -4677,7 +4792,7 @@ mark {
   margin: 4px 0;
   padding: 10px;
   border: 1px solid color-mix(in srgb, var(--accent) 20%, transparent);
-  border-radius: 9px;
+  border-radius: var(--radius);
   background: color-mix(in srgb, var(--accent) 4%, transparent);
 }
 
@@ -4773,7 +4888,7 @@ mark {
   color: var(--text);
   font: inherit;
   cursor: pointer;
-  transition: border-color 0.15s ease, background 0.15s ease;
+  transition: border-color var(--ease), background var(--ease);
 }
 
 .topic-slot-action:hover:not(:disabled) {
@@ -4799,7 +4914,7 @@ mark {
   margin: 12px 0 16px;
   padding: 12px;
   border: 1px solid var(--line);
-  border-radius: 10px;
+  border-radius: var(--radius);
   background: var(--panel-2);
 }
 
@@ -4828,9 +4943,9 @@ mark {
 }
 
 .write-material-quote {
-  color: var(--muted);
-  font-size: 11.5px;
-  line-height: 1.7;
+  color: var(--ink-2);
+  font-size: 12.5px;
+  line-height: 1.75;
 }
 
 .write-material-actions {
@@ -4863,7 +4978,7 @@ mark {
   gap: 5px;
   padding: 9px 10px;
   border: 1px solid var(--line);
-  border-radius: 8px;
+  border-radius: var(--radius-sm);
   background: var(--panel-2);
 }
 
@@ -4898,7 +5013,7 @@ mark {
 .reader-mode {
   display: inline-flex;
   border: 1px solid var(--line);
-  border-radius: 7px;
+  border-radius: var(--radius-sm);
   overflow: hidden;
 }
 
@@ -4924,9 +5039,9 @@ mark {
 .item-passage-translation {
   margin-top: 7px;
   padding: 8px 10px;
-  border-left: 2px solid rgba(94, 234, 212, 0.35);
-  border-radius: 0 6px 6px 0;
-  background: rgba(94, 234, 212, 0.045);
+  border-left: 2px solid color-mix(in srgb, var(--mint) 35%, transparent);
+  border-radius: 0 var(--radius-xs) var(--radius-xs) 0;
+  background: color-mix(in srgb, var(--mint) 4%, transparent);
   color: var(--muted);
   font-size: 12.5px;
   line-height: 1.8;
@@ -4974,36 +5089,26 @@ mark {
 }
 
 .topic-graph-node circle {
-  fill: rgba(94, 234, 212, 0.14);
-  stroke: rgba(94, 234, 212, 0.65);
+  fill: color-mix(in srgb, var(--mint) 16%, var(--paper-2));
+  stroke: color-mix(in srgb, var(--mint) 60%, var(--paper-2));
   stroke-width: 1.2;
-  transition: fill 0.15s ease, stroke 0.15s ease;
+  transition: fill var(--ease), stroke var(--ease);
 }
 
 .topic-graph-node.core circle {
-  fill: color-mix(in srgb, var(--accent) 20%, transparent);
-  stroke: color-mix(in srgb, var(--accent) 75%, transparent);
+  fill: color-mix(in srgb, var(--accent) 22%, var(--paper-2));
+  stroke: color-mix(in srgb, var(--accent) 72%, var(--paper-2));
 }
 
 .topic-graph-node:hover circle {
-  fill: color-mix(in srgb, var(--accent) 42%, transparent);
-  stroke: #a99cff;
+  fill: color-mix(in srgb, var(--accent) 42%, var(--paper-2));
+  stroke: var(--accent);
 }
 
 .topic-graph-node text {
   fill: var(--muted);
   font-size: 9.5px;
   pointer-events: none;
-}
-
-:root[data-theme='light'] .topic-graph-node circle {
-  fill: rgba(13, 148, 136, 0.12);
-  stroke: rgba(13, 148, 136, 0.65);
-}
-
-:root[data-theme='light'] .topic-graph-node.core circle {
-  fill: rgba(109, 92, 224, 0.13);
-  stroke: rgba(109, 92, 224, 0.7);
 }
 
 .import-preview {
@@ -5013,7 +5118,7 @@ mark {
   margin-bottom: 14px;
   padding: 12px;
   border: 1px solid color-mix(in srgb, var(--accent) 25%, transparent);
-  border-radius: 10px;
+  border-radius: var(--radius);
   background: color-mix(in srgb, var(--accent) 4%, transparent);
 }
 
@@ -5194,7 +5299,7 @@ mark {
   align-items: center;
   justify-content: center;
   padding: 24px;
-  background: rgba(4, 5, 8, 0.7);
+  background: color-mix(in srgb, var(--ink) 42%, transparent);
   backdrop-filter: blur(8px);
 }
 
@@ -5202,11 +5307,9 @@ mark {
   width: min(560px, 100%);
   padding: 28px 30px;
   border: 1px solid var(--line);
-  border-radius: 18px;
-  background:
-    radial-gradient(circle at 100% 0, var(--accent-soft), transparent 42%),
-    var(--panel);
-  box-shadow: 0 30px 90px rgba(0, 0, 0, 0.45);
+  border-radius: var(--radius-lg);
+  background: var(--panel);
+  box-shadow: var(--shadow-3);
 }
 
 .onboarding-dots {
@@ -5257,7 +5360,7 @@ mark {
 .onboarding-steps span {
   padding: 4px 9px;
   border: 1px solid var(--line);
-  border-radius: 999px;
+  border-radius: var(--radius-pill);
   color: var(--dim);
   font-size: 10.5px;
 }
@@ -5276,7 +5379,7 @@ mark {
 .onboarding-interest {
   padding: 9px 14px;
   border: 1px solid var(--line);
-  border-radius: 9px;
+  border-radius: var(--radius);
   background: transparent;
   color: var(--muted);
   font-size: 12px;
@@ -5307,7 +5410,7 @@ mark {
 .item-feedback button {
   padding: 3px 9px;
   border: 1px solid var(--line);
-  border-radius: 6px;
+  border-radius: var(--radius-xs);
   background: transparent;
   color: var(--muted);
   font-size: 10px;
@@ -5315,8 +5418,8 @@ mark {
 }
 
 .item-feedback button.active {
-  border-color: rgba(94, 234, 212, 0.4);
-  background: rgba(94, 234, 212, 0.08);
+  border-color: color-mix(in srgb, var(--mint) 40%, transparent);
+  background: color-mix(in srgb, var(--mint) 8%, transparent);
   color: var(--text);
 }
 
@@ -5330,7 +5433,7 @@ mark {
 .write-steps span {
   padding: 4px 9px;
   border: 1px solid var(--line);
-  border-radius: 999px;
+  border-radius: var(--radius-pill);
   color: var(--dim);
   font-size: 10px;
 }
@@ -5342,8 +5445,8 @@ mark {
 }
 
 .write-steps span.done {
-  border-color: rgba(94, 234, 212, 0.25);
-  color: #5eead4;
+  border-color: color-mix(in srgb, var(--mint) 25%, transparent);
+  color: var(--mint);
 }
 
 .today-mode-switch {
@@ -5405,9 +5508,7 @@ mark {
 .today-research {
   padding: 20px 22px;
   margin-bottom: 12px;
-  background:
-    radial-gradient(circle at 100% 0, color-mix(in srgb, var(--accent) 12%, transparent), transparent 40%),
-    var(--panel);
+  background: var(--panel);
 }
 
 .today-research-kicker {
@@ -5439,7 +5540,7 @@ mark {
 .today-suggestion {
   padding: 5px 9px;
   border: 1px solid var(--line);
-  border-radius: 999px;
+  border-radius: var(--radius-pill);
   background: transparent;
   color: var(--dim);
   font-size: 10.5px;
@@ -5479,12 +5580,8 @@ mark {
   padding: 14px 16px;
   border: 1px solid var(--line-soft);
   border-left: 2px solid color-mix(in srgb, var(--accent) 55%, transparent);
-  border-radius: 0 10px 10px 0;
-  background: linear-gradient(
-    90deg,
-    color-mix(in srgb, var(--accent) 7%, transparent),
-    transparent 70%
-  );
+  border-radius: 0 var(--radius) var(--radius) 0;
+  background: color-mix(in srgb, var(--accent) 6%, var(--panel));
 }
 
 .reader-strip-head {
@@ -5521,7 +5618,7 @@ mark {
   position: relative;
   padding: 4px 0;
   border: 0;
-  border-radius: 10px;
+  border-radius: var(--radius);
   background: transparent;
   outline: none;
 }
@@ -5540,7 +5637,7 @@ mark {
   left: -14px;
   right: -14px;
   z-index: 0;
-  border-radius: 10px;
+  border-radius: var(--radius);
   background: var(--panel);
   pointer-events: none;
 }
@@ -5563,7 +5660,7 @@ mark {
   left: -14px;
   right: -14px;
   z-index: 0;
-  border-radius: 10px;
+  border-radius: var(--radius);
   background: color-mix(in srgb, var(--accent) 6%, transparent);
   pointer-events: none;
 }
@@ -5578,13 +5675,13 @@ mark {
   gap: 1px;
   padding: 3px 4px;
   border: 1px solid var(--line);
-  border-radius: 8px;
+  border-radius: var(--radius-sm);
   background: var(--panel-2);
-  box-shadow: 0 6px 18px rgba(0, 0, 0, 0.22);
+  box-shadow: var(--shadow-2);
   opacity: 0;
   visibility: hidden;
   transform: translateY(2px);
-  transition: opacity 0.12s ease, transform 0.12s ease;
+  transition: opacity var(--ease), transform var(--ease);
 }
 
 .item-passages-reader .item-passage:hover .item-passage-actions,
@@ -5597,7 +5694,7 @@ mark {
 .item-passage-actions button {
   padding: 3px 7px;
   border: 0;
-  border-radius: 5px;
+  border-radius: var(--radius-xs);
   background: transparent;
   color: var(--muted);
   font-size: 10.5px;
@@ -5643,9 +5740,7 @@ mark {
 
 .today-lead {
   padding: 26px 28px;
-  background:
-    radial-gradient(circle at 100% 0, color-mix(in srgb, var(--accent) 10%, transparent), transparent 42%),
-    var(--panel);
+  background: var(--panel);
 }
 
 .today-lead .today-read-title {
@@ -5665,7 +5760,7 @@ mark {
 .today-pill {
   padding: 1px 7px;
   border: 1px solid color-mix(in srgb, var(--accent) 35%, transparent);
-  border-radius: 999px;
+  border-radius: var(--radius-pill);
   color: var(--accent);
   font-size: 9.5px;
 }
@@ -5735,7 +5830,7 @@ mark {
   width: 100%;
   padding: 13px 16px;
   border: 1px solid var(--line-soft);
-  border-radius: 10px;
+  border-radius: var(--radius);
   background: transparent;
   text-align: left;
   cursor: pointer;
@@ -5778,19 +5873,14 @@ mark {
   margin-top: 22px;
   padding: 18px 20px;
   border: 1px solid var(--line-soft);
-  border-radius: 12px;
-  background: linear-gradient(
-    120deg,
-    rgba(94, 234, 212, 0.06),
-    color-mix(in srgb, var(--accent) 7%, transparent) 55%,
-    transparent
-  );
+  border-radius: var(--radius-lg);
+  background: color-mix(in srgb, var(--accent) 5%, var(--panel));
   text-align: left;
   cursor: pointer;
 }
 
 .today-weekly:hover {
-  border-color: rgba(94, 234, 212, 0.3);
+  border-color: color-mix(in srgb, var(--mint) 30%, transparent);
 }
 
 .today-weekly-head {
@@ -5819,8 +5909,9 @@ mark {
 
 .today-weekly-stats b {
   color: var(--text);
+  font-family: var(--font-serif);
   font-size: 17px;
-  font-weight: 600;
+  font-weight: 500;
 }
 
 .today-weekly-line {
@@ -5874,9 +5965,7 @@ mark {
 
 .weekly-hero {
   padding: 22px 24px;
-  background:
-    radial-gradient(circle at 0 0, rgba(94, 234, 212, 0.08), transparent 45%),
-    var(--panel);
+  background: var(--panel);
 }
 
 .weekly-numbers {
@@ -5887,9 +5976,11 @@ mark {
 .weekly-number b {
   display: block;
   color: var(--text);
+  font-family: var(--font-serif);
   font-size: 30px;
-  font-weight: 600;
+  font-weight: 500;
   line-height: 1.1;
+  font-variant-numeric: tabular-nums;
 }
 
 .weekly-number span {
@@ -5920,7 +6011,7 @@ mark {
   width: 100%;
   padding: 16px 18px;
   border: 1px solid var(--line-soft);
-  border-radius: 11px;
+  border-radius: var(--radius);
   background: var(--panel);
   text-align: left;
   cursor: pointer;
@@ -6048,7 +6139,7 @@ mark {
   margin-top: 16px;
   padding: 14px 16px;
   border: 1px solid var(--line-soft);
-  border-radius: 10px;
+  border-radius: var(--radius);
   background: transparent;
   text-align: left;
   cursor: pointer;
@@ -6084,9 +6175,9 @@ mark {
   gap: 10px;
   margin-top: 16px;
   padding: 10px 12px;
-  border-left: 2px solid rgba(245, 181, 68, 0.45);
-  border-radius: 0 8px 8px 0;
-  background: rgba(245, 181, 68, 0.05);
+  border-left: 2px solid color-mix(in srgb, var(--warn) 45%, transparent);
+  border-radius: 0 var(--radius-sm) var(--radius-sm) 0;
+  background: color-mix(in srgb, var(--warn) 5%, transparent);
   color: var(--muted);
   font-size: 12px;
   line-height: 1.7;
@@ -6131,12 +6222,8 @@ mark {
   margin: 12px 0;
   padding: 13px 16px;
   border: 1px solid var(--line-soft);
-  border-radius: 10px;
-  background: linear-gradient(
-    100deg,
-    color-mix(in srgb, var(--accent) 6%, transparent),
-    transparent 65%
-  );
+  border-radius: var(--radius);
+  background: color-mix(in srgb, var(--accent) 5%, var(--panel));
 }
 
 .discovery-search-cta b {
@@ -6177,7 +6264,7 @@ mark {
 .discovery-tag {
   padding: 4px 9px;
   border: 1px solid color-mix(in srgb, var(--accent) 35%, transparent);
-  border-radius: 999px;
+  border-radius: var(--radius-pill);
   background: var(--accent-soft);
   color: var(--text);
   font-size: 11px;
@@ -6185,7 +6272,7 @@ mark {
 }
 
 .discovery-tag:hover {
-  border-color: rgba(248, 113, 113, 0.5);
+  border-color: color-mix(in srgb, var(--danger) 50%, transparent);
   color: var(--danger);
 }
 
@@ -6306,7 +6393,7 @@ mark {
   margin: 1.2em 0;
   padding: 14px 16px;
   border: 1px solid var(--line-soft);
-  border-radius: 9px;
+  border-radius: var(--radius);
   background: var(--panel-2);
   line-height: 1.65;
 }
@@ -6349,7 +6436,7 @@ mark {
   max-width: 100%;
   height: auto;
   margin: 1.2em auto;
-  border-radius: 8px;
+  border-radius: var(--radius-sm);
 }
 
 /* 长列表按需渲染，滚动时跳过屏幕外节点的布局与绘制 */
@@ -6499,7 +6586,7 @@ mark {
   flex: 1;
   background: var(--panel);
   border: 1px solid var(--line);
-  border-radius: 10px;
+  border-radius: var(--radius);
   color: var(--text);
   padding: 10px 14px;
   font: inherit;
@@ -6541,7 +6628,7 @@ mark {
   padding: 14px 16px;
   border: 1px solid var(--line-soft);
   border-left: 2px solid color-mix(in srgb, var(--accent) 45%, transparent);
-  border-radius: 10px;
+  border-radius: var(--radius);
   background: var(--panel-2);
 }
 .today-day0-sample-label {
@@ -6579,7 +6666,7 @@ mark {
   margin-bottom: 16px;
   padding: 14px 18px;
   border: 1px solid var(--line-soft);
-  border-radius: 12px;
+  border-radius: var(--radius-lg);
   background: var(--panel);
   cursor: pointer;
   font: inherit;
@@ -6621,7 +6708,7 @@ mark {
 .thought-prev {
   margin-top: 8px;
   padding: 8px 10px;
-  border-radius: 8px;
+  border-radius: var(--radius-sm);
   background: var(--panel-2);
   color: var(--dim);
   font-size: 12.5px;
@@ -6681,7 +6768,7 @@ mark {
   padding: 12px 16px;
   border-left: 3px solid var(--accent);
   background: var(--panel);
-  border-radius: 0 10px 10px 0;
+  border-radius: 0 var(--radius) var(--radius) 0;
   margin: 0 0 22px;
 }
 .report-section {
@@ -6707,7 +6794,7 @@ mark {
   margin: 18px 0;
   padding: 12px 14px;
   border: 1px dashed var(--line);
-  border-radius: 10px;
+  border-radius: var(--radius);
   font-size: 13px;
   color: var(--muted);
 }
@@ -6738,8 +6825,8 @@ mark {
 .thesis-empty { display: block; margin: 8px 0; }
 .thesis-card { padding: 12px 0; border-top: 1px solid var(--line); }
 .thesis-meta { display: flex; gap: 10px; align-items: baseline; }
-.thesis-kind { font-size: 11px; color: var(--accent); border: 1px solid color-mix(in srgb, var(--accent) 40%, transparent); border-radius: 999px; padding: 1px 8px; }
+.thesis-kind { font-size: 11px; color: var(--accent); border: 1px solid color-mix(in srgb, var(--accent) 40%, transparent); border-radius: var(--radius-pill); padding: 1px 8px; }
 .thesis-statement { margin: 8px 0; font-size: 14.5px; line-height: 1.7; }
 .thesis-evidence { display: flex; flex-wrap: wrap; gap: 8px; margin: 6px 0; }
-.thesis-article { margin: 8px 0; padding: 10px 12px; background: var(--panel-2); border-radius: 10px; font-size: 13.5px; }
+.thesis-article { margin: 8px 0; padding: 10px 12px; background: var(--panel-2); border-radius: var(--radius); font-size: 13.5px; }
 .thesis-actions { display: flex; gap: 8px; margin-top: 8px; }

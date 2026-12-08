@@ -62,7 +62,7 @@ describe('capture server', () => {
 
     const page = await fetch(`${base}/`)
     expect(page.status).toBe(200)
-    expect(await page.text()).toContain('Second Brain')
+    expect(await page.text()).toContain('Loci')
 
     const response = await fetch(`${base}/capture`, {
       method: 'POST',

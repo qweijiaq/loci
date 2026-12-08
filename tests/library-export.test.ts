@@ -78,7 +78,7 @@ describe('exportLibraryMarkdown', () => {
     const result = await exportLibraryMarkdown(db, temp)
     expect(result).toMatchObject({ sources: 1, notes: 1 })
     const index = await fs.readFile(path.join(result.dir, 'index.md'), 'utf8')
-    expect(index).toContain('Second Brain 导出')
+    expect(index).toContain('Loci 导出')
     const notes = await fs.readFile(path.join(result.dir, 'notes.md'), 'utf8')
     expect(notes).toContain('我的笔记')
     expect(notes).toContain('中文标题')

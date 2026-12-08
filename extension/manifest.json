@@ -1,8 +1,8 @@
 {
   "manifest_version": 3,
-  "name": "Second Brain Capture",
+  "name": "Loci Capture",
   "version": "1.0.0",
-  "description": "把当前页面存入本机的 Second Brain",
+  "description": "把当前页面存入本机的 Loci",
   "permissions": [
     "activeTab",
     "contextMenus",
@@ -18,7 +18,7 @@
     "service_worker": "background.js"
   },
   "action": {
-    "default_title": "存入 Second Brain",
+    "default_title": "存入 Loci",
     "default_popup": "popup.html"
   },
   "commands": {
@@ -27,7 +27,7 @@
         "default": "Ctrl+Shift+Y",
         "mac": "Command+Shift+Y"
       },
-      "description": "把当前页面存入 Second Brain"
+      "description": "把当前页面存入 Loci"
     }
   }
 }

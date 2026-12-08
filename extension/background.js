@@ -66,7 +66,7 @@ chrome.action.onClicked.addListener((tab) => {
 chrome.runtime.onInstalled.addListener(() => {
   chrome.contextMenus.create({
     id: 'capture-page',
-    title: '存入 Second Brain',
+    title: '存入 Loci',
     contexts: ['page'],
   })
   chrome.contextMenus.create({

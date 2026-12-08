@@ -919,8 +919,8 @@ export function SettingsView({
           />
         </div>
         <div className="auto-backup-row">
-          <span className="auto-backup-dir" title={autoBackupDir || '~/Documents/Second Brain Backups'}>
-            {autoBackupDir || '~/Documents/Second Brain Backups'}
+          <span className="auto-backup-dir" title={autoBackupDir || '~/Documents/Loci Backups'}>
+            {autoBackupDir || '~/Documents/Loci Backups'}
           </span>
           <button className="btn btn-small" onClick={() => void chooseBackupDir()}>
             选择文件夹

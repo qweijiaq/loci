@@ -269,7 +269,7 @@ export function TopicsView({
                 className="btn btn-small btn-ghost"
                 onClick={() => setGraphOpen((value) => !value)}
               >
-                {graphOpen ? '列表' : '关系图'}
+                {graphOpen ? '看列表' : '看关系图'}
               </button>
               <button
                 className="btn btn-small"

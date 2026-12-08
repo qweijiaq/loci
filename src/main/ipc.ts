@@ -932,7 +932,7 @@ export function registerMainIpc(): void {
     const dir = stored.autoBackupDir || defaultBackupDir()
     const now = new Date()
     const stamp = `${now.toISOString().slice(0, 10)}-${String(now.getHours()).padStart(2, '0')}${String(now.getMinutes()).padStart(2, '0')}`
-    const result = await createBackup(db, kgHome(), path.join(dir, `second-brain-manual-${stamp}.zip`))
+    const result = await createBackup(db, kgHome(), path.join(dir, `loci-manual-${stamp}.zip`))
     return { ok: true, path: result.path, manifest: result.manifest }
   }
 

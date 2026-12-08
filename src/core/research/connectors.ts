@@ -347,7 +347,7 @@ export function parseFeed(
 
 const FEED_HEADERS = {
   'user-agent':
-    'Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/124.0 Safari/537.36 knowledge-graph/0.1',
+    'Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/124.0 Safari/537.36 loci/0.1',
   accept: 'application/rss+xml, application/atom+xml, application/xml, text/xml, */*',
 }
 

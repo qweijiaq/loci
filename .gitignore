@@ -9,3 +9,9 @@ coverage
 .npm-cache
 .dev.log
 shots/
+.tmp/
+.preview/
+backups/
+*.traineddata
+release/
+*.zip

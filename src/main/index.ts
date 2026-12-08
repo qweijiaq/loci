@@ -11,6 +11,7 @@ import {
   dialog,
   globalShortcut,
   ipcMain,
+  nativeTheme,
   net,
   shell,
   type WebContents,
@@ -229,7 +230,7 @@ import {
   type CaptureServer,
 } from './capture-server.js'
 
-app.setName('Knowledge Graph')
+app.setName('Loci')
 loadDotEnv()
 initDb()
 
@@ -274,7 +275,7 @@ function createWindow(): BrowserWindow {
     minHeight: 640,
     show: false,
     titleBarStyle: 'hiddenInset',
-    backgroundColor: '#0e0f13',
+    backgroundColor: nativeTheme.shouldUseDarkColors ? '#16160f' : '#f7f4ec',
     webPreferences: {
       preload: path.join(__dirname, 'preload.cjs'),
       contextIsolation: true,

@@ -1,4 +1,5 @@
 import fs from 'node:fs/promises'
+import fsSync from 'node:fs'
 import os from 'node:os'
 import path from 'node:path'
 
@@ -20,11 +21,15 @@ export interface BackupResult {
 }
 
 export function defaultBackupDir(): string {
-  return path.join(os.homedir(), 'Documents', 'Second Brain Backups')
+  const next = path.join(os.homedir(), 'Documents', 'Loci Backups')
+  const legacy = path.join(os.homedir(), 'Documents', 'Second Brain Backups')
+  // 改名后如果用户旧备份目录还在，继续用它，避免旧备份“失联”。
+  if (!fsSync.existsSync(next) && fsSync.existsSync(legacy)) return legacy
+  return next
 }
 
 function backupFilename(now = new Date()): string {
-  return `second-brain-backup-${now.toISOString().slice(0, 10)}.zip`
+  return `loci-backup-${now.toISOString().slice(0, 10)}.zip`
 }
 
 /** 自动备份：固定文件名，避免同一天生成多份。 */
@@ -42,7 +47,7 @@ export async function pruneBackups(dir: string, keep = 4): Promise<string[]> {
   let entries: string[]
   try {
     entries = (await fs.readdir(dir)).filter(
-      (name) => name.startsWith('second-brain-backup-') && name.endsWith('.zip'),
+      (name) => name.startsWith('loci-backup-') && name.endsWith('.zip'),
     )
   } catch {
     return []

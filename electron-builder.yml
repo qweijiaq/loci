@@ -1,5 +1,5 @@
-appId: com.weijia.knowledgegraph
-productName: Knowledge Graph
+appId: app.loci.desktop
+productName: Loci
 directories:
   output: release
   buildResources: build

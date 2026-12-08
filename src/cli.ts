@@ -113,7 +113,7 @@ async function main(): Promise<void> {
       }
 
       default:
-        console.log(`Knowledge Graph CLI
+        console.log(`Loci CLI
 
   kg ingest <文件路径|URL>
   kg ingest --text "一段文本"

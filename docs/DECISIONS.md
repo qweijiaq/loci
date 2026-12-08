@@ -61,7 +61,7 @@
 
 ### 5. 数据目录
 
-当前 `~/Library/Application Support/Knowledge Graph`。
+当前 `~/Library/Application Support/Loci`（旧版目录首次启动会自动迁移）。
 是否改到项目内 `./data`？好处是备份/迁移方便，坏处是跟代码混在一起。
 
 ### 6. 演示模式默认值

@@ -36,7 +36,7 @@ export function Onboarding({
 
         {step === 0 && (
           <>
-            <div className="onboarding-kicker">每天 10 分钟的深读</div>
+            <div className="onboarding-kicker">Loci · 忆所</div>
             <h2 className="onboarding-title">今天读什么，读完记住什么</h2>
             <p className="onboarding-copy">
               不用维护知识库。每天读一篇值得读的，读完带走三句话；有问题再深挖，

@@ -4,6 +4,7 @@ import type { AskScope } from '../shared/models.js'
 import type { PublicSettings } from '../shared/protocol.js'
 import { AnswerView } from './components/AnswerView.js'
 import { GlobalSearch } from './components/GlobalSearch.js'
+import { Icon, type IconName } from './components/Icon.js'
 import { ItemView } from './components/ItemView.js'
 import { LibraryView, type LibraryMode } from './components/LibraryView.js'
 import { NotesView } from './components/NotesView.js'
@@ -40,10 +41,10 @@ const TABS: Tab[] = ['today', 'library', 'settings']
 /** 与 src/core/query/ask.ts 的 compareSources 保持一致。 */
 const COMPARE_QUESTION = '请对比这些资料：共同点、关键分歧、各自结论、哪篇更值得读。'
 
-const NAV: Array<{ id: Tab; label: string; icon: string }> = [
-  { id: 'today', label: '今天', icon: '◉' },
-  { id: 'library', label: '资料', icon: '▤' },
-  { id: 'settings', label: '设置', icon: '⚙' },
+const NAV: Array<{ id: Tab; label: string; icon: IconName }> = [
+  { id: 'today', label: '今天', icon: 'today' },
+  { id: 'library', label: '资料', icon: 'library' },
+  { id: 'settings', label: '设置', icon: 'settings' },
 ]
 
 export function App() {
@@ -233,8 +234,8 @@ export function App() {
         <div className="brand">
           <div className="brand-mark" />
           <div>
-            <div className="brand-title">Second Brain</div>
-            <div className="brand-sub">每天 10 分钟的深读</div>
+            <div className="brand-title">Loci</div>
+            <div className="brand-sub">忆所</div>
           </div>
         </div>
 
@@ -255,7 +256,9 @@ export function App() {
                   setTab(item.id)
                 }}
               >
-                <span className="nav-icon">{item.icon}</span>
+                <span className="nav-icon">
+                  <Icon name={item.icon} />
+                </span>
                 {item.label}
               </button>
             )
