@@ -13,5 +13,4 @@ shots/
 .preview/
 backups/
 *.traineddata
-release/
 *.zip
