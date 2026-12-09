@@ -77,6 +77,10 @@ export class Db {
       ['translate_error', 'TEXT'],
       ['transcript_clean', 'TEXT'],
       ['transcript_clean_at', 'INTEGER'],
+      ['body_override', 'TEXT'],
+      ['body_edited_at', 'INTEGER'],
+      ['digest_edited_at', 'INTEGER'],
+      ['report_edited_at', 'INTEGER'],
     ] as const) {
       if (columns.includes(name)) continue
       try {

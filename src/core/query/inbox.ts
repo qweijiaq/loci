@@ -538,7 +538,16 @@ export function itemDetail(db: Db, id: string): ItemDetail {
     report_error: string | null
     report_generated_at: number | null
     transcript_clean: string | null
-  }>('SELECT report, report_error, report_generated_at, transcript_clean FROM source WHERE id = ?', id)
+    body_override: string | null
+    body_edited_at: number | null
+    digest_edited_at: number | null
+    report_edited_at: number | null
+  }>(
+    `SELECT report, report_error, report_generated_at, transcript_clean,
+            body_override, body_edited_at, digest_edited_at, report_edited_at
+     FROM source WHERE id = ?`,
+    id,
+  )
   let report: ItemDetail['report'] = null
   try {
     report = reportRow?.report ? (JSON.parse(reportRow.report) as ItemDetail['report']) : null
@@ -556,6 +565,10 @@ export function itemDetail(db: Db, id: string): ItemDetail {
     reportError: reportRow?.report_error ?? null,
     reportGeneratedAt: reportRow?.report_generated_at ?? null,
     transcriptClean: reportRow?.transcript_clean ?? null,
+    bodyOverride: reportRow?.body_override ?? null,
+    bodyEditedAt: reportRow?.body_edited_at ?? null,
+    digestEditedAt: reportRow?.digest_edited_at ?? null,
+    reportEditedAt: reportRow?.report_edited_at ?? null,
   }
 }
 

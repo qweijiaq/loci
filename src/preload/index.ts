@@ -8,7 +8,7 @@ import {
   type KgApi,
   type SettingsPatch,
 } from '../shared/protocol.js'
-import type { AskScope } from '../shared/models.js'
+import type { AskScope, ReportDoc, SourceDigest } from '../shared/models.js'
 
 /** 剥掉 Electron 对远端方法失败的包装前缀，渲染层只看到业务错误信息 */
 function invoke<T = unknown>(channel: string, ...args: unknown[]): Promise<T> {
@@ -149,6 +149,9 @@ const api: KgApi = {
   restoreDeleted: (id: string) => invoke(IPC.restoreDeleted, id),
   purgeDeleted: (id: string) => invoke(IPC.purgeDeleted, id),
   regenerateDigest: (id: string) => invoke(IPC.regenerateDigest, id),
+  saveBody: (id: string, text: string) => invoke(IPC.saveBody, id, text),
+  saveDigest: (id: string, digest: SourceDigest) => invoke(IPC.saveDigest, id, digest),
+  saveReport: (id: string, report: ReportDoc) => invoke(IPC.saveReport, id, report),
   jobState: () => invoke(IPC.jobState),
   revealSource: (id: string) => invoke(IPC.revealSource, id),
   openExternal: (url: string) => invoke(IPC.openExternal, url),

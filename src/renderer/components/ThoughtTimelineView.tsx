@@ -66,7 +66,7 @@ export function ThoughtTimelineView({
 
       {!loading && items.length === 0 && (
         <div className="panel thoughts-empty">
-          还没有写过判断。读点什么，在文章底部写下"我暂时认为……"，这里就会慢慢长出来。
+          还没有写过判断。读点什么，在文章底部写下「我暂时认为……」，这里就会慢慢长出来。
         </div>
       )}
 

@@ -1,3 +1,5 @@
+import crypto from 'node:crypto'
+import { execFileSync } from 'node:child_process'
 import fs from 'node:fs'
 import path from 'node:path'
 
@@ -383,6 +385,7 @@ export function readSettings(): StoredSettings {
       }
       if (healConnectionBases(cache)) writeSettings(cache)
       if (dedupeConnections(cache)) writeSettings(cache)
+      if (migrateLegacyEncryptedKeys(cache)) writeSettings(cache)
     } else {
       const legacy = raw as LegacySettings
       cache = {
@@ -456,16 +459,85 @@ export function encryptKey(value: string): string {
   return Buffer.from(value, 'utf8').toString('base64')
 }
 
+// 旧版（Second Brain / "Knowledge Graph"）用 Chromium OSCrypt 加密：
+// v10 前缀 + AES-128-CBC，密钥 = PBKDF2(钥匙串里的密码, "saltysalt", 1003, 16)。
+// 应用改名为 Loci 后 safeStorage 换了钥匙串名，无法再解开旧密文，这里做一次性回退。
+const LEGACY_SAFE_STORAGE_SERVICES = ['Knowledge Graph Safe Storage', 'Second Brain Safe Storage']
+
+function legacyOsCryptKey(): Buffer | null {
+  if (process.platform !== 'darwin') return null
+  for (const service of LEGACY_SAFE_STORAGE_SERVICES) {
+    try {
+      const password = execFileSync('security', ['find-generic-password', '-s', service, '-w'], {
+        encoding: 'utf8',
+        timeout: 4000,
+      }).trim()
+      if (password) return crypto.pbkdf2Sync(password, 'saltysalt', 1003, 16, 'sha1')
+    } catch {
+      // 没有这条旧钥匙串，继续找下一条
+    }
+  }
+  return null
+}
+
+function decryptLegacyOsCrypt(encoded: string): string {
+  const key = legacyOsCryptKey()
+  if (!key) return ''
+  try {
+    const buf = Buffer.from(encoded, 'base64')
+    if (buf.subarray(0, 3).toString('latin1') !== 'v10') return ''
+    const iv = buf.subarray(3, 19)
+    const payload = buf.subarray(19)
+    const decipher = crypto.createDecipheriv('aes-128-cbc', key, iv)
+    return Buffer.concat([decipher.update(payload), decipher.final()]).toString('utf8')
+  } catch {
+    return ''
+  }
+}
+
 export function decryptKey(encoded: string): string {
   if (!encoded) return ''
-  try {
-    if (safeStorage.isEncryptionAvailable()) {
+  if (safeStorage.isEncryptionAvailable()) {
+    try {
       return safeStorage.decryptString(Buffer.from(encoded, 'base64'))
+    } catch {
+      // 落到旧钥匙串回退
     }
+  }
+  const legacy = decryptLegacyOsCrypt(encoded)
+  if (legacy) return legacy
+  try {
     return Buffer.from(encoded, 'base64').toString('utf8')
   } catch {
     return ''
   }
+}
+
+/** 若某条连接的 Key 是靠旧钥匙串才解开的，就地用当前 safeStorage 重新加密，避免每次启动都依赖旧钥匙串。 */
+export function reencryptLegacyKey(encoded: string): string | null {
+  if (!encoded || !safeStorage.isEncryptionAvailable()) return null
+  try {
+    safeStorage.decryptString(Buffer.from(encoded, 'base64'))
+    return null // 新钥匙串可解，无需迁移
+  } catch {
+    // 继续尝试旧钥匙串
+  }
+  const plain = decryptLegacyOsCrypt(encoded)
+  if (!plain) return null
+  return safeStorage.encryptString(plain).toString('base64')
+}
+
+/** 启动时把旧钥匙串加密的 Key 就地迁移到当前 safeStorage；返回是否有改动。 */
+function migrateLegacyEncryptedKeys(stored: StoredSettings): boolean {
+  let changed = false
+  for (const connection of stored.connections) {
+    const fresh = reencryptLegacyKey(connection.apiKeyEnc)
+    if (fresh && fresh !== connection.apiKeyEnc) {
+      connection.apiKeyEnc = fresh
+      changed = true
+    }
+  }
+  return changed
 }
 
 function normalizeConcurrency(value?: Partial<ConcurrencySettings>): ConcurrencySettings {

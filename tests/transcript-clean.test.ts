@@ -134,6 +134,13 @@ describe('cleanTranscript', () => {
     db.run(`UPDATE source SET transcript_clean = '整理文本' WHERE id = 's5'`)
     expect(cleanTranscriptFor(db, 's5', '回退文本')).toBe('整理文本')
   })
+
+  it('手改正文（body_override）优先级最高，重生成导读/精读读到改后版本', () => {
+    seed('s6', ['一'.repeat(200)])
+    db.run(`UPDATE source SET transcript_clean = '整理文本' WHERE id = 's6'`)
+    db.run(`UPDATE source SET body_override = '人工校订后的正文' WHERE id = 's6'`)
+    expect(cleanTranscriptFor(db, 's6', '回退文本')).toBe('人工校订后的正文')
+  })
 })
 
 describe('整理稿优先锚定', () => {

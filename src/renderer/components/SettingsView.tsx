@@ -544,7 +544,7 @@ export function SettingsView({
           <>
             <div className="toggle">
               <div>
-                <div style={{ fontSize: 13 }}>演示模式</div>
+                <div className="setting-label">演示模式</div>
                 <div className="hint">零成本 · 抽取质量有限 · 只用于看产品形态</div>
               </div>
               <button
@@ -559,7 +559,7 @@ export function SettingsView({
 
             <div className="toggle">
               <div>
-                <div style={{ fontSize: 13 }}>图片 OCR</div>
+                <div className="setting-label">图片 OCR</div>
                 <div className="hint">没有视觉模型时，用本地 OCR 读截图；首次使用需下载模型</div>
               </div>
               <button
@@ -579,7 +579,7 @@ export function SettingsView({
 
         <div className="toggle">
           <div>
-            <div style={{ fontSize: 13 }}>外文自动翻译</div>
+            <div className="setting-label">外文自动翻译</div>
             <div className="hint">
               给外文资料补中文标题和摘要；失败时保留原文。
               {translation.pending > 0 ? ` 还有 ${translation.pending} 篇待处理。` : ''}
@@ -599,7 +599,7 @@ export function SettingsView({
         </div>
         <div className="toggle">
           <div>
-            <div style={{ fontSize: 13 }}>找相反说法</div>
+            <div className="setting-label">找相反说法</div>
             <div className="hint">
               存入新资料后，安静地和旧资料比对矛盾观点；只在库里有几篇之后才启用，随时可关。
             </div>
@@ -616,7 +616,7 @@ export function SettingsView({
             aria-label="toggle auto link"
           />
         </div>
-        <div className="discovery-search-actions" style={{ marginTop: 8 }}>
+        <div className="discovery-search-actions" style={{ marginTop: 'var(--space-2)' }}>
           <button
             className="btn btn-small"
             disabled={translationBusy || translation.pending === 0}
@@ -629,7 +629,7 @@ export function SettingsView({
 
         <div className="toggle">
           <div>
-            <div style={{ fontSize: 13 }}>外观</div>
+            <div className="setting-label">外观</div>
             <div className="hint">跟随系统会随 macOS 自动切换</div>
           </div>
           <div className="segmented">
@@ -647,7 +647,7 @@ export function SettingsView({
 
         <div className="toggle">
           <div>
-            <div style={{ fontSize: 13 }}>快速存入</div>
+            <div className="setting-label">快速存入</div>
             <div className="hint">复制网页链接后按快捷键，直接进收件箱</div>
           </div>
           <span className="hint mono">⌘⇧K</span>
@@ -657,7 +657,7 @@ export function SettingsView({
           <>
             <div className="toggle">
               <div>
-                <div style={{ fontSize: 13 }}>语义索引</div>
+                <div className="setting-label">语义索引</div>
                 <div className="hint">
                   {embeddingModel
                     ? `问答和全局搜索会自动使用 ${embeddingModel}；失败时退回关键词`
@@ -669,7 +669,7 @@ export function SettingsView({
 
             <div className="toggle">
               <div>
-                <div style={{ fontSize: 13 }}>浏览器扩展</div>
+                <div className="setting-label">浏览器扩展</div>
                 <div className="hint">
                   Chrome 里加载项目下的 <span className="mono">extension/</span> 目录；保持应用运行，
                   首次使用在扩展里粘贴下面的访问 token
@@ -688,7 +688,7 @@ export function SettingsView({
 
             <div className="toggle">
               <div>
-                <div style={{ fontSize: 13 }}>允许手机访问</div>
+                <div className="setting-label">允许手机访问</div>
                 <div className="hint">
                   同一 Wi-Fi 下打开 {captureUrl}，页面会自动带上访问 token
                 </div>
@@ -718,12 +718,12 @@ export function SettingsView({
               必须唯一。
             </p>
             {settings && settings.keyEncryptionAvailable === false && (
-              <p className="hint" style={{ color: 'var(--warn, #d97706)' }}>
+              <p className="hint hint-warn">
                 系统钥匙串当前不可用，API Key 只能以 Base64 形式存储（等同明文），请知悉风险。
               </p>
             )}
           </div>
-          <div style={{ display: 'flex', gap: 8 }}>
+          <div style={{ display: 'flex', gap: 'var(--space-2)' }}>
             <button
               className="btn btn-small"
               onClick={() => void refreshModels(connections)}
@@ -815,7 +815,7 @@ export function SettingsView({
           warning={modelWarning(strongModel, connections)}
         />
 
-        <div style={{ display: 'flex', alignItems: 'center', gap: 12, marginTop: 6 }}>
+        <div style={{ display: 'flex', alignItems: 'center', gap: 'var(--space-3)', marginTop: 'var(--space-1h)' }}>
           <button
             className="btn"
             disabled={saving}
@@ -830,7 +830,7 @@ export function SettingsView({
       <div className="panel settings-block">
         <h3>并发</h3>
         <p>同时处理多少任务。调高会更快，但可能触发模型限流。</p>
-        <div className="conn-grid" style={{ gridTemplateColumns: 'repeat(3, minmax(0, 1fr))' }}>
+        <div className="conn-grid conn-grid-3">
           <label>
             <span>同时处理资源</span>
             <NumberField
@@ -850,7 +850,7 @@ export function SettingsView({
             />
           </label>
         </div>
-        <div style={{ display: 'flex', alignItems: 'center', gap: 12, marginTop: 12 }}>
+        <div style={{ display: 'flex', alignItems: 'center', gap: 'var(--space-3)', marginTop: 'var(--space-3)' }}>
           <button className="btn" onClick={() => void saveSettings({ concurrency }, 'concurrency')}>
             保存并发设置
           </button>
@@ -896,9 +896,9 @@ export function SettingsView({
             </button>
           )}
         </div>
-        <div className="toggle" style={{ marginTop: 14 }}>
+        <div className="toggle" style={{ marginTop: 'var(--space-4)' }}>
           <div>
-            <div style={{ fontSize: 13 }}>自动备份</div>
+            <div className="setting-label">自动备份</div>
             <div className="hint">
               每周一次，保留最近 4 份
               {lastAutoBackupAt
@@ -929,8 +929,8 @@ export function SettingsView({
             立即备份到该目录
           </button>
         </div>
-        {backupNote && <div className="hint" style={{ marginTop: 10 }}>{backupNote}</div>}
-        {backupError && <div className="error" style={{ marginTop: 10 }}>{backupError}</div>}
+        {backupNote && <div className="hint" style={{ marginTop: 'var(--space-2)' }}>{backupNote}</div>}
+        {backupError && <div className="error" style={{ marginTop: 'var(--space-2)' }}>{backupError}</div>}
       </div>
 
       <div className="panel settings-block">
@@ -938,7 +938,7 @@ export function SettingsView({
         <p>每周固定时间把最近 7 天的资料写成一份简报，保存到「笔记」。</p>
         <div className="toggle">
           <div>
-            <div style={{ fontSize: 13 }}>开启自动周报</div>
+            <div className="setting-label">开启自动周报</div>
             <div className="hint">
               {lastWeeklyBriefAt
                 ? `上次生成：${new Date(lastWeeklyBriefAt).toLocaleString()}`
@@ -957,7 +957,7 @@ export function SettingsView({
             aria-label="toggle weekly brief"
           />
         </div>
-        <div className="conn-grid" style={{ gridTemplateColumns: 'repeat(3, minmax(0, 1fr))' }}>
+        <div className="conn-grid conn-grid-3">
           <label>
             <span>星期</span>
             <Select
@@ -1008,7 +1008,7 @@ export function SettingsView({
             />
           </label>
         </div>
-        <div className="hint" style={{ marginTop: 8 }}>
+        <div className="hint" style={{ marginTop: 'var(--space-2)' }}>
           导出文件放到「自动备份」的目录；没有设置则用默认目录。
         </div>
       </div>
@@ -1020,7 +1020,7 @@ export function SettingsView({
         </p>
         <div className="toggle">
           <div>
-            <div style={{ fontSize: 13 }}>存量资料的精读报告</div>
+            <div className="setting-label">存量资料的精读报告</div>
             <div className="hint">
               {reportStats.ready > 0
                 ? `${reportStats.ready} 篇可读内容中 ${reportStats.withReport} 篇已有报告。每篇约 1–3 分钟与几次模型调用。`
@@ -1042,9 +1042,9 @@ export function SettingsView({
           </button>
         </div>
 
-        <div className="toggle" style={{ marginTop: 14 }}>
+        <div className="toggle" style={{ marginTop: 'var(--space-4)' }}>
           <div>
-            <div style={{ fontSize: 13 }}>证据不足自动补资料</div>
+            <div className="setting-label">证据不足自动补资料</div>
             <div className="hint">
               答案证据偏少时，自动跑一轮深度研究；每个问题最多自动补一次
             </div>
@@ -1062,9 +1062,9 @@ export function SettingsView({
           />
         </div>
 
-        <div className="toggle" style={{ marginTop: 14 }}>
+        <div className="toggle" style={{ marginTop: 'var(--space-4)' }}>
           <div>
-            <div style={{ fontSize: 13 }}>中文内容优先</div>
+            <div className="setting-label">中文内容优先</div>
             <div className="hint">
               深挖排序时给中文内容更高权重；英文长文仍作为补充，并自动补中文标题和摘要
             </div>
@@ -1110,7 +1110,7 @@ export function SettingsView({
               添加订阅
             </button>
           </div>
-          {feedError && <div className="hint" style={{ color: 'var(--warn)' }}>{feedError}</div>}
+          {feedError && <div className="hint hint-warn">{feedError}</div>}
           <div className="discovery-feed-discover">
             <button
               className="btn btn-small btn-ghost"
@@ -1121,7 +1121,7 @@ export function SettingsView({
             </button>
           </div>
           {feedDiscoverError && (
-            <div className="hint" style={{ color: 'var(--warn)' }}>{feedDiscoverError}</div>
+            <div className="hint hint-warn">{feedDiscoverError}</div>
           )}
           {feedSuggestions.length > 0 && (
             <div className="discovery-feed-suggestions">
@@ -1160,7 +1160,7 @@ export function SettingsView({
                 {searchKeyConfigured ? 'Key 已配置' : '未配置时只用长文源和 HN / Lobsters'}
               </span>
             </div>
-            <div className="conn-grid" style={{ gridTemplateColumns: 'repeat(2, minmax(0, 1fr))' }}>
+            <div className="conn-grid conn-grid-2">
               <label>
                 <span>搜索服务</span>
                 <Select
@@ -1233,7 +1233,7 @@ export function SettingsView({
       <div className="panel settings-block">
         <h3>存储</h3>
         <p>所有数据都在本机。原文快照永久保留，方便随时回溯。</p>
-        <div className="discovery-feed-discover" style={{ marginBottom: 12 }}>
+        <div className="discovery-feed-discover" style={{ marginBottom: 'var(--space-3)' }}>
           <button
             className="btn btn-small"
             disabled={libraryBusy}
@@ -1243,7 +1243,7 @@ export function SettingsView({
           </button>
           {libraryNote && <span className="hint">{libraryNote}</span>}
         </div>
-        <div className="discovery-feed-discover" style={{ marginBottom: 12 }}>
+        <div className="discovery-feed-discover" style={{ marginBottom: 'var(--space-3)' }}>
           <button
             className="btn btn-small"
             disabled={importBusy}
@@ -1253,7 +1253,7 @@ export function SettingsView({
           </button>
           <span className="hint">Chrome 书签 / Pocket CSV / URL 列表</span>
         </div>
-        {importNote && <div className="hint" style={{ marginBottom: 12 }}>{importNote}</div>}
+        {importNote && <div className="hint" style={{ marginBottom: 'var(--space-3)' }}>{importNote}</div>}
         {importPreview && (
           <div className="import-preview">
             <div className="import-preview-head">
@@ -1305,7 +1305,7 @@ export function SettingsView({
             </div>
           </div>
         )}
-        <div className="stat-line" style={{ marginBottom: 6 }}>
+        <div className="stat-line" style={{ marginBottom: 'var(--space-1h)' }}>
           <span>数据库</span>
           <span className="mono">{dbPath}</span>
         </div>

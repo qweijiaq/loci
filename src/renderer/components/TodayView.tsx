@@ -166,7 +166,7 @@ export function TodayView({
                   团队一扩张新人就卡住——问题不在文档不够，而在交接的是步骤而不是判断标准。
                 </div>
                 <div className="today-day0-sample-points">
-                  <span>要点 · 先交接"什么算做对了"</span>
+                  <span>要点 · 先交接「什么算做对了」</span>
                   <span>要点 · 让新人复述判断，而非流程</span>
                 </div>
                 <div className="today-day0-sample-note">我暂时认为：标准比步骤更值得写下来。</div>

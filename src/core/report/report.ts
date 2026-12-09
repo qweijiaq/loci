@@ -56,8 +56,9 @@ const WRITER_RULES = `你在为“没有读过原始材料”的人撰写中文�
 - 一律输出简体中文；外文素材直接跨语言成文（不逐句翻译），关键术语写作“中文（Original）”。
 - 每节 3–5 段，先背景后判断；节标题用常用词写清本节回答的问题，不用空泛标签。
 - 保留全部数字、人名、机构名、产品名与限定条件；原文越具体，正文越具体。
+- 转写里出现的人名、机构、产品、模型名（包括你不熟悉或看似未来的型号）一律按原样保留，不得改写成你以为的“现实版本”，也不得在正文或 uncertain 里断言它们“尚未发布/疑似口误/可能是某模型”。这类判断不属于你的职责。
 - 作者的观点必须归属清楚（“作者认为”“讲述者指出”），不得改写成客观事实，也不得为稳妥删成空话。
-- 不确定或需核实的信息放进 uncertain，不写成确定。
+- uncertain 只记录素材内部自相矛盾、数字前后不一致、或明确听不清导致无法确定的事实；没有就留空数组，不要为了凑数写“需进一步确认”。
 - ${DE_AI}`
 
 function reportTextOf(doc: Pick<ReportDoc, 'title' | 'dek' | 'sections' | 'closing'>): string {
@@ -314,7 +315,8 @@ ${JSON.stringify({ title: doc.title, dek: doc.dek, sections: doc.sections, closi
 
     db.run(
       `UPDATE source
-       SET report = ?, report_model = ?, report_version = ?, report_generated_at = ?, report_error = NULL
+       SET report = ?, report_model = ?, report_version = ?, report_generated_at = ?, report_error = NULL,
+           report_edited_at = NULL
        WHERE id = ?`,
       JSON.stringify(doc),
       options.modelRef,

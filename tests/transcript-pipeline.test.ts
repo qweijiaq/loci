@@ -82,6 +82,17 @@ describe('transcript term correction (M2)', () => {
     expect(applied.reverse.has('GPU')).toBe(false)
   })
 
+  it('does not let a later correction rewrite an already-corrected name (no IO loop)', () => {
+    const stored = [
+      { from: 'Ori Studio', to: 'Oyo Studio', evidence: '', status: 'supported' as const },
+      { from: 'Oyo Studio', to: 'Ori Studio', evidence: '', status: 'supported' as const },
+    ]
+    const applied = applyCorrections('我在开发 Ori Studio，也用 Oyo Studio 录屏。', stored)
+    // 正确写法 Oyo Studio 一旦产生，就不能被反向改回 Ori Studio
+    expect(applied.text).toBe('我在开发 Oyo Studio，也用 Oyo Studio 录屏。')
+    expect(applied.text).not.toContain('Ori Studio')
+  })
+
   it('skips correction when the source already has subtitles', async () => {
     seedMedia('m2', [{ text: '已有字幕内容。', startMs: 0 }])
     db.run(

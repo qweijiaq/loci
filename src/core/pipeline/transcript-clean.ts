@@ -85,7 +85,9 @@ export async function cleanTranscript(
         system:
           '你在整理一段语音转写的文字稿。只做机械性修复：把被切断的句子接顺、纠正明显的同音/近音错字' +
           '和写错的专有名词、按说话脉络合理分段。你必须逐句忠于原意，不增补、不删减、不概括、不评论、' +
-          '不改变事实、数字与人名机构名的原意。拿不准的专有名词保留转写原样，不要臆造。',
+          '不改变事实、数字与人名机构名的原意。拿不准的专有名词保留转写原样，不要臆造。' +
+          '特别注意：说话人提到的产品版本号、模型型号（包括你不熟悉或看似未来的名字，如 GPT-6、Opus 5.5）' +
+          '一律原样保留，绝不能替换成你以为更合理的当前版本。',
         prompt: `素材标题：${title || '（无）'}
 ${tail ? `上一段结尾（用于接顺，不要重复它）：……${tail}` : ''}
 
@@ -107,17 +109,25 @@ ${chunk}`,
 
   const transcriptClean = cleaned.join('\n\n').trim()
   if (transcriptClean.length < MIN_CHARS) return null
+  // 兜底：整理模型可能把已求证的专名又写回错拼（如 Oyo Studio 被改写回 Ori Studio），
+  // 对 supported 修正再确定性地压一遍，保证导读/报告读到的名字与原文一致。
+  const finalText = applyCorrections(transcriptClean, transcriptCorrections(db, sourceId)).text
+  if (finalText.length < MIN_CHARS) return null
   db.run('UPDATE source SET transcript_clean = ?, transcript_clean_at = ? WHERE id = ?',
-    transcriptClean, Date.now(), sourceId)
-  return transcriptClean
+    finalText, Date.now(), sourceId)
+  return finalText
 }
 
 /** 读取整理稿，供导读/报告优先使用；无整理稿时回退原文拼接。 */
 export function cleanTranscriptFor(db: Db, sourceId: string, fallback: string): string {
-  const row = db.get<{ transcript_clean: string | null }>(
-    'SELECT transcript_clean FROM source WHERE id = ?',
+  const row = db.get<{ transcript_clean: string | null; body_override: string | null }>(
+    'SELECT transcript_clean, body_override FROM source WHERE id = ?',
     sourceId,
   )
+  // 用户手改过的正文优先级最高：改完原文再重生成导读/精读，应当读到改后的版本。
+  const override = row?.body_override?.trim()
+  if (override && override.length > 0) return override
   const clean = row?.transcript_clean?.trim()
   return clean && clean.length > 0 ? clean : fallback
 }
+

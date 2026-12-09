@@ -366,7 +366,7 @@ export function persistDigest(
 ): void {
   db.run(
     `UPDATE source
-     SET digest = ?, digest_model = ?, digest_version = ?, processed_at = ?
+     SET digest = ?, digest_model = ?, digest_version = ?, processed_at = ?, digest_edited_at = NULL
      WHERE id = ?`,
     JSON.stringify(digest),
     model,

@@ -7,6 +7,8 @@ import type {
   ItemDetail,
   Judgment,
   NoteSummary,
+  ReportDoc,
+  SourceDigest,
   SourceKind,
   SourceLinkView,
   SourceStatus,
@@ -75,6 +77,13 @@ export function ItemView({
   const [regenerating, setRegenerating] = useState(false)
   const [notice, setNotice] = useState('')
   const [reloadKey, setReloadKey] = useState(0)
+  // 三处手改：原文 / 导读 / 精读。各自独立的编辑草稿与编辑态。
+  const [editMode, setEditMode] = useState<'body' | 'digest' | 'report' | null>(null)
+  const [bodyDraft, setBodyDraft] = useState('')
+  const [digestDraft, setDigestDraft] = useState('')
+  const [reportDraft, setReportDraft] = useState('')
+  const [savingEdit, setSavingEdit] = useState(false)
+  const [confirmRegen, setConfirmRegen] = useState<'digest' | 'report' | null>(null)
 
   useEffect(() => {
     setActiveId(sourceId)
@@ -179,6 +188,64 @@ export function ItemView({
       setReportBusy(false)
     }
   }, [activeId])
+
+  // —— 手改：原文 / 导读 / 精读 ——
+  const startEdit = useCallback(() => {
+    if (!detail) return
+    if (viewMode === 'reader') {
+      setBodyDraft(detail.bodyOverride ?? detail.transcriptClean ?? '')
+      setEditMode('body')
+    } else if (viewMode === 'digest') {
+      const dg = detail.item?.digest ?? null
+      setDigestDraft(dg ? JSON.stringify(dg, null, 2) : '')
+      setEditMode('digest')
+    } else if (viewMode === 'report' && detail.report) {
+      setReportDraft(JSON.stringify(detail.report, null, 2))
+      setEditMode('report')
+    }
+  }, [detail, viewMode])
+
+  const cancelEdit = useCallback(() => {
+    setEditMode(null)
+    setDigestDraft('')
+    setReportDraft('')
+    setBodyDraft('')
+  }, [])
+
+  const saveEdit = useCallback(async () => {
+    setSavingEdit(true)
+    setError('')
+    try {
+      if (editMode === 'body') {
+        await window.kg.saveBody(activeId, bodyDraft)
+        setNotice(bodyDraft.trim() ? '原文已保存；导读和精读可能已过时，需要的话重新生成' : '已清除手改，回到自动整理稿')
+      } else if (editMode === 'digest') {
+        const parsed = JSON.parse(digestDraft) as SourceDigest
+        await window.kg.saveDigest(activeId, parsed)
+        setNotice('导读已保存')
+      } else if (editMode === 'report') {
+        const parsed = JSON.parse(reportDraft)
+        await window.kg.saveReport(activeId, parsed)
+        setNotice('精读报告已保存')
+      }
+      setEditMode(null)
+      setReloadKey((key) => key + 1)
+    } catch (err) {
+      setError(err instanceof SyntaxError ? '格式不对：请保持 JSON 结构完整' : readError(err))
+    } finally {
+      setSavingEdit(false)
+    }
+  }, [editMode, bodyDraft, digestDraft, reportDraft, activeId])
+
+  const doRegenerateDigest = useCallback(async () => {
+    setConfirmRegen(null)
+    await regenerate()
+  }, [regenerate])
+
+  const doRegenerateReport = useCallback(async () => {
+    setConfirmRegen(null)
+    await makeReport()
+  }, [makeReport])
 
   useEffect(() => {
     const model = detail?.item?.digestModel
@@ -358,6 +425,9 @@ export function ItemView({
   const digest = item?.digest ?? null
   const status = item?.status ?? 'raw'
   const readingMinutes = digest?.readingMinutes ?? null
+  // 原文展示文本：手改过的正文优先，其次音视频整理稿
+  const bodyText = detail?.bodyOverride?.trim() || detail?.transcriptClean || ''
+  const bodyIsEdited = Boolean(detail?.bodyEditedAt && detail?.bodyOverride)
 
   const filteredPassages = (detail?.passages ?? []).filter((passage) => {
     const query = originalQuery.trim().toLowerCase()
@@ -624,34 +694,45 @@ export function ItemView({
         </div>
       </div>
 
-      {passagesOpen && detail?.transcriptClean && !showRawTranscript ? (
+      {passagesOpen && bodyText && !showRawTranscript ? (
         <div className="transcript-clean-wrap">
           <div className="item-original-search">
             <span className="hint">
-              整理稿：缝合碎片句、修正明显错字与专有名词；原始逐字稿仍保留
+              {bodyIsEdited
+                ? '正文：你手动改写过，导读/精读可用修改后的正文重新生成'
+                : '整理稿：缝合碎片句、修正明显错字与专有名词；原始逐字稿仍保留'}
             </span>
             <span className="transcript-clean-tools">
+              {detail?.transcriptClean && (
+                <button
+                  type="button"
+                  className="btn btn-small btn-ghost"
+                  onClick={() => setShowRawTranscript(true)}
+                >
+                  看逐段原稿（{detail.passages.length} 段）
+                </button>
+              )}
               <button
                 type="button"
                 className="btn btn-small btn-ghost"
-                onClick={() => setShowRawTranscript(true)}
+                onClick={startEdit}
               >
-                看逐段原稿（{detail.passages.length} 段）
+                编辑原文
               </button>
               <button
                 type="button"
                 className="btn btn-small btn-ghost"
                 onClick={() => {
-                  void navigator.clipboard.writeText(detail.transcriptClean ?? '').then(() =>
-                    setNotice('已复制整理稿'),
+                  void navigator.clipboard.writeText(bodyText).then(() =>
+                    setNotice('已复制正文'),
                   )
                 }}
               >
-                复制整理稿
+                复制正文
               </button>
             </span>
           </div>
-          {detail.transcriptClean.split(/\n{2,}/).map((para, index) => (
+          {bodyText.split(/\n{2,}/).map((para, index) => (
             <p className="transcript-clean-para" key={index}>
               {para}
             </p>
@@ -903,6 +984,112 @@ export function ItemView({
                 ? '读完这一页，基本就不用翻原文了'
                 : '先看整理过的要点，再决定要不要读原文'}
           </span>
+          {item && !editMode && (
+            <div className="item-edit-actions">
+              {viewMode === 'reader' && (
+                <button className="btn btn-small btn-ghost" onClick={startEdit}>
+                  编辑原文
+                </button>
+              )}
+              {viewMode === 'digest' && digest && (
+                <>
+                  <button className="btn btn-small btn-ghost" onClick={startEdit}>
+                    编辑要点
+                  </button>
+                  <button
+                    className="btn btn-small btn-ghost"
+                    disabled={regenerating}
+                    onClick={() =>
+                      detail?.digestEditedAt
+                        ? setConfirmRegen('digest')
+                        : void doRegenerateDigest()
+                    }
+                  >
+                    {regenerating ? '重新生成中…' : '重新生成要点'}
+                  </button>
+                </>
+              )}
+              {viewMode === 'report' && detail?.report && (
+                <>
+                  <button className="btn btn-small btn-ghost" onClick={startEdit}>
+                    编辑精读
+                  </button>
+                  <button
+                    className="btn btn-small btn-ghost"
+                    disabled={reportBusy}
+                    onClick={() =>
+                      detail?.reportEditedAt
+                        ? setConfirmRegen('report')
+                        : void doRegenerateReport()
+                    }
+                  >
+                    {reportBusy ? '重新生成中…' : '重新生成精读'}
+                  </button>
+                </>
+              )}
+            </div>
+          )}
+        </div>
+      )}
+
+      {editMode && (
+        <div className="panel item-edit-panel">
+          <div className="item-edit-head">
+            <div>
+              <div className="item-edit-title">
+                {editMode === 'body'
+                  ? '编辑原文'
+                  : editMode === 'digest'
+                    ? '编辑要点（JSON）'
+                    : '编辑精读报告（JSON）'}
+              </div>
+              <div className="hint">
+                {editMode === 'body'
+                  ? '改正音视频转写或网页/文档正文里的错字与专名；保存后导读/精读可用修改后的正文重新生成。'
+                  : '结构保持不变，只改文字。保存后即覆盖显示；重新生成会二次确认。'}
+              </div>
+            </div>
+          </div>
+          <TextArea
+            className={editMode === 'body' ? 'item-edit-textarea item-edit-prose' : 'item-edit-textarea item-edit-json'}
+            value={
+              editMode === 'body' ? bodyDraft : editMode === 'digest' ? digestDraft : reportDraft
+            }
+            onChange={(value) => {
+              if (editMode === 'body') setBodyDraft(value)
+              else if (editMode === 'digest') setDigestDraft(value)
+              else setReportDraft(value)
+            }}
+          />
+          <div className="item-edit-footer">
+            <button className="btn btn-small btn-ghost" onClick={cancelEdit} disabled={savingEdit}>
+              取消
+            </button>
+            <button className="btn btn-small btn-primary" onClick={() => void saveEdit()} disabled={savingEdit}>
+              {savingEdit ? '保存中…' : '保存'}
+            </button>
+          </div>
+        </div>
+      )}
+
+      {confirmRegen && (
+        <div className="panel item-confirm-panel">
+          <div className="item-confirm-text">
+            这篇的{confirmRegen === 'digest' ? '要点' : '精读报告'}你手动改过，重新生成会覆盖这些修改。确定继续？
+          </div>
+          <div className="item-edit-footer">
+            <button className="btn btn-small btn-ghost" onClick={() => setConfirmRegen(null)}>
+              取消
+            </button>
+            <button
+              className="btn btn-small btn-primary"
+              onClick={() =>
+                confirmRegen === 'digest' ? void doRegenerateDigest() : void doRegenerateReport()
+              }
+            >
+              确认重新生成
+            </button>
+          </div>
         </div>
       )}
 
@@ -975,7 +1162,7 @@ export function ItemView({
       {viewMode === 'digest' && !detail?.report && item && (
         <div className="panel report-generate-cta">
           <div>
-            <div style={{ fontSize: 13 }}>这篇还没有精读报告</div>
+            <div style={{ fontSize: 'var(--text-sm)' }}>这篇还没有精读报告</div>
             <div className="hint">生成一篇中文精读报告，读完不用翻原文。</div>
           </div>
           <button
@@ -1502,20 +1689,20 @@ function DigestSection({
               <div className="digest-item-text">
                 {item.text}
                 {item.inferred && <span className="inferred-tag">推断</span>}
-                <span className="digest-cites">
-                  {claimIds.map((claimId, claimIndex) => (
-                    <button
-                      key={claimId}
-                      className="cite digest-cite"
-                      title="查看原文依据"
-                      aria-label={`查看第 ${claimIndex + 1} 条原文依据`}
-                      onClick={() => onOpenClaim(claimId)}
-                    >
-                      {claimIndex + 1}
-                    </button>
-                  ))}
-                </span>
               </div>
+              <span className="digest-cites">
+                {claimIds.map((claimId, claimIndex) => (
+                  <button
+                    key={claimId}
+                    className="cite digest-cite"
+                    title="查看原文依据"
+                    aria-label={`查看第 ${claimIndex + 1} 条原文依据`}
+                    onClick={() => onOpenClaim(claimId)}
+                  >
+                    {claimIndex + 1}
+                  </button>
+                ))}
+              </span>
             </li>
           )
         })}

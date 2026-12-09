@@ -108,6 +108,7 @@ import {
   searchInbox,
   semanticSourceMatches,
 } from '../core/query/inbox.js'
+import { saveBodyOverride, saveDigestEdit, saveReportEdit } from '../core/query/edit.js'
 import {
   appendMessage,
   createThread,
@@ -183,8 +184,10 @@ import type {
   AskScope,
   ClaimEvidence,
   InboxItem,
+  ReportDoc,
   ResearchAddedSource,
   ResearchCandidate,
+  SourceDigest,
   SourceStatus,
   SourceKind,
 } from '../shared/models.js'
@@ -1091,6 +1094,16 @@ export function registerMainIpc(): void {
     await deleteResource(db, id)
     return { ok: true }
   })
+
+  ipcMain.handle(IPC.saveBody, (_event, id: string, text: string) =>
+    saveBodyOverride(db, id, typeof text === 'string' ? text : ''),
+  )
+  ipcMain.handle(IPC.saveDigest, (_event, id: string, digest: SourceDigest) =>
+    saveDigestEdit(db, id, digest),
+  )
+  ipcMain.handle(IPC.saveReport, (_event, id: string, report: ReportDoc) =>
+    saveReportEdit(db, id, report),
+  )
 
   ipcMain.handle(IPC.regenerateDigest, async (_event, id: string) => {
     const context = modelContext()

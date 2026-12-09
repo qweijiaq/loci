@@ -162,6 +162,18 @@ export interface ItemDetail {
   reportGeneratedAt?: number | null
   /** 音视频整理稿（模型缝合碎片+修错字）；无则原文视图退回碎片段 */
   transcriptClean?: string | null
+  /** 用户手改过的正文；存在时原文/导读/精读都以它为准 */
+  bodyOverride?: string | null
+  /** 手改时间戳：用于提示「会覆盖你的手工修改」 */
+  bodyEditedAt?: number | null
+  digestEditedAt?: number | null
+  reportEditedAt?: number | null
+}
+
+export interface EditFlags {
+  bodyEditedAt: number | null
+  digestEditedAt: number | null
+  reportEditedAt: number | null
 }
 
 export interface Receipt {

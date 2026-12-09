@@ -68,12 +68,14 @@ export async function buildTranscriptDigest(
   if (passages.length === 0) return null
   const original = passages.map((row) => row.text).join('\n\n')
   const { text: corrected, reverse } = applyCorrections(original, transcriptCorrections(db, sourceId))
-  // 有整理稿时优先用它：连贯、已修专名，引语锚得上 → 导读不再因碎片而丢条
-  const cleanRow = db.get<{ transcript_clean: string | null }>(
-    'SELECT transcript_clean FROM source WHERE id = ?',
+  // 有整理稿时优先用它：连贯、已修专名，引语锚得上 → 导读不再因碎片而丢条；
+  // 用户手改过的正文（body_override）优先级最高。
+  const cleanRow = db.get<{ transcript_clean: string | null; body_override: string | null }>(
+    'SELECT transcript_clean, body_override FROM source WHERE id = ?',
     sourceId,
   )
-  const clean = cleanRow?.transcript_clean?.trim() ?? ''
+  const override = cleanRow?.body_override?.trim() ?? ''
+  const clean = override.length >= 40 ? override : (cleanRow?.transcript_clean?.trim() ?? '')
   const useClean = clean.length >= 120
   const material = useClean ? clean : corrected
 

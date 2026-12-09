@@ -336,11 +336,14 @@ export function publicJob(job: InternalJob): QueueJob {
 }
 
 export function jobSnapshot(): IngestJobState {
+  const terminal =
+    currentProgress?.stage === 'done' || currentProgress?.stage === 'error'
   return {
     running: runningJob ? publicJob(runningJob) : null,
     pending: pendingJobs.map(publicJob),
     finished: finishedJobs.slice(-8).reverse().map(publicJob),
-    progress: currentProgress,
+    // 终态不留在快照里，否则进度条会一直挂在页面上；结果看 finished 列表
+    progress: terminal ? null : currentProgress,
     lastBatch: null,
   }
 }
@@ -365,6 +368,10 @@ export function broadcastJobs(): void {
 export function emitProgress(event: ProgressEvent): void {
   // 进度统一走 jobs 快照推送（IngestJobState.progress）
   currentProgress = event
+}
+
+export function clearProgress(): void {
+  currentProgress = null
 }
 
 export function jobLabel(input: IngestInput): string {
@@ -908,6 +915,8 @@ export async function startExtractiveRepair(): Promise<void> {
     }
     await new Promise((resolve) => setTimeout(resolve, 800))
   }
+  clearProgress()
+  broadcastJobs()
   patchSettings({ digestRepairedAt: Date.now() })
 }
 
@@ -1203,12 +1212,8 @@ export async function startLegacyUpgrade(): Promise<void> {
   if (ok === pending.length) {
     patchSettings({ legacyUpgradedAt: Date.now() })
   }
-  emitProgress({
-    stage: 'done',
-    message: `旧数据升级完成：${ok}/${pending.length}`,
-    done: 1,
-    total: 1,
-  })
+  clearProgress()
+  broadcastJobs()
 }
 
 export let researchSequence = 0

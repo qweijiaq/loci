@@ -213,7 +213,8 @@ export function GlobalSearch({
           <span className="palette-key">esc</span>
         </div>
 
-        <div className="palette-filters">
+        <div className="palette-filters palette-type-filters">
+          <span className="palette-filter-label">类型</span>
           {[
             { value: 'all' as const, label: '全部' },
             { value: 'sources' as const, label: `资料 ${sources.length}` },
@@ -231,6 +232,7 @@ export function GlobalSearch({
         </div>
 
         <div className="palette-filters palette-time-filters">
+          <span className="palette-filter-label">时间</span>
           {[
             { value: 'all' as const, label: '全部时间' },
             { value: 'today' as const, label: '今天' },

@@ -16,6 +16,7 @@ import type {
   ConceptDetail,
   CoverageSlot,
   DiscoveryOverview,
+  EditFlags,
   FeedSuggestion,
   GraphStats,
   InboxItem,
@@ -27,7 +28,9 @@ import type {
   TopicMergeSuggestion,
   ResearchAddedSource,
   ResearchCandidate,
+  ReportDoc,
   SimilarSourcePair,
+  SourceDigest,
   TopicGraph,
   TopicOverview,
   NoteSummary,
@@ -452,6 +455,12 @@ export interface KgApi {
   restoreDeleted(id: string): Promise<{ ok: boolean }>
   purgeDeleted(id: string): Promise<{ ok: boolean }>
   regenerateDigest(id: string): Promise<{ ok: boolean }>
+  /** 保存手改的正文（全类型通用）；空串清除覆盖 */
+  saveBody(id: string, text: string): Promise<EditFlags>
+  /** 保存手改的导读 */
+  saveDigest(id: string, digest: SourceDigest): Promise<EditFlags>
+  /** 保存手改的精读报告 */
+  saveReport(id: string, report: ReportDoc): Promise<EditFlags>
   jobState(): Promise<IngestJobState>
   revealSource(id: string): Promise<void>
   openExternal(url: string): Promise<void>
@@ -553,6 +562,9 @@ export const IPC = {
   restoreDeleted: 'kg:restore-deleted',
   purgeDeleted: 'kg:purge-deleted',
   regenerateDigest: 'kg:regenerate-digest',
+  saveBody: 'kg:save-body',
+  saveDigest: 'kg:save-digest',
+  saveReport: 'kg:save-report',
   jobState: 'kg:job-state',
   revealSource: 'kg:reveal-source',
   openExternal: 'kg:open-external',

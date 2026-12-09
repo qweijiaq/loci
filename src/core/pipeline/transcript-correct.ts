@@ -62,10 +62,17 @@ export function applyCorrections(
 ): { text: string; reverse: Map<string, string> } {
   const reverse = new Map<string, string>()
   let out = text
-  for (const item of corrections) {
-    if (item.status !== 'supported' || !item.from || !item.to) continue
+  // 长的 from 先替换，避免 "Oyo" 先命中把 "Oyo Studio" 拆开；已生成的正确写法记进 produced，
+  // 防止后续修正把它改回错拼（例如 Oyo Studio 已确认后，又遇到 Oyo→Ori 的回环）。
+  const usable = corrections
+    .filter((item) => item.status === 'supported' && item.from && item.to)
+    .sort((a, b) => b.from.length - a.from.length)
+  const produced = new Set<string>()
+  for (const item of usable) {
+    if (produced.has(item.from)) continue
     if (!out.includes(item.from)) continue
     out = out.split(item.from).join(item.to)
+    produced.add(item.to)
     reverse.set(item.to, item.from)
   }
   return { text: out, reverse }
@@ -94,6 +101,11 @@ export async function correctTranscriptTerms(
   if (meta.source === 'subtitle') return 0
   const transcript = fullTranscript(db, sourceId)
   if (transcript.length < 40) return 0
+
+  // 已有 supported 修正视为已人工/高可信确认：重新求证时保留它们，
+  // 避免较弱模型把正确专名“纠正”回错拼（例如把 Oyo Studio 改回 Ori Studio）。
+  const existing = transcriptCorrections(db, sourceId)
+  const lockedFrom = new Set(existing.filter((item) => item.status === 'supported').map((item) => item.from))
 
   const call = options.generateJson ?? (generateJson as unknown as (req: LlmRequest<unknown>) => Promise<unknown>)
   const title = db.get<{ title: string | null }>('SELECT title FROM source WHERE id = ?', sourceId)?.title ?? ''
@@ -124,10 +136,20 @@ ${transcript.slice(0, 12000)}
     return 0
   }
   if (result.corrections.length === 0) return 0
+  // 已有 supported 的 to 是“正确写法”，绝不能再被改回任何错拼：
+  // 丢弃与锁定链冲突或回环的推断（如 Ori→Oyo 已确认后，又冒出 Oyo→Ori）。
+  const lockedSafe = existing.filter((item) => item.status === 'supported')
+  const lockedTargets = new Set(lockedSafe.map((item) => item.to))
+  const fresh = result.corrections.filter((item) => {
+    if (lockedFrom.has(item.from)) return false // 同一处已被锁定
+    if (lockedTargets.has(item.from)) return false // 试图把正确名改回去
+    return true
+  })
+  const merged = [...lockedSafe, ...fresh]
   db.run(
     `UPDATE source SET meta = json_set(COALESCE(meta, '{}'), '$.termCorrections', json(?)) WHERE id = ?`,
-    JSON.stringify(result.corrections),
+    JSON.stringify(merged),
     sourceId,
   )
-  return result.corrections.length
+  return merged.length
 }
