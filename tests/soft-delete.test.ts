@@ -2,7 +2,7 @@ import fs from 'node:fs/promises'
 import os from 'node:os'
 import path from 'node:path'
 
-import { afterEach, beforeEach, describe, expect, it } from 'vitest'
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 
 import { openDb, type Db } from '../src/core/db/db.js'
 import { listInbox } from '../src/core/query/inbox.js'
@@ -81,7 +81,10 @@ describe('soft delete', () => {
     expect(purged).toEqual(['s1'])
     expect(db.get('SELECT 1 FROM source WHERE id = ?', 's1')).toBeUndefined()
     expect(db.get('SELECT 1 FROM claim WHERE id = ?', 'c1')).toBeUndefined()
-    await expect(fs.stat(raw)).rejects.toThrow()
+    // The database transaction is synchronous, but file removal runs afterwards.
+    await vi.waitFor(async () => {
+      await expect(fs.stat(raw)).rejects.toMatchObject({ code: 'ENOENT' })
+    })
   })
 
   it('keeps tombstones inside the retention window on purge', async () => {

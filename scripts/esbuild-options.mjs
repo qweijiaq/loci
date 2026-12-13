@@ -17,6 +17,7 @@ const external = [
   'word-extractor',
   'tesseract.js',
   'ffmpeg-static',
+  'qiniu',
 ]
 
 export const options = {

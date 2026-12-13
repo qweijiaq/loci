@@ -1,7 +1,7 @@
 import { useEffect, useState } from 'react'
 
 import type { JudgmentTimelineItem, Thesis } from '../../shared/models.js'
-import { readError, relativeTime } from '../lib.js'
+import { fullDateTime, readError, relativeTime } from '../lib.js'
 import { MarkdownAnswer } from './Markdown.js'
 
 export function ThoughtTimelineView({
@@ -53,7 +53,7 @@ export function ThoughtTimelineView({
       <div className="page-head">
         <div>
           <h1 className="page-title">我的想法</h1>
-          <div className="page-sub">你写下过的判断，按时间排。想法会变，变了也留下痕迹。</div>
+          <div className="page-sub">按时间回看你的判断与思考。</div>
         </div>
         {modeSwitch}
       </div>
@@ -70,7 +70,7 @@ export function ThoughtTimelineView({
         </div>
       )}
 
-      <ThesisPanel />
+      <ThesisPanel onOpenItem={onOpenItem} />
 
       {items.length > 0 && (
         <div className="thoughts-list">
@@ -84,7 +84,9 @@ export function ThoughtTimelineView({
                 <button className="thought-source" onClick={() => onOpenItem(item.sourceId)}>
                   《{item.sourceTitle}》
                 </button>
-                <span className="thought-date">{relativeTime(item.judgment.writtenAt)}</span>
+                <span className="thought-date" data-tip={fullDateTime(item.judgment.writtenAt)}>
+                  {relativeTime(item.judgment.writtenAt)}
+                </span>
                 <button className="btn btn-small btn-ghost" onClick={() => void share(item)}>
                   {copiedId === item.sourceId ? '已复制' : '复制成卡片'}
                 </button>
@@ -104,8 +106,9 @@ const KIND_LABELS: Record<Thesis['kind'], string> = {
   gap: '缺口',
 }
 
-function ThesisPanel() {
+function ThesisPanel({ onOpenItem }: { onOpenItem: (id: string) => void }) {
   const [theses, setTheses] = useState<Thesis[]>([])
+  const [expandedEvidenceId, setExpandedEvidenceId] = useState<string | null>(null)
   const [busyId, setBusyId] = useState('')
   const [notice, setNotice] = useState('')
 
@@ -148,9 +151,15 @@ function ThesisPanel() {
 
   async function decide(id: string, decision: 'approved' | 'rejected') {
     setBusyId(id)
-    await window.kg.thesisDecide(id, decision)
-    reload()
-    setBusyId('')
+    setNotice('')
+    try {
+      await window.kg.thesisDecide(id, decision)
+      reload()
+    } catch (err) {
+      setNotice(readError(err))
+    } finally {
+      setBusyId('')
+    }
   }
 
   async function promote(id: string) {
@@ -158,7 +167,14 @@ function ThesisPanel() {
     setNotice('')
     try {
       const result = await window.kg.thesisPromote(id)
-      setNotice(result.ok ? '已存回资料库，可以被搜索，但不会充当其他问题的证据' : result.message ?? '失败')
+      setNotice(
+        result.ok
+          ? '已存回资料库，可以在资料里查看；它只可被搜索，不作为其他问题的证据'
+          : result.message ?? '失败',
+      )
+      reload()
+    } catch (err) {
+      setNotice(readError(err))
     } finally {
       setBusyId('')
     }
@@ -168,7 +184,7 @@ function ThesisPanel() {
     <section className="panel thesis-panel">
       <div className="thesis-head">
         <div>
-          <h3>系统发散</h3>
+          <h3>跨篇线索</h3>
           <p className="hint">
             基于你存过的东西，系统自己发现的线索：矛盾、共识与缺口。写成文章后由你认可。
           </p>
@@ -183,20 +199,41 @@ function ThesisPanel() {
         <article className="thesis-card" key={thesis.id}>
           <div className="thesis-meta">
             <span className="thesis-kind">{KIND_LABELS[thesis.kind]}</span>
-            <span className="hint">{thesis.evidence.length} 条证据 · {relativeTime(thesis.updatedAt)}</span>
+            <span className="hint" data-tip={fullDateTime(thesis.updatedAt)}>
+              {thesis.evidence.length} 条证据 · {relativeTime(thesis.updatedAt)}
+            </span>
           </div>
           <div className="thesis-statement">{thesis.statement}</div>
-          {thesis.article ? (
+          {thesis.article && (
             <div className="thesis-article">
               <MarkdownAnswer text={thesis.article} claims={[]} onCite={() => {}} />
             </div>
-          ) : (
-            <div className="thesis-evidence">
-              {thesis.evidence.map((e) => (
-                <span className="hint" key={e.claimId}>
+          )}
+          {thesis.evidence.length > 0 && (
+            <div className="thesis-evidence tag-row">
+              {(expandedEvidenceId === thesis.id
+                ? thesis.evidence
+                : thesis.evidence.slice(0, 3)
+              ).map((e) => (
+                <button
+                  type="button"
+                  className="note-source-chip clickable"
+                  key={e.claimId}
+                  data-tip={`打开《${e.sourceTitle}》`}
+                  onClick={() => onOpenItem(e.sourceId)}
+                >
                   {e.stance === 'oppose' ? '⚔ ' : ''}《{e.sourceTitle}》
-                </span>
+                </button>
               ))}
+              {thesis.evidence.length > 3 && expandedEvidenceId !== thesis.id && (
+                <button
+                  type="button"
+                  className="tag-more"
+                  onClick={() => setExpandedEvidenceId(thesis.id)}
+                >
+                  +{thesis.evidence.length - 3}
+                </button>
+              )}
             </div>
           )}
           <div className="thesis-actions">
@@ -219,9 +256,18 @@ function ThesisPanel() {
               </>
             )}
             {thesis.status === 'approved' && (
-              <button className="btn btn-small" disabled={busyId === thesis.id} onClick={() => void promote(thesis.id)}>
-                {busyId === thesis.id ? '存回中…' : '存回资料库'}
-              </button>
+              thesis.promotedSourceId ? (
+                <button
+                  className="btn btn-small btn-primary"
+                  onClick={() => onOpenItem(thesis.promotedSourceId!)}
+                >
+                  查看已存文章 →
+                </button>
+              ) : (
+                <button className="btn btn-small" disabled={busyId === thesis.id} onClick={() => void promote(thesis.id)}>
+                  {busyId === thesis.id ? '存回中…' : '存回资料库'}
+                </button>
+              )
             )}
           </div>
         </article>

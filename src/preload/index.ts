@@ -1,3 +1,4 @@
+import type { InboxOptions } from '../shared/models.js'
 import { contextBridge, ipcRenderer, webUtils } from 'electron'
 
 import {
@@ -36,7 +37,7 @@ const api: KgApi = {
     return () => ipcRenderer.removeListener(IPC.jobs, listener)
   },
   ask: (question: string) => invoke(IPC.ask, question),
-  inbox: (options?: { query?: string; status?: string; limit?: number }) =>
+  inbox: (options?: InboxOptions) =>
     invoke(IPC.inbox, options),
   dailyReadings: (options?: { offset?: number }) =>
     invoke(IPC.dailyReadings, options),
@@ -44,7 +45,7 @@ const api: KgApi = {
     invoke(IPC.todayOverview, options),
   searchInbox: (query: string) => invoke(IPC.searchInbox, query),
   globalSearch: (query: string) => invoke(IPC.globalSearch, query),
-  itemDetail: (id: string) => invoke(IPC.itemDetail, id),
+  itemDetail: (id: string, preview?: boolean) => invoke(IPC.itemDetail, id, preview),
   askInScope: (question: string, scope?: AskScope) =>
     invoke(IPC.askInScope, question, scope),
   cancelAsk: (seq: number) => invoke(IPC.cancelAsk, seq),
@@ -72,10 +73,10 @@ const api: KgApi = {
     invoke(IPC.suggestHeadings, sourceIds, outline, markdown),
   saveNote: (input: { title: string; body: string; sourceIds?: string[]; threadId?: string }) =>
     invoke(IPC.saveNote, input),
-  updateNote: (id: string, input: { title?: string; body?: string }) =>
+  updateNote: (id: string, input: { title?: string; body?: string; addSource?: string }) =>
     invoke(IPC.updateNote, id, input),
   deleteNote: (id: string) => invoke(IPC.deleteNote, id),
-  notes: () => invoke(IPC.notes),
+  notes: (sourceId?: string) => invoke(IPC.notes, sourceId),
   searchNotes: (query: string) => invoke(IPC.searchNotes, query),
   searchMaterials: (query: string) => invoke(IPC.searchMaterials, query),
   translatePassages: (passageIds: string[]) =>
@@ -123,6 +124,7 @@ const api: KgApi = {
   translateNow: () => invoke(IPC.translateNow),
   ignoreDiscoveryCandidate: (id: string, ignored: boolean) =>
     invoke(IPC.ignoreDiscoveryCandidate, id, ignored),
+  cancelResearch: (seq: number) => invoke(IPC.cancelResearch, seq),
   startResearch: (question: string, scope, missing?: string) =>
     invoke(IPC.startResearch, question, scope, missing),
   onResearchEvent: (callback) => {
@@ -152,6 +154,9 @@ const api: KgApi = {
   saveBody: (id: string, text: string) => invoke(IPC.saveBody, id, text),
   saveDigest: (id: string, digest: SourceDigest) => invoke(IPC.saveDigest, id, digest),
   saveReport: (id: string, report: ReportDoc) => invoke(IPC.saveReport, id, report),
+  shareReport: (id: string) => invoke(IPC.shareReport, id),
+  shareReportImage: (id: string) => invoke(IPC.shareReportImage, id),
+  testShare: () => invoke(IPC.testShare),
   jobState: () => invoke(IPC.jobState),
   revealSource: (id: string) => invoke(IPC.revealSource, id),
   openExternal: (url: string) => invoke(IPC.openExternal, url),

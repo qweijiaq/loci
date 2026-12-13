@@ -41,6 +41,7 @@ export function AnswerView({
   autoResearch = false,
   onBack,
   onFollowUp,
+  onOpenNote,
 }: {
   question: string
   scope?: AskScope
@@ -51,6 +52,7 @@ export function AnswerView({
   autoResearch?: boolean
   onBack: () => void
   onFollowUp: (question: string, scope?: AskScope) => void
+  onOpenNote?: (id: string) => void
 }) {
   const [claims, setClaims] = useState<ClaimEvidence[]>([])
   const [answer, setAnswer] = useState('')
@@ -63,6 +65,7 @@ export function AnswerView({
   const [onlyThis, setOnlyThis] = useState(false)
   const [threadId, setThreadId] = useState<string | null>(null)
   const [saved, setSaved] = useState(false)
+  const [savedNoteId, setSavedNoteId] = useState<string | null>(null)
   const [saving, setSaving] = useState(false)
   const [retryTick, setRetryTick] = useState(0)
   const [researching, setResearching] = useState(false)
@@ -201,7 +204,8 @@ export function AnswerView({
           compareIds && compareIds.length > 0
             ? await window.kg.compareSources(compareIds)
             : await window.kg.askInScope(question, scope)
-        if (!cancelled) seqRef.current = seq
+        if (cancelled || seqRef.current === -1) void window.kg.cancelAsk(seq)
+        else seqRef.current = seq
       } catch (err) {
         if (!cancelled) {
           setError(readError(err))
@@ -328,11 +332,14 @@ export function AnswerView({
     setResearchAdded(null)
     setResearchError('')
     try {
-      researchSeqRef.current = await window.kg.startResearch(
+      researchSeqRef.current = 0
+      const seq = await window.kg.startResearch(
         question,
         activeScopeRef.current,
         done.missing || undefined,
       )
+      if (researchSeqRef.current === -1) void window.kg.cancelResearch(seq)
+      else researchSeqRef.current = seq
     } catch (err) {
       setResearching(false)
       setResearchError(readError(err))
@@ -409,13 +416,15 @@ export function AnswerView({
     setSaving(true)
     setError('')
     try {
-      await window.kg.saveNote({
+      const id = await window.kg.saveNote({
         title: question.slice(0, 120),
-        body: stripCitations(answer),
+        body: formatAnswerWithReferences(answer, claims),
         sourceIds: noteSourceIds,
         threadId: threadId ?? undefined,
       })
+      setSavedNoteId(id)
       setSaved(true)
+      setNotice('已保存为笔记，引用与依据都保留在文末')
     } catch (err) {
       setError(readError(err))
     } finally {
@@ -468,8 +477,8 @@ export function AnswerView({
 
       <div className={done ? 'panel answer-card answer-done' : 'panel answer-card'}>
         <div className="answer-head">
-          <span className="answer-label">
-            {streaming ? '正在成文…' : done ? '结论' : '正在检索…'}
+          <span className="answer-label" role="status">
+            {streaming ? answer ? '正在成文…' : claims.length ? '正在核对依据…' : '正在检索…' : done ? '结论' : '已停止'}
           </span>
           {done && <span className="hint">根据 {claims.length} 条原文整理</span>}
           {streaming && (
@@ -535,16 +544,19 @@ export function AnswerView({
             </div>
             <button
               className="btn btn-small"
-              disabled={!done || researching || streaming || researchDepth >= 2}
-              onClick={() => void startResearch()}
+              disabled={!researching && (!done || streaming || researchDepth >= 2)}
+              onClick={() => {
+                if (!researching) return void startResearch()
+                if (researchSeqRef.current > 0) void window.kg.cancelResearch(researchSeqRef.current)
+                researchSeqRef.current = -1
+                setResearching(false)
+                setResearchDepth(v => Math.max(0, v - 1))
+                setNotice('已停止后续研究。正在执行的请求可能仍会完成。')
+              }}
             >
-              {researchDepth >= 2
+              {researching ? '停止研究' : researchDepth >= 2
                 ? '已深挖两轮'
-                : researching
-                  ? '研究中…'
-                  : researchAdded
-                    ? '继续深挖'
-                    : '深度研究'}
+                : researchAdded ? '继续深挖' : '深度研究'}
             </button>
           </div>
 
@@ -697,13 +709,22 @@ export function AnswerView({
             disabled={!answer.trim()}
             onClick={() => {
               void navigator.clipboard
-                .writeText(answer)
+                .writeText(formatAnswerWithReferences(answer, claims))
                 .then(() => setNotice('已复制 Markdown'))
                 .catch(() => setNotice('复制失败，请手动选择文本'))
             }}
           >
             复制 Markdown
           </button>
+          {saved && savedNoteId && onOpenNote && (
+            <button
+              type="button"
+              className="btn btn-small btn-ghost"
+              onClick={() => onOpenNote(savedNoteId)}
+            >
+              查看笔记 →
+            </button>
+          )}
           <span className="hint">笔记会保留引用，可以在「笔记」里找到。</span>
         </div>
 
@@ -810,8 +831,29 @@ function collectConflicts(claims: ClaimEvidence[]): ConflictPair[] {
   return pairs
 }
 
-function stripCitations(text: string): string {
-  return text.replace(/\[claim:[A-Za-z0-9_-]+\]/g, '').replace(/[ \t]+\n/g, '\n').trim()
+/** 把内部 [claim:id] 转成 [1][2]… 并在文末补「参考依据」，供复制/存笔记外部使用。 */
+function formatAnswerWithReferences(
+  text: string,
+  claims: Array<{ claimId: string; quote: string; sourceTitle?: string | null }>,
+): string {
+  const byId = new Map(claims.map((claim) => [claim.claimId, claim]))
+  const order: string[] = []
+  const body = text.replace(/\[claim:([A-Za-z0-9_-]+)\]/g, (_match, id: string) => {
+    let index = order.indexOf(id)
+    if (index === -1) {
+      order.push(id)
+      index = order.length - 1
+    }
+    return `[${index + 1}]`
+  })
+  if (order.length === 0) return body.trim()
+  const refs = order.map((id, index) => {
+    const claim = byId.get(id)
+    if (!claim) return `${index + 1}. （原依据已不可用）`
+    const source = claim.sourceTitle ? ` — ${claim.sourceTitle}` : ''
+    return `${index + 1}. ${claim.quote}${source}`
+  })
+  return `${body.trim()}\n\n## 参考依据\n\n${refs.join('\n')}`
 }
 
 function expandResearchScope(

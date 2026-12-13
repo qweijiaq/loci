@@ -1,3 +1,4 @@
+import type { InboxOptions } from './models.js'
 import type {
   AppTheme,
   ArticleAudit,
@@ -78,6 +79,8 @@ export interface QueueJob {
   startedAt?: number
   finishedAt?: number
   batch?: IngestBatchResult
+  /** 重新整理完成后生成的新资源 id：旧 id 会被删除，前端据此切到新记录 */
+  resultSourceId?: string
 }
 
 export interface IngestJobState {
@@ -181,6 +184,11 @@ export interface PublicSettings {
   autoBackupEnabled: boolean
   autoBackupDir: string
   lastAutoBackupAt: number | null
+  /** 七牛分享是否已配好 AK/SK */
+  shareQiniuConfigured: boolean
+  shareQiniuBucket: string
+  shareQiniuDomain: string
+  shareQiniuPrefix: string
   concurrency: ConcurrencySettings
   connections: ConnectionPublic[]
   /** 旧数据升级完成时间；null 表示还没跑过 */
@@ -223,6 +231,11 @@ export interface SettingsPatch {
   autoBackupEnabled?: boolean
   autoBackupDir?: string
   lastAutoBackupAt?: number | null
+  shareQiniuAk?: string
+  shareQiniuSk?: string
+  shareQiniuBucket?: string
+  shareQiniuDomain?: string
+  shareQiniuPrefix?: string
   concurrency?: Partial<ConcurrencySettings>
   legacyUpgradedAt?: number | null
   digestRepairedAt?: number | null
@@ -299,7 +312,7 @@ export interface KgApi {
   ask(question: string): Promise<number>
   onAskEvent(cb: (event: AskEvent) => void): () => void
   /** 收件箱：按保存时间倒序，可按关键词和状态过滤 */
-  inbox(options?: { query?: string; status?: string; limit?: number }): Promise<InboxItem[]>
+  inbox(options?: InboxOptions): Promise<InboxItem[]>
   dailyReadings(options?: { offset?: number }): Promise<DailyReading[]>
   todayOverview(options?: { offset?: number }): Promise<TodayOverview>
   searchInbox(query: string): Promise<InboxItem[]>
@@ -309,7 +322,7 @@ export interface KgApi {
     threads: ThreadSearchResult[]
   }>
   /** 单篇页数据；打开即标记已读 */
-  itemDetail(id: string): Promise<ItemDetail>
+  itemDetail(id: string, preview?: boolean): Promise<ItemDetail>
   /** 带作用域的流式问答：单篇 / 相关篇 / 多选 */
   askInScope(question: string, scope?: AskScope): Promise<number>
   cancelAsk(seq: number): Promise<boolean>
@@ -370,9 +383,9 @@ export interface KgApi {
     sourceIds?: string[]
     threadId?: string
   }): Promise<string>
-  updateNote(id: string, input: { title?: string; body?: string }): Promise<boolean>
+  updateNote(id: string, input: { title?: string; body?: string; addSource?: string }): Promise<boolean>
   deleteNote(id: string): Promise<boolean>
-  notes(): Promise<NoteSummary[]>
+  notes(sourceId?: string): Promise<NoteSummary[]>
   searchNotes(query: string): Promise<NoteSummary[]>
   searchMaterials(query: string): Promise<ClaimEvidence[]>
   saveReadingState(
@@ -414,6 +427,7 @@ export interface KgApi {
   exportLibrary(): Promise<LibraryExportResponse>
   similarSources(): Promise<SimilarSourcePair[]>
   mergeSources(intoId: string, fromId: string): Promise<{ moved: number }>
+  cancelResearch(seq: number): Promise<boolean>
   startResearch(
     question: string,
     scope?: AskScope,
@@ -461,6 +475,12 @@ export interface KgApi {
   saveDigest(id: string, digest: SourceDigest): Promise<EditFlags>
   /** 保存手改的精读报告 */
   saveReport(id: string, report: ReportDoc): Promise<EditFlags>
+  /** 把精读报告发成公开网页（七牛），返回公网直链 */
+  shareReport(id: string): Promise<{ url: string }>
+  /** 把精读报告截成整页长图；存桌面，七牛可用时同时返回公网直链 */
+  shareReportImage(id: string): Promise<{ path: string; url?: string }>
+  /** 测试当前保存的七牛配置 */
+  testShare(): Promise<{ ok: boolean; message: string }>
   jobState(): Promise<IngestJobState>
   revealSource(id: string): Promise<void>
   openExternal(url: string): Promise<void>
@@ -547,6 +567,7 @@ export const IPC = {
   translationStatus: 'kg:translation-status',
   translateNow: 'kg:translate-now',
   ignoreDiscoveryCandidate: 'kg:ignore-discovery-candidate',
+  cancelResearch: 'kg:cancel-research',
   startResearch: 'kg:start-research',
   researchEvent: 'kg:research-event',
   generateWeeklyBrief: 'kg:generate-weekly-brief',
@@ -565,6 +586,9 @@ export const IPC = {
   saveBody: 'kg:save-body',
   saveDigest: 'kg:save-digest',
   saveReport: 'kg:save-report',
+  shareReport: 'kg:share-report',
+  shareReportImage: 'kg:share-report-image',
+  testShare: 'kg:test-share',
   jobState: 'kg:job-state',
   revealSource: 'kg:reveal-source',
   openExternal: 'kg:open-external',

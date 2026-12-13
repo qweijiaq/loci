@@ -98,6 +98,17 @@ export interface SourceSummary {
 }
 
 /** 收件箱列表项：在资源摘要基础上加处理状态、命中片段和未读标记。 */
+export interface InboxOptions {
+  query?: string
+  status?: string
+  limit?: number
+  offset?: number
+  kind?: string
+  origin?: string
+  since?: number
+  opened?: 'yes' | 'no'
+}
+
 export interface InboxItem extends SourceSummary {
   status: SourceStatus
   snippet?: string
@@ -703,4 +714,6 @@ export interface Thesis {
   status: 'candidate' | 'written' | 'approved' | 'rejected'
   createdAt: number
   updatedAt: number
+  /** 已存回资料库时对应的来源 id；用于把按钮切换成「查看已存文章」 */
+  promotedSourceId?: string | null
 }

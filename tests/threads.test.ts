@@ -341,3 +341,11 @@ describe('ask with notes (auxiliary only)', () => {
     expect(result.answer).toContain('[claim:claim-1]')
   })
 })
+
+it('keeps both source references when adding a highlight to an existing note', () => {
+  const id = saveNote(db, { title: '阅读', body: '第一篇', sourceIds: ['s1'] })
+  updateNote(db, id, { body: '第一篇\n\n> 第二篇', addSource: 's2' })
+  updateNote(db, id, { addSource: 's2' })
+  expect(listNotes(db, undefined, 's2')[0]?.sourceIds).toEqual(['s1', 's2'])
+  expect(listNotes(db, undefined, 's3')).toEqual([])
+})

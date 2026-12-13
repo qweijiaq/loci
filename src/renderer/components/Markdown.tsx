@@ -113,7 +113,7 @@ function inline(
       const claim = claims.find((item) => item.claimId === id)
       if (!number || !claim) return null
       return (
-        <button key={key} className="cite" onClick={() => onCite(claim)} title={claim.quote}>
+        <button key={key} className="cite" onClick={() => onCite(claim)} data-tip={claim.quote}>
           {number}
         </button>
       )

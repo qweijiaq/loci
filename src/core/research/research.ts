@@ -235,6 +235,7 @@ const PREFETCH_STOPWORDS = new Set([
 ])
 
 export interface ResearchRunOptions {
+  signal?: AbortSignal
   question: string
   missing?: string
   knownUrls: Set<string>
@@ -275,11 +276,13 @@ export async function runResearch(options: ResearchRunOptions): Promise<Research
     Math.min(options.maxAttempts ?? maxIngest, 8),
   )
 
+  options.signal?.throwIfAborted()
   options.onEvent({ type: 'status', message: '正在把问题拆成检索式…' })
   const queries = (await options.plan())
     .map((query) => query.trim())
     .filter(Boolean)
     .slice(0, maxQueries)
+  options.signal?.throwIfAborted()
   options.onEvent({ type: 'queries', queries })
 
   if (queries.length === 0) {
@@ -295,6 +298,7 @@ export async function runResearch(options: ResearchRunOptions): Promise<Research
     ),
     options.prefetch ? options.prefetch().catch(() => []) : Promise.resolve([]),
   ])
+  options.signal?.throwIfAborted()
   // RSS/热榜是和查询无关的来源，先做一次词面重合过滤，避免无关条目挤进候选池。
   const queryTerms = new Set(
     tokenize(queries.join(' ')).filter(
@@ -328,6 +332,7 @@ export async function runResearch(options: ResearchRunOptions): Promise<Research
     message: `找到 ${merged.length} 条候选，正在筛选…`,
   })
   let ranked = await options.rank(merged)
+  options.signal?.throwIfAborted()
   // 新闻、工具盘点、广告、段子、标题党直接不进候选池。
   const qualityRanked = ranked.filter((candidate) => !candidate.lowQuality)
   if (qualityRanked.length === 0 && ranked.length > 0) {
@@ -347,6 +352,7 @@ export async function runResearch(options: ResearchRunOptions): Promise<Research
     options.onEvent({ type: 'status', message: '正在给外文候选补中文释义…' })
     ranked = await options.translate(ranked)
   }
+  options.signal?.throwIfAborted()
   options.onEvent({ type: 'candidates', candidates: ranked.slice(0, 10) })
 
   const selected = (await options.select(ranked)).slice(0, maxAttempts)
@@ -365,6 +371,7 @@ export async function runResearch(options: ResearchRunOptions): Promise<Research
       selectedIds.add(candidate.id)
     }
   }
+  options.signal?.throwIfAborted()
   options.onEvent({ type: 'selected', candidates: selected })
   options.onEvent({
     type: 'status',
@@ -377,6 +384,7 @@ export async function runResearch(options: ResearchRunOptions): Promise<Research
   const added: ResearchAddedSource[] = []
   let failed = 0
   for (const [index, candidate] of selected.entries()) {
+    options.signal?.throwIfAborted()
     if (added.length >= maxIngest) break
     options.onEvent({
       type: 'ingest',
@@ -394,6 +402,7 @@ export async function runResearch(options: ResearchRunOptions): Promise<Research
     }
   }
 
+  options.signal?.throwIfAborted()
   const result: ResearchRunResult = {
     added,
     skipped: Math.max(0, merged.length - selected.length),

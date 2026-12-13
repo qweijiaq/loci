@@ -199,10 +199,13 @@ const COVERAGE_SELECT = `SELECT c.id, c.canonical_name, c.type, c.tier,
        GROUP_CONCAT(cv.slot, ',') FILTER (WHERE cv.filled = 1) AS filled,
        (SELECT COUNT(DISTINCT m.claim_id) FROM mention m
         JOIN claim cl ON cl.id = m.claim_id
+        JOIN passage cp ON cp.id = cl.passage_id
+        JOIN source cs ON cs.id = cp.source_id AND cs.removed_at IS NULL
         WHERE m.concept_id = c.id AND cl.superseded_by IS NULL) AS claim_count,
        (SELECT COUNT(DISTINCT p.source_id) FROM mention m
         JOIN claim cl2 ON cl2.id = m.claim_id
         JOIN passage p ON p.id = cl2.passage_id
+        JOIN source cs ON cs.id = p.source_id AND cs.removed_at IS NULL
         WHERE m.concept_id = c.id AND cl2.superseded_by IS NULL) AS source_count
     FROM concept c
     LEFT JOIN concept_coverage cv ON cv.concept_id = c.id`
@@ -280,6 +283,7 @@ export function topicGraph(db: Db, limit = 36): TopicGraph {
      FROM mention m
      JOIN claim c ON c.id = m.claim_id AND c.superseded_by IS NULL
      JOIN passage p ON p.id = c.passage_id
+     JOIN source s ON s.id = p.source_id AND s.removed_at IS NULL
      WHERE m.concept_id IN (${placeholders})`,
     ...ids,
   )
@@ -334,7 +338,7 @@ export function conceptDetail(db: Db, conceptId: string): ConceptDetail | null {
      FROM mention m
      JOIN claim c ON c.id = m.claim_id AND c.superseded_by IS NULL
      JOIN passage p ON p.id = c.passage_id
-     JOIN source s ON s.id = p.source_id
+     JOIN source s ON s.id = p.source_id AND s.removed_at IS NULL
      WHERE m.concept_id = ?
      GROUP BY s.id
      ORDER BY claim_count DESC, s.fetched_at DESC`,
@@ -351,6 +355,8 @@ export function conceptDetail(db: Db, conceptId: string): ConceptDetail | null {
     `SELECT c.id
      FROM mention m
      JOIN claim c ON c.id = m.claim_id AND c.superseded_by IS NULL
+     JOIN passage p ON p.id = c.passage_id
+     JOIN source s ON s.id = p.source_id AND s.removed_at IS NULL
      WHERE m.concept_id = ?
      GROUP BY c.id
      ORDER BY MAX(c.salience) DESC, MAX(c.confidence) DESC, c.created_at ASC, c.id ASC
@@ -374,6 +380,7 @@ export function conceptDetail(db: Db, conceptId: string): ConceptDetail | null {
      JOIN concept co ON co.id = m2.concept_id AND co.status = 'active'
      JOIN claim c2 ON c2.id = m2.claim_id AND c2.superseded_by IS NULL
      JOIN passage p2 ON p2.id = c2.passage_id AND p2.source_id = p1.source_id
+     JOIN source s ON s.id = p1.source_id AND s.removed_at IS NULL
      WHERE m1.concept_id = ?
      GROUP BY co.id
      ORDER BY shared_sources DESC, shared_claims DESC, co.canonical_name
@@ -744,6 +751,7 @@ function queryContinueReading(db: Db, exclude: Set<string>): RankedReadingRow[] 
      FROM source s
      LEFT JOIN reading_state rs ON rs.source_id = s.id
      WHERE s.status = 'ready'
+       AND s.removed_at IS NULL
        AND s.uri NOT LIKE 'retry:%'
        AND ${READING_CONTENT_GATE}
        AND ${NOT_PAPER_SOURCE}

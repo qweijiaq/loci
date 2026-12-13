@@ -195,7 +195,7 @@ const MOBILE_PAGE = `<!doctype html>
 <body>
 <main>
   <div class="brand"><h1>Loci</h1><span>忆所</span></div>
-  <p class="sub">在同一 Wi-Fi 下把内容存进电脑上的收件箱。</p>
+  <p class="sub">在同一 Wi-Fi 下把内容存进电脑上的资料库。</p>
 
   <section>
     <label for="url">网页链接</label>
@@ -226,7 +226,7 @@ const MOBILE_PAGE = `<!doctype html>
       })
       const data = await response.json().catch(() => ({}))
       if (!response.ok) throw new Error(data.error || '存入失败')
-      statusEl.textContent = '已存入收件箱'
+      statusEl.textContent = '已存入资料库'
       document.getElementById('url').value = ''
       document.getElementById('title').value = ''
       document.getElementById('text').value = ''

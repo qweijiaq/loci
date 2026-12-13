@@ -1,3 +1,4 @@
+import { Icon } from './Icon.js'
 import { useEffect, useState } from 'react'
 
 import type { WeeklyOverview } from '../../shared/models.js'
@@ -72,7 +73,7 @@ export function WeeklyView({
           </div>
         </div>
         <button className="btn btn-small btn-ghost" onClick={onBack}>
-          返回今天
+          返回
         </button>
       </div>
 
@@ -101,23 +102,23 @@ export function WeeklyView({
             <div className="weekly-numbers">
               <div className="weekly-number">
                 <b>{weekly.saved}</b>
-                <span>存了</span>
+                <span><Icon name="library" />新增收藏</span>
               </div>
               <div className="weekly-number">
                 <b>{weekly.read}</b>
-                <span>读完</span>
+                <span><Icon name="read" />完成阅读</span>
               </div>
               <div className="weekly-number">
                 <b>{weekly.reactions}</b>
-                <span>次判断 / 提问</span>
+                <span><Icon name="thoughts" />判断与提问</span>
               </div>
             </div>
             <div className="weekly-hero-copy">
               {weekly.saved === 0
-                ? '这一周没有新存的东西。空着也是状态之一，接着过就行。'
+                ? '本周还没有新增收藏。'
                 : weekly.read === 0
-                  ? '存了一些，还没展开读。什么时候想读都行，这里不会催。'
-                  : '这是你这周真正带走的东西，不是未读清单。'}
+                  ? '有空时，可以从这周的收藏中挑一篇细读。'
+                  : '回顾这一周读过的文章、留下的想法和还想探索的问题。'}
             </div>
           </div>
 
@@ -157,12 +158,14 @@ export function WeeklyView({
                   <div className="weekly-card-sub">
                     {weekly.concept.sourceCount} 篇资料都碰过它。可以顺着这条线继续读。
                   </div>
-                  <button
-                    className="btn btn-small"
-                    onClick={() => onResearch(`围绕「${weekly.concept!.name}」，我这周存的内容里有哪些值得继续追问的？`)}
-                  >
-                    顺着问下去
-                  </button>
+                  <div className="weekly-card-foot">
+                    <button
+                      className="btn btn-small"
+                      onClick={() => onResearch(`围绕「${weekly.concept!.name}」，我这周存的内容里有哪些值得继续追问的？`)}
+                    >
+                      顺着问下去
+                    </button>
+                  </div>
                 </>
               ) : (
                 <div className="weekly-card-sub">
@@ -176,12 +179,14 @@ export function WeeklyView({
               {weekly.openQuestion ? (
                 <>
                   <div className="weekly-question">{weekly.openQuestion}</div>
-                  <button
-                    className="btn btn-small"
-                    onClick={() => onResearch(weekly.openQuestion!)}
-                  >
-                    去研究
-                  </button>
+                  <div className="weekly-card-foot">
+                    <button
+                      className="btn btn-small"
+                      onClick={() => onResearch(weekly.openQuestion!)}
+                    >
+                      去研究
+                    </button>
+                  </div>
                 </>
               ) : (
                 <div className="weekly-card-sub">

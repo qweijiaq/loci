@@ -1,3 +1,4 @@
+import type { InboxOptions } from '../shared/models.js'
 // IPC 通道注册：从 index.ts 拆出；运行时函数来自 runtime.ts，可变单例来自 state/runtime。
 import path from 'node:path'
 import fs from 'node:fs'
@@ -82,6 +83,7 @@ import { mostRecentWeeklyRun, runWeeklyBrief } from '../core/writing/weekly.js'
 import { buildDocx, buildExportHtml } from './export.js'
 import { buildPdf } from './pdf.js'
 import { exportLibraryMarkdown } from './library-export.js'
+import { publishReportShare, shareReportLongImage, testQiniu } from './share.js'
 import { buildImportPreview, detectAndParse } from '../core/import/collections.js'
 import {
   createBackup,
@@ -188,7 +190,6 @@ import type {
   ResearchAddedSource,
   ResearchCandidate,
   SourceDigest,
-  SourceStatus,
   SourceKind,
 } from '../shared/models.js'
 import {
@@ -202,6 +203,7 @@ import {
   publicSettings,
   readSettings,
   saveConnection,
+  shareQiniuConfig,
   webSearchConfig,
 } from './settings.js'
 import { listConnectionModels, previewProviderModels, testConnection } from './connectivity.js'
@@ -320,7 +322,17 @@ export function registerMainIpc(): void {
     )
 
     return enqueueIngest(inputFromSource(row), label, undefined, {
-      onSuccess: () => {
+      onSuccess: (batch) => {
+        // 重新整理会生成新 id 的记录：把「我的判断」和阅读位置迁过去，再删旧记录
+        const newId = batch.receipts[0]?.sourceId
+        if (newId && newId !== id) {
+          try {
+            db.run('UPDATE reading_state SET source_id = ? WHERE source_id = ?', newId, id)
+            db.run('UPDATE judgment SET source_id = ? WHERE source_id = ?', newId, id)
+          } catch {
+            /* 迁移失败不阻断删除；用户判断最多失去阅读位置 */
+          }
+        }
         deleteSource(db, id)
       },
       onFailure: () => {
@@ -396,10 +408,19 @@ export function registerMainIpc(): void {
     return seq
   })
 
+  const researchControllers = new Map<number, AbortController>()
+  ipcMain.handle(IPC.cancelResearch, (_event, seq: number) => {
+    const controller = researchControllers.get(seq)
+    if (!controller) return false
+    controller.abort()
+    return true
+  })
   ipcMain.handle(
     IPC.startResearch,
     (event, question: string, _scope?: AskScope, missing?: string) => {
       const seq = nextResearchSequence()
+      const controller = new AbortController()
+      researchControllers.set(seq, controller)
       const sender = event.sender
       setImmediate(() => {
         void (async () => {
@@ -408,6 +429,7 @@ export function registerMainIpc(): void {
             hasUsableConnection(context.runtime) && !context.demoMode
           try {
             await runResearch({
+              signal: controller.signal,
               question,
               missing,
               knownUrls: knownSourceUrls(),
@@ -450,19 +472,21 @@ export function registerMainIpc(): void {
                 }),
               ingest: ingestResearchCandidate,
               onEvent: (payload) => {
-                if (!sender.isDestroyed()) {
+                if (!controller.signal.aborted && !sender.isDestroyed()) {
                   sender.send(IPC.researchEvent, { seq, ...payload })
                 }
               },
             })
           } catch (error) {
-            if (!sender.isDestroyed()) {
+            if (!controller.signal.aborted && !sender.isDestroyed()) {
               sender.send(IPC.researchEvent, {
                 seq,
                 type: 'error',
                 message: error instanceof Error ? error.message : String(error),
               })
             }
+          } finally {
+            researchControllers.delete(seq)
           }
         })()
       })
@@ -492,6 +516,7 @@ export function registerMainIpc(): void {
       let streamed = ''
       let claims: ClaimEvidence[] = []
       void run((streamEvent) => {
+        if (controller.signal.aborted) return
         if (streamEvent.type === 'evidence') claims = streamEvent.claims
         else if (streamEvent.type === 'delta') streamed += streamEvent.text
         else if (streamEvent.type === 'done') {
@@ -510,6 +535,7 @@ export function registerMainIpc(): void {
         emit({ seq, ...streamEvent })
       }, controller.signal).catch((error: unknown) => {
         answerControllers.delete(seq)
+        if (controller.signal.aborted) return
         console.error('[answer-stream] failed', error)
         emit({
           seq,
@@ -547,12 +573,8 @@ export function registerMainIpc(): void {
   )
   ipcMain.handle(
     IPC.inbox,
-    (_event, options?: { query?: string; status?: string; limit?: number }) =>
-      listInbox(db, {
-        query: options?.query,
-        status: options?.status as SourceStatus | undefined,
-        limit: options?.limit,
-      }),
+    (_event, options?: InboxOptions) =>
+      listInbox(db, options),
   )
   ipcMain.handle(IPC.searchInbox, (_event, query: string) =>
     searchInboxWithSemantic(query),
@@ -566,7 +588,7 @@ export function registerMainIpc(): void {
       threads: searchThreads(db, q, 10),
     }
   })
-  ipcMain.handle(IPC.itemDetail, (_event, id: string) => itemDetail(db, id))
+  ipcMain.handle(IPC.itemDetail, (_event, id: string, preview?: boolean) => itemDetail(db, id, preview))
 
   ipcMain.handle(IPC.threads, () => listThreads(db))
   ipcMain.handle(IPC.thread, (_event, id: string) => getThread(db, id))
@@ -706,10 +728,10 @@ export function registerMainIpc(): void {
       input: { title: string; body: string; sourceIds?: string[]; threadId?: string },
     ) => saveNote(db, input),
   )
-  ipcMain.handle(IPC.notes, () => listNotes(db))
+  ipcMain.handle(IPC.notes, (_event, sourceId?: string) => listNotes(db, undefined, sourceId))
   ipcMain.handle(
     IPC.updateNote,
-    (_event, id: string, input: { title?: string; body?: string }) => updateNote(db, id, input),
+    (_event, id: string, input: { title?: string; body?: string; addSource?: string }) => updateNote(db, id, input),
   )
   ipcMain.handle(IPC.deleteNote, (_event, id: string) => deleteNote(db, id))
   ipcMain.handle(IPC.searchNotes, (_event, query: string) => searchNotes(db, query))
@@ -744,7 +766,7 @@ export function registerMainIpc(): void {
   ipcMain.handle(IPC.thesisDiscover, async () => {
     const context = modelContext()
     if (context.demoMode || !hasUsableConnection(context.runtime)) {
-      return { created: 0, message: '发现命题需要可用的模型连接' }
+      return { created: 0, message: '发现跨篇线索需要可用的模型连接' }
     }
     const created = await discoverTheses(db, {
       runtime: context.runtime,
@@ -1104,6 +1126,14 @@ export function registerMainIpc(): void {
   ipcMain.handle(IPC.saveReport, (_event, id: string, report: ReportDoc) =>
     saveReportEdit(db, id, report),
   )
+
+  ipcMain.handle(IPC.shareReport, (_event, id: string) =>
+    publishReportShare(db, id, shareQiniuConfig()),
+  )
+  ipcMain.handle(IPC.shareReportImage, (_event, id: string) =>
+    shareReportLongImage(db, id, shareQiniuConfig(), app.getPath('desktop')),
+  )
+  ipcMain.handle(IPC.testShare, () => testQiniu(shareQiniuConfig()))
 
   ipcMain.handle(IPC.regenerateDigest, async (_event, id: string) => {
     const context = modelContext()

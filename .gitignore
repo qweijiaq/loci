@@ -12,5 +12,6 @@ shots/
 .tmp/
 .preview/
 backups/
+plan/
 *.traineddata
 *.zip

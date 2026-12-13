@@ -105,9 +105,14 @@ export function WriteView({
   const [draft, setDraft] = useState<Draft | null>(
     () => restored?.draft ?? (preview ? PREVIEW_DRAFT : null),
   )
+  const [focused, setFocused] = useState(false)
   const [editingDraft, setEditingDraft] = useState(false)
   const [audit, setAudit] = useState<ArticleAudit | null>(null)
   const [busy, setBusy] = useState<'outline' | 'draft' | 'audit' | null>(null)
+  const [noteBusy, setNoteBusy] = useState(false)
+  const [noteSaved, setNoteSaved] = useState(false)
+  const [confirmDeleteSection, setConfirmDeleteSection] = useState<number | null>(null)
+  const [confirmDiscard, setConfirmDiscard] = useState(false)
   const [error, setError] = useState('')
   const [notice, setNotice] = useState(restored ? '已恢复上次未完成的草稿' : '')
   const [drawer, setDrawer] = useState<ClaimEvidence | null>(null)
@@ -168,6 +173,7 @@ export function WriteView({
     setNotice('')
     setEditingDraft(false)
     setDraft(null)
+    setNoteSaved(false)
     setAudit(null)
     setTransitions([])
     setHeadings([])
@@ -182,13 +188,6 @@ export function WriteView({
     }
   }, [sourceIds, topic, template])
 
-  useEffect(() => {
-    if (preview || autoStarted.current) return
-    autoStarted.current = true
-    void generateOutline()
-    // 只在进入页面时自动生成一次
-  }, [generateOutline, preview])
-
   const generateDraft = useCallback(async () => {
     if (!outline) return
     setBusy('draft')
@@ -199,6 +198,7 @@ export function WriteView({
     try {
       const next = await window.kg.draftArticle(sourceIds, outline)
       setDraft(next)
+      setNoteSaved(false)
       setTransitions([])
       setHeadings([])
       setNotice('正文已生成，可以审稿或保存为笔记')
@@ -237,6 +237,7 @@ export function WriteView({
         ? draft.claims
         : [...draft.claims, claim],
     })
+    setNoteSaved(false)
     setAudit(null)
     setTransitions([])
     setHeadings([])
@@ -245,6 +246,7 @@ export function WriteView({
 
   function editDraftMarkdown(value: string) {
     setDraft((current) => (current ? { ...current, markdown: value } : current))
+    setNoteSaved(false)
     setAudit(null)
     setTransitions([])
     setHeadings([])
@@ -287,6 +289,7 @@ export function WriteView({
       ...draft,
       markdown: insertAfterSection(draft.markdown, suggestion.afterSection, suggestion.text),
     })
+    setNoteSaved(false)
     setTransitions((current) => current.filter((item) => item !== suggestion))
     setAudit(null)
     setNotice('已插入过渡句')
@@ -316,6 +319,7 @@ export function WriteView({
       return
     }
     setDraft({ ...draft, markdown })
+    setNoteSaved(false)
     setHeadings((current) => current.filter((item) => item !== suggestion))
     setAudit(null)
     setTransitions([])
@@ -342,6 +346,7 @@ export function WriteView({
       const merged = new Map(draft.claims.map((claim) => [claim.claimId, claim]))
       for (const claim of next.claims) merged.set(claim.claimId, claim)
       setDraft({ markdown: updated, claims: [...merged.values()] })
+      setNoteSaved(false)
       setAudit(null)
       setTransitions([])
       setHeadings([])
@@ -378,6 +383,7 @@ export function WriteView({
       const merged = new Map(draft.claims.map((claim) => [claim.claimId, claim]))
       for (const claim of next.claims) merged.set(claim.claimId, claim)
       setDraft({ markdown: rebuildDraft(updated), claims: [...merged.values()] })
+      setNoteSaved(false)
       setAudit(null)
       setTransitions([])
       setHeadings([])
@@ -390,7 +396,8 @@ export function WriteView({
   }
 
   async function saveAsNote() {
-    if (!draft || !outline) return
+    if (!draft || !outline || noteBusy || noteSaved) return
+    setNoteBusy(true)
     setError('')
     try {
       await window.kg.saveNote({
@@ -399,8 +406,11 @@ export function WriteView({
         sourceIds,
       })
       setNotice('已保存为笔记')
+      setNoteSaved(true)
     } catch (err) {
       setError(readError(err))
+    } finally {
+      setNoteBusy(false)
     }
   }
 
@@ -424,6 +434,18 @@ export function WriteView({
     } catch {
       setError('复制失败，请手动选择文本')
     }
+  }
+
+  function discardDraft() {
+    localStorage.removeItem(storageKey)
+    setOutline(null)
+    setDraft(null)
+    setAudit(null)
+    setTransitions([])
+    setHeadings([])
+    setNoteSaved(false)
+    setConfirmDiscard(false)
+    setNotice('已清空草稿，可以重新定主题')
   }
 
   function updateSection(index: number, patch: Partial<OutlineSection>) {
@@ -505,7 +527,7 @@ export function WriteView({
   }
 
   return (
-    <div className="main-inner write-view">
+    <div className="main-inner write-view" data-focused={focused && !!draft}>
       <div className="page-head">
         <div>
           <h1 className="page-title">{brief ? '本周简报' : '写文章'}</h1>
@@ -514,6 +536,23 @@ export function WriteView({
           </div>
         </div>
         <div className="item-head-actions">
+          {(outline || draft) && (
+            confirmDiscard ? (
+              <span className="inline-confirm">
+                <span>清空本地草稿和已生成内容？</span>
+                <button className="btn btn-small btn-danger" onClick={discardDraft}>
+                  确认清空
+                </button>
+                <button className="btn btn-small" onClick={() => setConfirmDiscard(false)}>
+                  取消
+                </button>
+              </span>
+            ) : (
+              <button className="btn btn-small btn-ghost" onClick={() => setConfirmDiscard(true)}>
+                清空草稿
+              </button>
+            )
+          )}
           <button className="btn btn-small btn-ghost" onClick={onBack}>
             {initialTopic ? '返回主题' : '返回'}
           </button>
@@ -615,21 +654,37 @@ export function WriteView({
                     >
                       ↓
                     </button>
-                    <button
-                      className="btn btn-small btn-danger"
-                      onClick={() =>
-                        setOutline((current) =>
-                          current
-                            ? {
-                                ...current,
-                                sections: current.sections.filter((_, i) => i !== sectionIndex),
-                              }
-                            : current,
-                        )
-                      }
-                    >
-                      删除
-                    </button>
+                    {confirmDeleteSection === sectionIndex ? (
+                      <span className="inline-confirm">
+                        <span>删除这一节？</span>
+                        <button
+                          className="btn btn-small btn-danger"
+                          onClick={() => {
+                            setOutline((current) =>
+                              current
+                                ? {
+                                    ...current,
+                                    sections: current.sections.filter((_, i) => i !== sectionIndex),
+                                  }
+                                : current,
+                            )
+                            setConfirmDeleteSection(null)
+                          }}
+                        >
+                          确认删除
+                        </button>
+                        <button className="btn btn-small" onClick={() => setConfirmDeleteSection(null)}>
+                          取消
+                        </button>
+                      </span>
+                    ) : (
+                      <button
+                        className="btn btn-small btn-danger"
+                        onClick={() => setConfirmDeleteSection(sectionIndex)}
+                      >
+                        删除
+                      </button>
+                    )}
                   </div>
 
                   {section.points.map((point: OutlinePoint, pointIndex) => (
@@ -695,6 +750,12 @@ export function WriteView({
           <div className="panel write-draft">
             <div className="write-draft-head">
               <h2>正文</h2>
+              {draft && <>
+                <span className="hint">{draft.markdown.replace(/\s/g, '').length} 字 · {draft.claims.length} 条依据</span>
+                <button className="btn btn-small" aria-pressed={focused} onClick={() => setFocused(!focused)}>
+                  {focused ? '显示大纲' : '专注写作'}
+                </button>
+              </>}
               {(outline || draft) && (
                 <span className="hint write-autosave">草稿自动保存</span>
               )}
@@ -715,39 +776,49 @@ export function WriteView({
                   <button className="btn btn-small" onClick={() => void copyMarkdown()}>
                     复制 Markdown
                   </button>
-                  <button className="btn btn-small" onClick={() => void exportDocument('markdown')}>
-                    Markdown
-                  </button>
-                  <button className="btn btn-small" onClick={() => void exportDocument('docx')}>
-                    Word
-                  </button>
-                  <button className="btn btn-small" onClick={() => void exportDocument('pdf')}>
-                    PDF
-                  </button>
-                  <button className="btn btn-small btn-primary" onClick={() => void saveAsNote()}>
-                    保存为笔记
-                  </button>
+                  <span className="write-export-group">
+                    <span className="write-tool-label">导出</span>
+                    <button className="btn btn-small btn-ghost" onClick={() => void exportDocument('markdown')}>
+                      存为 .md
+                    </button>
+                    <button className="btn btn-small btn-ghost" onClick={() => void exportDocument('docx')}>
+                      Word
+                    </button>
+                    <button className="btn btn-small btn-ghost" onClick={() => void exportDocument('pdf')}>
+                      PDF
+                    </button>
+                  </span>
                   <button
-                    className="btn btn-small"
-                    disabled={suggestingHeadings || busy !== null || editingDraft}
-                    onClick={() => void suggestHeadingsForDraft()}
+                    className="btn btn-small btn-primary"
+                    disabled={noteBusy || noteSaved}
+                    onClick={() => void saveAsNote()}
                   >
-                    {suggestingHeadings ? '生成中…' : '小标题'}
+                    {noteSaved ? '已保存为笔记' : noteBusy ? '保存中…' : '保存为笔记'}
                   </button>
-                  <button
-                    className="btn btn-small"
-                    disabled={suggesting || busy !== null || editingDraft}
-                    onClick={() => void suggestTransitionsForDraft()}
-                  >
-                    {suggesting ? '生成中…' : '过渡句'}
-                  </button>
-                  <button
-                    className="btn btn-small"
-                    disabled={busy !== null || editingDraft}
-                    onClick={() => void runAudit()}
-                  >
-                    {busy === 'audit' ? '审稿中…' : '审稿'}
-                  </button>
+                  <span className="write-ai-group">
+                    <span className="write-tool-label">AI 辅助</span>
+                    <button
+                      className="btn btn-small btn-ghost"
+                      disabled={suggestingHeadings || busy !== null || editingDraft}
+                      onClick={() => void suggestHeadingsForDraft()}
+                    >
+                      {suggestingHeadings ? '生成中…' : '小标题'}
+                    </button>
+                    <button
+                      className="btn btn-small btn-ghost"
+                      disabled={suggesting || busy !== null || editingDraft}
+                      onClick={() => void suggestTransitionsForDraft()}
+                    >
+                      {suggesting ? '生成中…' : '过渡句'}
+                    </button>
+                    <button
+                      className="btn btn-small btn-ghost"
+                      disabled={busy !== null || editingDraft}
+                      onClick={() => void runAudit()}
+                    >
+                      {busy === 'audit' ? '审稿中…' : '审稿'}
+                    </button>
+                  </span>
                 </div>
               )}
             </div>
@@ -818,6 +889,13 @@ export function WriteView({
                     </button>
                   ))}
                 </span>
+                <button
+                  className="btn btn-small btn-ghost"
+                  onClick={() => setSelectedDraft('')}
+                  aria-label="取消选中"
+                >
+                  ×
+                </button>
               </div>
             )}
 

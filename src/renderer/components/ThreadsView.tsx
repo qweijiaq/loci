@@ -9,7 +9,7 @@ import type {
 import { TextArea } from './controls.js'
 import { MarkdownAnswer } from './Markdown.js'
 import { EvidenceDrawer } from './ui.js'
-import { readError, relativeTime } from '../lib.js'
+import { fullDateTime, readError, relativeTime } from '../lib.js'
 import { InlineText } from './Markdown.js'
 
 const FOLLOW_UPS = ['这个结论有原文依据吗？', '有哪些相反的说法？', '还缺什么资料？']
@@ -92,7 +92,7 @@ export function ThreadsView({
   async function removeThread(id: string) {
     try {
       const ok = await window.kg.deleteThread(id)
-      if (!ok) throw new Error('这条问答已经不在了')
+      if (!ok) throw new Error('这条研究记录已经不在了')
       setThreads((current) => current.filter((thread) => thread.id !== id))
       setSelectedId(null)
       setConfirmDelete(false)
@@ -117,8 +117,11 @@ export function ThreadsView({
       <div className="main-inner threads-view thread-detail">
         <div className="thread-detail-head">
           <div>
-            <div className="thread-detail-title">{detail?.thread.title ?? '问答历史'}</div>
-            <div className="thread-detail-meta">
+            <div className="thread-detail-title">{detail?.thread.title ?? '研究记录'}</div>
+            <div
+              className="thread-detail-meta"
+              data-tip={detail ? fullDateTime(detail.thread.updatedAt) : undefined}
+            >
               {detail
                 ? `${relativeTime(detail.thread.updatedAt)} · ${detail.messages.length} 条消息`
                 : ''}
@@ -127,7 +130,7 @@ export function ThreadsView({
           <div className="thread-detail-actions">
             {confirmDelete ? (
               <span className="inline-confirm">
-                <span>删除这条问答？</span>
+                <span>删除这条研究记录？</span>
                 <button
                   className="btn btn-small btn-danger"
                   onClick={() => void removeThread(selectedId)}
@@ -156,10 +159,10 @@ export function ThreadsView({
         </div>
 
         {error && <div className="error">{error}</div>}
-        {loading && !detail && <div className="panel item-loading">正在打开这条问答…</div>}
+        {loading && !detail && <div className="panel item-loading">正在打开这条研究记录…</div>}
         {!loading && !detail && !error && (
           <div className="panel item-status-panel">
-            <div className="item-status-title">没有找到这条问答</div>
+            <div className="item-status-title">没有找到这条研究记录</div>
             <div className="item-status-sub">它可能已经被清理，回到历史列表看看其他内容。</div>
           </div>
         )}
@@ -211,7 +214,7 @@ export function ThreadsView({
                 className="answer-followup-input"
                 value={followUp}
                 onChange={setFollowUp}
-                placeholder="接着这次问答继续问…"
+                placeholder="接着这次研究继续问…"
                 minHeight={72}
                 onKeyDown={(event) => {
                   if (event.key === 'Enter' && (event.metaKey || event.ctrlKey)) {
@@ -264,7 +267,7 @@ export function ThreadsView({
           <span className="hint">{loading ? '正在读取…' : `共 ${threads.length} 条`}</span>
           {onBack && (
             <button className="btn btn-small btn-ghost" onClick={onBack}>
-              返回今天
+              返回
             </button>
           )}
         </div>
@@ -274,7 +277,7 @@ export function ThreadsView({
 
       {!loading && threads.length === 0 && !error && (
         <div className="panel inbox-empty">
-          <div className="inbox-empty-title">还没有问答历史。</div>
+          <div className="inbox-empty-title">还没有研究记录。</div>
           <div className="inbox-empty-sub">在「今天」或资料页问一个问题，这里会自动留下记录。</div>
         </div>
       )}
@@ -292,7 +295,9 @@ export function ThreadsView({
                 <span className="thread-row-title">{thread.title}</span>
                 <span className="thread-row-meta">{thread.messageCount} 条消息</span>
               </span>
-              <span className="thread-row-time">{relativeTime(thread.updatedAt)}</span>
+              <span className="thread-row-time" data-tip={fullDateTime(thread.updatedAt)}>
+                {relativeTime(thread.updatedAt)}
+              </span>
             </button>
           ))}
         </div>

@@ -1,10 +1,21 @@
+import { Preview } from './Preview.js'
+import { Skeleton } from '../workspace.js'
+import { Icon } from './Icon.js'
 import { useEffect, useRef, useState, type ReactNode } from 'react'
 
 import type { AskScope, InboxItem, SourceKind, SourceStatus } from '../../shared/models.js'
 import type { IngestInput, IngestJobState } from '../../shared/protocol.js'
 import { Select, TextArea, TextField } from './controls.js'
 import { Progress } from './ui.js'
-import { Highlight, KIND_LABELS, STATUS_LABELS, readError, relativeTime } from '../lib.js'
+import {
+  Highlight,
+  KIND_LABELS,
+  STATUS_LABELS,
+  fullDateTime,
+  middleEllipsis,
+  readError,
+  relativeTime,
+} from '../lib.js'
 
 const STATUS_OPTIONS: Array<{ value: string; label: string }> = [
   { value: 'all', label: '全部' },
@@ -17,29 +28,64 @@ const STATUS_OPTIONS: Array<{ value: string; label: string }> = [
 
 
 type StatusFilter = 'all' | SourceStatus
+const defaults = { kind: '', opened: '', days: '', origin: '' }
+const session = {
+  query: '', filters: defaults, status: 'all' as StatusFilter, selected: new Set<string>(),
+  draft: '', pages: 1, expanded: false,
+}
+const pageSize = 100
 
 export function InboxView({
+  capture, onCaptured, onRemoved,
   onOpenItem,
   onOpenSettings,
   onAsk,
   onAskCompare,
   onAskWrite,
+  onChanged,
   refreshKey,
+  totalSources,
   modeSwitch,
 }: {
+  capture: number
+  onCaptured: () => void
+  onRemoved: (ids: string[]) => void
   onOpenItem: (id: string, passageId?: string) => void
   onOpenSettings: () => void
   onAsk: (question: string, scope?: AskScope) => void
   onAskCompare: (ids: string[]) => void
   onAskWrite: (ids: string[]) => void
+  onChanged?: () => void
   refreshKey: number
+  totalSources?: number
   modeSwitch?: ReactNode
 }) {
-  const [draft, setDraft] = useState('')
-  const [query, setQuery] = useState('')
-  const [status, setStatus] = useState<StatusFilter>('all')
+  const [draft, setDraft] = useState(session.draft)
+  const [query, setQuery] = useState(session.query)
+  const [status, setStatus] = useState<StatusFilter>(session.status)
   const [items, setItems] = useState<InboxItem[]>([])
-  const [selected, setSelected] = useState<Set<string>>(new Set())
+  const [selected, setSelected] = useState(session.selected)
+  const [filters, setFilters] = useState(session.filters)
+  const filtered = status !== 'all' || Object.values(filters).some(Boolean)
+  const [showFilters, setShowFilters] = useState(filtered)
+  const [layout, setLayout] = useState(() => localStorage.getItem('kg.layout') || '舒适')
+  const [preview, setPreview] = useState<InboxItem>()
+  const [expanded, setExpanded] = useState(session.expanded || !!capture || totalSources === 0)
+  const [pages, setPages] = useState(session.pages)
+  const [loading, setLoading] = useState(true)
+  const [more, setMore] = useState(false)
+  const composer = useRef<HTMLDivElement>(null)
+  function compose() {
+    setExpanded(true)
+    requestAnimationFrame(() => composer.current?.querySelector('textarea')?.focus())
+  }
+  useEffect(() => {
+    if (capture) { compose(); onCaptured() }
+  }, [capture, onCaptured])
+  useEffect(() => {
+    Object.assign(session, { filters, status, query, selected, draft, expanded, pages })
+    localStorage.setItem('kg.layout', layout)
+  }, [filters, status, query, selected, draft, expanded, pages, layout])
   const [confirmDeleteSelected, setConfirmDeleteSelected] = useState(false)
   const [deletingSelected, setDeletingSelected] = useState(false)
   const [jobState, setJobState] = useState<IngestJobState | null>(null)
@@ -53,34 +99,53 @@ export function InboxView({
 
   const isUrl = /^https?:\/\/\S+$/i.test(draft.trim())
   const visibleItems = items
+  const requestKey = JSON.stringify([query, filters, status, refreshKey, loadTick])
+  const previous = useRef({ key: '', pages: 0 })
 
   useEffect(() => {
     let cancelled = false
     const trimmed = query.trim()
-    const timer = setTimeout(
-      () => {
-        void (async () => {
-          try {
-            const fetched = trimmed
-              ? await window.kg.searchInbox(trimmed)
-              : await window.kg.inbox({
-                  status: status === 'all' ? undefined : status,
-                })
+    const append = requestKey === previous.current.key && pages === previous.current.pages + 1
+    setLoading(true)
+    setConfirmDeleteSelected(false)
+    const timer = setTimeout(async () => {
+      try {
+        const origin = filters.origin.trim().toLowerCase()
+        const since = filters.days ? Date.now() - Number(filters.days) * 86400000 : 0
+        const found: InboxItem[] = []
+        if (trimmed) {
+          const matches = await window.kg.searchInbox(trimmed)
+          found.push(...matches.filter(item =>
+            (status === 'all' || status === item.status) &&
+            (!filters.kind || item.kind === filters.kind) &&
+            (!filters.opened || item.unread === (filters.opened === 'no')) &&
+            item.fetchedAt >= since && (item.uri + ' ' + (item.author || '')).toLowerCase().includes(origin)))
+          if (!cancelled) setMore(false)
+        } else {
+          for (let i = append ? pages - 1 : 0; i < pages; i++) {
+            const batch = await window.kg.inbox({
+              status: status === 'all' ? undefined : status, kind: filters.kind, since, origin,
+              opened: filters.opened === 'yes' || filters.opened === 'no' ? filters.opened : undefined,
+              limit: pageSize + 1, offset: i * pageSize,
+            })
             if (cancelled) return
-            setItems(status === 'all' ? fetched : fetched.filter((item) => item.status === status))
-            setError('')
-          } catch (err) {
-            if (!cancelled) setError(readError(err))
+            found.push(...batch.slice(0, pageSize))
+            setMore(batch.length > pageSize)
+            if (batch.length <= pageSize) break
           }
-        })()
-      },
-      trimmed ? 300 : 0,
-    )
-    return () => {
-      cancelled = true
-      clearTimeout(timer)
-    }
-  }, [query, status, refreshKey, loadTick])
+        }
+        if (cancelled) return
+        previous.current = { key: requestKey, pages }
+        setItems(old => append ? [...new Map([...old, ...found].map(i => [i.id, i])).values()] : found)
+        setError('')
+      } catch (err) {
+        if (!cancelled) setError(readError(err))
+      } finally {
+        if (!cancelled) setLoading(false)
+      }
+    }, trimmed || filters.origin ? 180 : 0)
+    return () => { cancelled = true; clearTimeout(timer) }
+  }, [requestKey, query, status, filters, pages])
 
   useEffect(() => {
     const off = window.kg.onJobs((state) => {
@@ -102,12 +167,13 @@ export function InboxView({
   }, [])
 
   useEffect(() => {
+    if (loading) return
     setSelected((current) => {
       const ids = new Set(items.map((item) => item.id))
       const next = new Set([...current].filter((id) => ids.has(id)))
       return next.size === current.size ? current : next
     })
-  }, [items])
+  }, [items, loading])
 
   async function runIngest(input: IngestInput, message: string): Promise<boolean> {
     setError('')
@@ -116,6 +182,7 @@ export function InboxView({
     try {
       await window.kg.ingest(input)
       setNotice(message)
+      setExpanded(false)
       return true
     } catch (err) {
       setError(readError(err))
@@ -214,10 +281,19 @@ export function InboxView({
     setDeletingSelected(true)
     setError('')
     try {
-      for (const id of selected) await window.kg.deleteResource(id)
+      const removed: string[] = []
+      try {
+        for (const {id} of visibleItems.filter(i => selected.has(i.id))) {
+          if (!(await window.kg.deleteResource(id)).ok) throw new Error('无法移走该资料')
+          removed.push(id)
+        }
+      } finally {
+        if (removed.length) onRemoved(removed)
+        setLoadTick(v => v + 1)
+      }
       setSelected(new Set())
       setConfirmDeleteSelected(false)
-      setLoadTick((value) => value + 1)
+      onChanged?.()
     } catch (err) {
       setError(readError(err))
     } finally {
@@ -241,28 +317,34 @@ export function InboxView({
   const selectedCount = visibleItems.filter((item) => selected.has(item.id)).length
   const emptyMessage = query.trim()
     ? `没有找到和「${query.trim()}」相关的内容。`
-    : status === 'all'
-      ? '收件箱还是空的。粘贴链接、拖入文件，或直接写点什么。'
+    : !filtered
+      ? '资料库还是空的。粘贴链接、拖入文件，或直接写点什么。'
       : '这个状态下还没有内容。'
 
   return (
-    <div className="main-inner">
+    <div className="main-inner library-desk">
+      {preview && <Preview item={preview} close={() => setPreview(undefined)} open={onOpenItem} />}
       <div className="page-head">
         <div>
           <h1 className="page-title">资料</h1>
-          <div className="page-sub">存下来的都在这里。先读哪篇，由你决定。</div>
+          <div className="page-sub">收藏的文章、文件与摘录</div>
         </div>
         <div className="head-actions">
           {modeSwitch}
+          <button className="btn btn-small btn-primary" aria-expanded={expanded}
+            onClick={() => expanded ? setExpanded(false) : compose()}>{expanded ? '收起输入' : '添加资料'}</button>
           <span className="hint">
-            {query.trim()
+            {query.trim() || filtered
               ? `${visibleItems.length} 条命中`
-              : `共 ${visibleItems.length} 条`}
+              : status === 'all'
+                ? `共 ${totalSources ?? visibleItems.length} 条`
+                : `已显示 ${visibleItems.length} 条`}
           </span>
         </div>
       </div>
 
       <div
+        ref={composer} hidden={!expanded}
         className={dragging ? 'panel inbox-composer drag' : 'panel inbox-composer'}
         onDragEnter={(event) => {
           event.preventDefault()
@@ -278,9 +360,9 @@ export function InboxView({
         onDrop={onDrop}
       >
         <div>
-          <div className="inbox-composer-title">存点东西</div>
+          <div className="inbox-composer-title">添加资料</div>
           <div className="inbox-composer-sub">
-            粘贴链接、拖入文件，或者写一段文字。存下来，之后慢慢读。
+            支持拖入文件或文件夹
           </div>
         </div>
 
@@ -288,7 +370,7 @@ export function InboxView({
           className="inbox-input"
           value={draft}
           onChange={setDraft}
-          placeholder="https://… · 或者把文章、笔记、会议记录贴在这里"
+          placeholder="粘贴链接，或在这里写下正文…"
           minHeight={64}
           onKeyDown={(event) => {
             if (event.key === 'Enter' && (event.metaKey || event.ctrlKey)) {
@@ -307,30 +389,32 @@ export function InboxView({
             disabled={!draft.trim() || ingesting}
             onClick={() => void saveDraft()}
           >
-            {ingesting ? '存入中…' : '存下'}
+            {ingesting ? '存入中…' : isUrl ? '抓取并存下' : '存下'}
           </button>
-          <button className="btn btn-small btn-ghost" disabled={!draft.trim()} onClick={askDraft}>
-            用这段提问
-          </button>
+          {!isUrl && (
+            <button className="btn btn-small btn-ghost" disabled={!draft.trim()} onClick={askDraft}>
+              用这段提问
+            </button>
+          )}
           <span className="inbox-divider" />
           <button className="btn btn-small btn-ghost" onClick={() => void pickFiles()}>
-            选择文件
+            <Icon name="file" />选择文件
           </button>
           <button className="btn btn-small btn-ghost" onClick={() => void pickFolder()}>
-            选择文件夹
+            <Icon name="folder" />选择文件夹
           </button>
           <button className="btn btn-small btn-ghost" onClick={() => void pasteClipboard()}>
-            从剪贴板
+            <Icon name="paste" />从剪贴板
           </button>
           <span className="hint inbox-shortcut">
             {isUrl ? '回车存入链接' : '⌘ + Enter 存入'}
           </span>
         </div>
 
-        {notice && <div className="inbox-notice">{notice}</div>}
-        {error && <div className="error">{error}</div>}
-        {jobState?.progress && <Progress event={jobState.progress} />}
       </div>
+      {notice && <div role="status" className="inbox-notice">{notice}</div>}
+      {error && <div className="error">{error}</div>}
+      {jobState?.progress && <Progress event={jobState.progress} />}
 
       <JobPanel state={jobState} />
 
@@ -338,32 +422,52 @@ export function InboxView({
         <TextField
           className="inbox-search"
           value={query}
-          onChange={setQuery}
+          onChange={v => { setQuery(v); setPages(1) }}
           placeholder="搜索标题、正文里的关键词…"
         />
-        <Select
-          className="inbox-filter"
-          value={status}
-          options={STATUS_OPTIONS}
-          onChange={(value) => setStatus(value as StatusFilter)}
-        />
+        <button className="btn btn-small" aria-expanded={showFilters} onClick={() => setShowFilters(v => !v)}>
+          <Icon name="settings" />筛选{filtered ? ' · 已应用' : ''}
+        </button>
+        <div role="group" aria-label="资料布局" className="segmented">
+          {['紧凑', '舒适', '卡片'].map(name => <button key={name} aria-pressed={layout === name}
+            className={layout === name ? 'active' : ''} onClick={() => setLayout(name)}>{name}</button>)}
+        </div>
       </div>
+      {showFilters && <div className="filter-grid">
+        <Select placeholder="处理状态" value={status} options={STATUS_OPTIONS}
+          onChange={v => { setPages(1); setStatus(v as StatusFilter) }} />
+        <Select placeholder="资料类型" value={filters.kind}
+          options={[{value:'',label:'所有类型'}, ...Object.entries(KIND_LABELS).map(([value,label]) => ({value,label}))]}
+          onChange={kind => { setPages(1); setFilters({...filters,kind}) }} />
+        <Select placeholder="阅读状态" value={filters.opened}
+          options={[{value:'',label:'阅读状态'}, {value:'no',label:'未打开'}, {value:'yes',label:'已打开'}]}
+          onChange={opened => { setPages(1); setFilters({...filters,opened}) }} />
+        <Select placeholder="收藏时间" value={filters.days}
+          options={[{value:'',label:'全部时间'}, ...['1','7','30','90'].map(value => ({value,label:'近 '+value+' 天'}))]}
+          onChange={days => { setPages(1); setFilters({...filters,days}) }} />
+        <TextField placeholder="网站、路径或作者" value={filters.origin}
+          onChange={origin => { setPages(1); setFilters({...filters,origin}) }} />
+        <button className="btn btn-small btn-ghost" disabled={!filtered} onClick={() => {
+          setPages(1); setStatus('all'); setFilters(defaults)
+        }}>清除</button>
+      </div>}
 
-      {visibleItems.length === 0 ? (
+      {loading && !items.length ? <Skeleton /> : visibleItems.length === 0 ? (
         <div className="panel inbox-empty">
           <div className="inbox-empty-title">{emptyMessage}</div>
-          {!query.trim() && status === 'all' && (
+          {!query.trim() && !filtered && (
             <>
               <div className="inbox-empty-sub">链接、PDF、视频、截图都可以，一次拖很多个也行。</div>
               <button className="btn btn-small" onClick={onOpenSettings}>
-                配置模型与采集
+                连接 AI 模型与快捷存入
               </button>
             </>
           )}
         </div>
       ) : (
-        <div className="inbox-list">
-          {visibleItems.map((item) => {
+        <>
+          <div className="inbox-list" data-layout={layout} aria-busy={loading}>
+            {visibleItems.map((item) => {
             const digestLine =
               (query.trim() ? item.snippet : '') ||
               (item.digest?.tldr ? firstSentence(item.digest.tldr) : '') ||
@@ -386,7 +490,11 @@ export function InboxView({
                 tabIndex={0}
                 onClick={() => onOpenItem(item.id, item.matchPassageId)}
                 onKeyDown={(event) => {
-                  if (event.key === 'Enter' || event.key === ' ') {
+                  if (event.target !== event.currentTarget) return
+                  if (event.key === ' ') {
+                    event.preventDefault()
+                    setPreview(item)
+                  } else if (event.key === 'Enter') {
                     event.preventDefault()
                     onOpenItem(item.id, item.matchPassageId)
                   }
@@ -403,25 +511,27 @@ export function InboxView({
                     toggleSelected(item.id)
                   }}
                 >
-                  ✓
+                  <Icon name="check" size={14} />
                 </button>
 
                 <div className="inbox-row-body">
                   <div className="inbox-row-top">
                     <span className="inbox-kind">{KIND_LABELS[item.kind] ?? item.kind}</span>
                     <span className="inbox-row-title">
-                      <span title={item.titleZh ? item.title ?? undefined : undefined}>
+                      <span data-tip={item.titleZh ? item.title ?? undefined : !item.title ? item.uri : undefined}>
                         <Highlight text={displayTitle(item)} query={query} />
                       </span>
                     </span>
                     {query.trim() && item.matchKind === 'semantic' && (
                       <span className="match-badge">语义</span>
                     )}
-                    {item.unread && <span className="inbox-unread" title="未读" />}
+                    {item.unread && <span className="inbox-unread" data-tip="未读" />}
                     <span className={`inbox-status status-${item.status}`}>
                       {STATUS_LABELS[item.status]}
                     </span>
-                    <span className="inbox-time">{relativeTime(item.fetchedAt)}</span>
+                    <span className="inbox-time" data-tip={fullDateTime(item.fetchedAt)}>
+                      {relativeTime(item.fetchedAt)}
+                    </span>
                   </div>
                   {digestLine && (
                     <div className="inbox-row-digest">
@@ -436,6 +546,10 @@ export function InboxView({
                   )}
                 </div>
 
+                <button className="btn btn-small btn-ghost peek-button" onClick={e => {
+                  e.stopPropagation()
+                  setPreview(item)
+                }}>预览</button>
                 {item.status === 'failed' && (
                   <button
                     className="btn btn-small inbox-row-retry"
@@ -450,14 +564,26 @@ export function InboxView({
               </div>
             )
           })}
-        </div>
+          </div>
+          {more && !query.trim() && (
+            <div className="inbox-load-more">
+              <button className="btn btn-small" disabled={loading} onClick={() => setPages(value => value + 1)}>
+                加载更多（已显示 {items.length} 条）
+              </button>
+            </div>
+          )}
+        </>
       )}
 
-      {selectedCount >= 2 && (
+      {selectedCount >= 1 && (
         <div className="compare-bar">
           <span className="compare-count">已选 {selectedCount} 条</span>
+          {!confirmDeleteSelected && <button className="btn btn-small btn-ghost" disabled={selectedCount === items.length}
+            onClick={() => setSelected(new Set(items.map(i => i.id)))}>全选当前列表</button>}
           <button
             className="btn btn-small"
+            disabled={selectedCount < 2}
+            data-tip={selectedCount < 2 ? '至少选 2 篇才能写成文章' : undefined}
             onClick={() => {
               const ids = visibleItems.filter((item) => selected.has(item.id)).map((item) => item.id)
               if (ids.length >= 2) onAskWrite(ids)
@@ -467,6 +593,8 @@ export function InboxView({
           </button>
           <button
             className="btn btn-small btn-primary"
+            disabled={selectedCount < 2}
+            data-tip={selectedCount < 2 ? '至少选 2 篇才能对比' : undefined}
             onClick={() => void compareSelected()}
           >
             对比
@@ -508,29 +636,65 @@ export function InboxView({
         </div>
       )}
 
-      <TrashSection onRestore={() => setLoadTick((value) => value + 1)} />
+      <TrashSection
+        refreshKey={loadTick + refreshKey}
+        onRestore={() => {
+          setLoadTick((value) => value + 1)
+          onChanged?.()
+        }}
+      />
     </div>
   )
 }
 
-function TrashSection({ onRestore }: { onRestore: () => void }) {
+function TrashSection({ refreshKey, onRestore }: { refreshKey: number; onRestore: () => void }) {
   const [items, setItems] = useState<
     Array<{ id: string; title: string | null; removedAt: number }>
   >([])
   const [open, setOpen] = useState(false)
   const [busy, setBusy] = useState(false)
+  const [confirmPurgeId, setConfirmPurgeId] = useState<string | null>(null)
+  const [error, setError] = useState('')
 
   useEffect(() => {
     void window.kg
       .deletedList()
       .then(setItems)
       .catch(() => {})
-  }, [])
+  }, [refreshKey])
 
   if (items.length === 0) return null
 
   async function refresh() {
     setItems(await window.kg.deletedList())
+  }
+
+  async function restore(id: string) {
+    setBusy(true)
+    setError('')
+    try {
+      await window.kg.restoreDeleted(id)
+      await refresh()
+      onRestore()
+    } catch (err) {
+      setError(readError(err))
+    } finally {
+      setBusy(false)
+    }
+  }
+
+  async function purge(id: string) {
+    setBusy(true)
+    setError('')
+    try {
+      await window.kg.purgeDeleted(id)
+      await refresh()
+      setConfirmPurgeId(null)
+    } catch (err) {
+      setError(readError(err))
+    } finally {
+      setBusy(false)
+    }
   }
 
   return (
@@ -541,36 +705,40 @@ function TrashSection({ onRestore }: { onRestore: () => void }) {
       </button>
       {open && (
         <div className="trash-list">
+          {error && <div className="error">{error}</div>}
           {items.map((item) => (
             <div className="trash-row" key={item.id}>
               <span className="trash-title">{item.title ?? '未命名'}</span>
               <button
                 className="btn btn-small"
                 disabled={busy}
-                onClick={() => {
-                  setBusy(true)
-                  void window.kg.restoreDeleted(item.id).then(async () => {
-                    await refresh()
-                    onRestore()
-                    setBusy(false)
-                  })
-                }}
+                onClick={() => void restore(item.id)}
               >
                 拿回来
               </button>
-              <button
-                className="btn btn-small btn-ghost"
-                disabled={busy}
-                onClick={() => {
-                  setBusy(true)
-                  void window.kg.purgeDeleted(item.id).then(async () => {
-                    await refresh()
-                    setBusy(false)
-                  })
-                }}
-              >
-                彻底删除
-              </button>
+              {confirmPurgeId === item.id ? (
+                <span className="inline-confirm">
+                  <span>彻底删除后无法恢复，确定？</span>
+                  <button
+                    className="btn btn-small btn-danger"
+                    disabled={busy}
+                    onClick={() => void purge(item.id)}
+                  >
+                    确认彻底删除
+                  </button>
+                  <button className="btn btn-small" onClick={() => setConfirmPurgeId(null)}>
+                    取消
+                  </button>
+                </span>
+              ) : (
+                <button
+                  className="btn btn-small btn-ghost"
+                  disabled={busy}
+                  onClick={() => setConfirmPurgeId(item.id)}
+                >
+                  彻底删除
+                </button>
+              )}
             </div>
           ))}
         </div>
@@ -580,9 +748,33 @@ function TrashSection({ onRestore }: { onRestore: () => void }) {
 }
 
 function JobPanel({ state }: { state: IngestJobState | null }) {
+  const [collapsed, setCollapsed] = useState(false)
+  const lastRunningId = useRef<string | undefined>(undefined)
+
+  useEffect(() => {
+    // 有新任务开始跑时自动展开，避免用户收起后错过进度
+    const runningId = state?.running?.id
+    if (runningId && runningId !== lastRunningId.current) setCollapsed(false)
+    lastRunningId.current = runningId
+  }, [state?.running?.id])
+
   if (!state) return null
   const hasJobs = state.running || state.pending.length > 0 || state.finished.length > 0
   if (!hasJobs) return null
+  const idle = !state.running && state.pending.length === 0
+
+  if (collapsed) {
+    return (
+      <div className="panel job-panel">
+        <div className="job-head">
+          <h3>后台任务</h3>
+          <button className="btn btn-small btn-ghost" onClick={() => setCollapsed(false)}>
+            展开
+          </button>
+        </div>
+      </div>
+    )
+  }
 
   return (
     <div className="panel job-panel">
@@ -592,6 +784,11 @@ function JobPanel({ state }: { state: IngestJobState | null }) {
           {state.running ? '处理中，可以继续存' : '空闲'}
           {state.pending.length > 0 ? ` · ${state.pending.length} 个排队` : ''}
         </span>
+        {idle && (
+          <button className="btn btn-small btn-ghost" onClick={() => setCollapsed(true)}>
+            收起
+          </button>
+        )}
       </div>
 
       {state.running && (
@@ -617,6 +814,12 @@ function JobPanel({ state }: { state: IngestJobState | null }) {
           <span className={job.status === 'failed' ? 'job-meta error-text' : 'job-meta'}>
             {job.status === 'failed' ? job.error ?? '失败' : '完成'}
           </span>
+          {job.status === 'failed' && job.quota && (
+            <span className="job-quota hint">
+              {job.quota.message}
+              {job.quota.suggestion ? ` · ${job.quota.suggestion}` : ''}
+            </span>
+          )}
         </div>
       ))}
     </div>
@@ -630,7 +833,7 @@ function displayTitle(item: InboxItem): string {
   const title = item.title?.trim()
   if (title) return title
   if (item.kind === 'text') return '未命名的文字'
-  return item.uri
+  return middleEllipsis(item.uri, 56)
 }
 
 function firstSentence(text: string): string {

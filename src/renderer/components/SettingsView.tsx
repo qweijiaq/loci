@@ -17,7 +17,7 @@ import {
   type Draft,
   type TestState,
 } from './ConnectionCard.js'
-import { readError } from '../lib.js'
+import { fullDateTime, groupToken, middleEllipsis, readError, relativeTime } from '../lib.js'
 import type {
   ConcurrencySettings,
   ConnectionPublic,
@@ -28,9 +28,10 @@ import type {
 } from '../../shared/protocol.js'
 
 export function SettingsView({
-  onSaved,
+  initialSection, onSaved,
   demoMode,
 }: {
+  initialSection?: string
   onSaved: () => void
   demoMode: boolean
 }) {
@@ -45,6 +46,7 @@ export function SettingsView({
   const [autoLink, setAutoLink] = useState(true)
   const [reportStats, setReportStats] = useState<{ ready: number; withReport: number }>({ ready: 0, withReport: 0 })
   const [backfillBusy, setBackfillBusy] = useState(false)
+  const [backfillNote, setBackfillNote] = useState('')
   const [translation, setTranslation] = useState<TranslationStatus>({
     total: 0,
     translated: 0,
@@ -91,11 +93,23 @@ export function SettingsView({
   const [autoBackupDir, setAutoBackupDir] = useState('')
   const [lastAutoBackupAt, setLastAutoBackupAt] = useState<number | null>(null)
   const [embeddingModel, setEmbeddingModel] = useState<string | null>(null)
+  const [shareAk, setShareAk] = useState('')
+  const [shareSk, setShareSk] = useState('')
+  const [shareConfigured, setShareConfigured] = useState(false)
+  const [shareBucket, setShareBucket] = useState('')
+  const [shareDomain, setShareDomain] = useState('')
+  const [sharePrefix, setSharePrefix] = useState('loci')
+  const [shareTestBusy, setShareTestBusy] = useState(false)
+  const [shareMessage, setShareMessage] = useState('')
+  const [shareOpen, setShareOpen] = useState(false)
   const [tests, setTests] = useState<Record<string, TestState>>({})
   const [draftNew, setDraftNew] = useState<Draft | null>(null)
   const [saving, setSaving] = useState(false)
   const [saveError, setSaveError] = useState('')
   const [connBusy, setConnBusy] = useState(false)
+  const [connTestBanner, setConnTestBanner] = useState<
+    { state: 'testing' | 'ok' | 'fail'; message: string } | null
+  >(null)
   const [savedKey, setSavedKey] = useState<string | null>(null)
   const [dbPath, setDbPath] = useState('')
   const [fts, setFts] = useState(false)
@@ -106,20 +120,23 @@ export function SettingsView({
     backfill: 2,
   })
   const [loadingModels, setLoadingModels] = useState(false)
+  const [section, setSection] = useState(initialSection || '阅读与外观')
   const [advancedOpen, setAdvancedOpen] = useState(false)
+  const [tokenCopied, setTokenCopied] = useState(false)
 
   async function load() {
-    const [health, translationStatus] = await Promise.all([
-      window.kg.health(),
-      window.kg.translationStatus().catch(() => ({
-        total: 0,
-        translated: 0,
-        pending: 0,
-        failed: 0,
-      })),
-    ])
-    setTranslation(translationStatus)
-    setProviders(health.providers)
+    try {
+      const [health, translationStatus] = await Promise.all([
+        window.kg.health(),
+        window.kg.translationStatus().catch(() => ({
+          total: 0,
+          translated: 0,
+          pending: 0,
+          failed: 0,
+        })),
+      ])
+      setTranslation(translationStatus)
+      setProviders(health.providers)
     setSettings(health.settings)
     setFastModel(health.settings.fastModel)
     setStrongModel(health.settings.strongModel)
@@ -145,11 +162,18 @@ export function SettingsView({
     setAutoBackupDir(health.settings.autoBackupDir)
     setLastAutoBackupAt(health.settings.lastAutoBackupAt)
     setEmbeddingModel(health.embeddingModel)
+    setShareConfigured(health.settings.shareQiniuConfigured)
+    setShareBucket(health.settings.shareQiniuBucket)
+    setShareDomain(health.settings.shareQiniuDomain)
+    setSharePrefix(health.settings.shareQiniuPrefix)
     setDbPath(health.dbPath)
     setFts(health.fts)
     setBuildTime(health.buildTime ?? '')
     setConcurrency(health.settings.concurrency)
     void refreshModels(health.settings.connections)
+    } catch (err) {
+      setSaveError(readError(err))
+    }
   }
 
   async function refreshModels(connections: ConnectionPublic[]) {
@@ -373,6 +397,41 @@ export function SettingsView({
     setSearchKeyConfigured(false)
   }
 
+  async function saveShare() {
+    const patch: Parameters<typeof window.kg.saveSettings>[0] = {
+      shareQiniuBucket: shareBucket,
+      shareQiniuDomain: shareDomain,
+      shareQiniuPrefix: sharePrefix,
+    }
+    if (shareAk.trim()) patch.shareQiniuAk = shareAk.trim()
+    if (shareSk.trim()) patch.shareQiniuSk = shareSk.trim()
+    await saveSettings(patch, 'share')
+    setShareAk('')
+    setShareSk('')
+    setShareMessage('七牛配置已保存')
+  }
+
+  async function testShare() {
+    setShareTestBusy(true)
+    setShareMessage('')
+    try {
+      const result = await window.kg.testShare()
+      setShareMessage(result.message)
+    } catch (err) {
+      setShareMessage(readError(err))
+    } finally {
+      setShareTestBusy(false)
+    }
+  }
+
+  async function clearShare() {
+    await saveSettings({ shareQiniuAk: '', shareQiniuSk: '' }, 'share')
+    setShareAk('')
+    setShareSk('')
+    setShareConfigured(false)
+    setShareMessage('已清除七牛 AK / SK')
+  }
+
   const saveChainRef = useRef<Promise<void>>(Promise.resolve())
 
   function saveSettings(
@@ -458,6 +517,10 @@ export function SettingsView({
       const result = await window.kg.restoreLibrary()
       if (result.ok && result.manifest) {
         setBackupNote(`恢复完成：${result.manifest.sources} 篇资料。正在重新加载…`)
+        // 资料库已被整体替换，内存里的查询缓存和视图状态都失效了，直接重载整页
+        onSaved()
+        setTimeout(() => window.location.reload(), 600)
+        return
       }
       setConfirmRestore(false)
     } catch (err) {
@@ -481,6 +544,39 @@ export function SettingsView({
     } finally {
       setConnBusy(false)
     }
+  }
+
+  async function autoTestNewConnection(id: string, name: string) {
+    setConnTestBanner({ state: 'testing', message: `正在测试「${name}」的连通性…` })
+    try {
+      const result = await window.kg.testConnection(id)
+      setConnTestBanner(
+        result.ok
+          ? { state: 'ok', message: `「${name}」连接成功 · ${result.latencyMs}ms` }
+          : { state: 'fail', message: `「${name}」连接失败：${result.message}` },
+      )
+    } catch (err) {
+      setConnTestBanner({ state: 'fail', message: `「${name}」连接失败：${readError(err)}` })
+    }
+  }
+
+  function startNewConnection(provider: string, name: string) {
+    setConnTestBanner(null)
+    const existing = settings?.connections ?? []
+    let candidate = name
+    let suffix = 2
+    while (existing.some((c) => c.name === candidate)) {
+      candidate = `${name}-${suffix}`
+      suffix += 1
+    }
+    setDraftNew({
+      name: candidate,
+      provider,
+      baseUrl: DEFAULT_BASE[provider] ?? '',
+      apiKey: '',
+      models: [],
+      enabled: true,
+    })
   }
 
   const connections = settings?.connections ?? []
@@ -519,25 +615,43 @@ export function SettingsView({
     const connection = connections.find((item) => item.name === name)
     if (!connection) return
     setTests((current) => ({ ...current, [key]: 'testing' }))
-    const result = await window.kg.testConnection(connection.id, undefined, ref)
-    setTests((current) => ({ ...current, [key]: result }))
+    try {
+      const result = await window.kg.testConnection(connection.id, undefined, ref)
+      setTests((current) => ({ ...current, [key]: result }))
+    } catch (err) {
+      setTests((current) => ({
+        ...current,
+        [key]: { ok: false, provider: connection.provider, model: ref, latencyMs: 0, message: readError(err) },
+      }))
+    }
   }
 
   return (
-    <div className="main-inner">
+    <div className="main-inner preferences">
       <div className="page-head">
         <div>
           <h1 className="page-title">设置</h1>
-          <div className="page-sub">翻译、外观、快速存入和模型连接。技术选项都在高级设置里。</div>
+          <div className="page-sub">管理阅读偏好、智能服务和本地资料。</div>
         </div>
-        <button className="btn btn-small btn-ghost" onClick={() => setAdvancedOpen((v) => !v)}>
+        <button className="btn btn-small btn-ghost" aria-expanded={advancedOpen} onClick={() => {
+          if (advancedOpen) setSection('阅读与外观')
+          setAdvancedOpen(v => !v)
+        }}>
           {advancedOpen ? '收起高级设置' : '高级设置'}
         </button>
       </div>
 
+      <div className="settings-layout">
+        <nav aria-label="设置分类" className="settings-index">
+          {['阅读与外观','模型与服务','研究与订阅','导入与导出','资料与存储','隐私与数据','快捷键',
+            '备份与恢复','自动周报', ...(advancedOpen ? ['模型选择','并发','分享与长图'] : []), '关于忆所'].map(label =>
+            <button key={label} aria-current={section === label ? 'page' : undefined}
+              onClick={() => { setSection(label); document.querySelector('.main')?.scrollTo(0, 0) }}>{label}</button>)}
+        </nav>
+        <div className="settings-pages">
       {saveError && <div className="error settings-save-error">{saveError}</div>}
 
-      <div className="panel settings-block">
+      <div className="panel settings-block" hidden={section !== '阅读与外观'}>
         <h3>阅读与外观</h3>
         <p>日常只改这几项就够了。</p>
         {advancedOpen && (
@@ -597,6 +711,16 @@ export function SettingsView({
             aria-label="toggle auto translate"
           />
         </div>
+        <div className="discovery-search-actions" style={{ marginTop: 'var(--space-2)' }}>
+          <button
+            className="btn btn-small"
+            disabled={translationBusy || translation.pending === 0}
+            onClick={() => void translateNow()}
+          >
+            {translationBusy ? '翻译中…' : '立即补翻译'}
+          </button>
+          {translationNote && <span className="hint">{translationNote}</span>}
+        </div>
         <div className="toggle">
           <div>
             <div className="setting-label">找相反说法</div>
@@ -616,16 +740,6 @@ export function SettingsView({
             aria-label="toggle auto link"
           />
         </div>
-        <div className="discovery-search-actions" style={{ marginTop: 'var(--space-2)' }}>
-          <button
-            className="btn btn-small"
-            disabled={translationBusy || translation.pending === 0}
-            onClick={() => void translateNow()}
-          >
-            {translationBusy ? '翻译中…' : '立即补翻译'}
-          </button>
-          {translationNote && <span className="hint">{translationNote}</span>}
-        </div>
 
         <div className="toggle">
           <div>
@@ -635,7 +749,7 @@ export function SettingsView({
           <div className="segmented">
             {(['system', 'light', 'dark'] as const).map((mode) => (
               <button
-                key={mode}
+                key={mode} aria-pressed={(settings?.theme ?? 'system') === mode}
                 className={(settings?.theme ?? 'system') === mode ? 'active' : ''}
                 onClick={() => void saveSettings({ theme: mode })}
               >
@@ -648,7 +762,7 @@ export function SettingsView({
         <div className="toggle">
           <div>
             <div className="setting-label">快速存入</div>
-            <div className="hint">复制网页链接后按快捷键，直接进收件箱</div>
+            <div className="hint">复制网页链接后按快捷键，直接存进资料库</div>
           </div>
           <span className="hint mono">⌘⇧K</span>
         </div>
@@ -661,7 +775,7 @@ export function SettingsView({
                 <div className="hint">
                   {embeddingModel
                     ? `问答和全局搜索会自动使用 ${embeddingModel}；失败时退回关键词`
-                    : '没有可用的 embedding 连接，问答和搜索使用关键词'}
+                    : '没有可用的语义检索模型，问答和搜索会退回按关键词匹配'}
                 </div>
               </div>
               <span className="hint mono">{embeddingModel ? '已启用' : '未启用'}</span>
@@ -675,13 +789,32 @@ export function SettingsView({
                   首次使用在扩展里粘贴下面的访问 token
                 </div>
               </div>
-              <div style={{ textAlign: 'right' }}>
+              <div className="token-box">
                 <span className="hint mono">127.0.0.1:{capturePort}</span>
-                <div
-                  className="hint mono"
-                  style={{ userSelect: 'text', maxWidth: 220, overflowWrap: 'anywhere' }}
-                >
-                  token: {settings?.captureToken || '—'}
+                <div className="token-row">
+                  <span
+                    className="hint mono token-value"
+                    data-tip="复制后可在浏览器扩展中使用"
+                  >
+                    {settings?.captureToken ? groupToken(settings.captureToken) : '—'}
+                  </span>
+                  {settings?.captureToken && (
+                    <button
+                      type="button"
+                      className="btn btn-small btn-ghost"
+                      onClick={() => {
+                        void navigator.clipboard
+                          .writeText(settings.captureToken!)
+                          .then(() => {
+                            setTokenCopied(true)
+                            setTimeout(() => setTokenCopied(false), 1600)
+                          })
+                          .catch(() => {})
+                      }}
+                    >
+                      {tokenCopied ? '已复制' : '复制'}
+                    </button>
+                  )}
                 </div>
               </div>
             </div>
@@ -709,12 +842,12 @@ export function SettingsView({
         )}
       </div>
 
-      <div className="panel settings-block">
+      <div className="panel settings-block" hidden={section !== '模型与服务'}>
         <div className="block-head">
           <div>
             <h3>API 连接</h3>
             <p>
-              一个连接 = 一个 Key + 一个端点。可以加多个，模型会合并展示；名字是模型前缀，
+              一个连接 = 一个 Key + 一个接口地址。可以加多个，模型会合并展示；名字会作为模型名称前缀，
               必须唯一。
             </p>
             {settings && settings.keyEncryptionAvailable === false && (
@@ -733,21 +866,47 @@ export function SettingsView({
             </button>
             <button
               className="btn btn-primary btn-small"
-              onClick={() =>
-                setDraftNew({
-                  name: 'my-api',
-                  provider: 'opencode-go',
-                  baseUrl: DEFAULT_BASE['opencode-go'] ?? '',
-                  apiKey: '',
-                  models: [],
-                  enabled: true,
-                })
-              }
+              onClick={() => startNewConnection('deepseek', 'deepseek')}
             >
               添加连接
             </button>
           </div>
         </div>
+
+        <div className="conn-presets">
+          <span className="hint">快速选择服务商：</span>
+          {[
+            { provider: 'deepseek', label: 'DeepSeek', name: 'deepseek' },
+            { provider: 'alibaba', label: '阿里云百炼（Qwen）', name: 'qwen' },
+            { provider: 'openai', label: 'OpenAI', name: 'openai' },
+            { provider: 'anthropic', label: 'Anthropic（Claude）', name: 'claude' },
+            { provider: 'google', label: 'Google Gemini', name: 'gemini' },
+            { provider: 'moonshotai', label: 'Moonshot（Kimi）', name: 'kimi' },
+            { provider: 'openai-compatible', label: '自定义 OpenAI 兼容', name: 'custom' },
+          ].map((preset) => (
+            <button
+              key={preset.provider}
+              className="btn btn-small btn-ghost"
+              onClick={() => startNewConnection(preset.provider, preset.name)}
+            >
+              {preset.label}
+            </button>
+          ))}
+        </div>
+
+        {connTestBanner && (
+          <div
+            className={
+              connTestBanner.state === 'ok'
+                ? 'conn-test-banner ok'
+                : connTestBanner.state === 'fail'
+                  ? 'conn-test-banner fail'
+                  : 'conn-test-banner'
+            }
+          >
+            {connTestBanner.message}
+          </div>
+        )}
 
         {connections.length === 0 && !draftNew && (
           <div className="empty">还没有任何 API 连接。点右上角「添加连接」。</div>
@@ -774,7 +933,7 @@ export function SettingsView({
 
         {draftNew && (
           <ConnectionCard
-            key="new-connection"
+            key={`new-connection-${draftNew.provider}-${draftNew.name}`}
             draft={draftNew}
             providers={providers}
             onSaved={() => {
@@ -782,6 +941,7 @@ export function SettingsView({
               onSaved()
               void load()
             }}
+            onCreated={(id, name) => void autoTestNewConnection(id, name)}
             onCancel={() => setDraftNew(null)}
           />
         )}
@@ -789,7 +949,7 @@ export function SettingsView({
 
       {advancedOpen && (
         <>
-      <div className="panel settings-block">
+      <div className="panel settings-block" hidden={section !== '模型选择'}>
         <h3>模型选择</h3>
         <p>
           只显示可用连接里的模型。同一个模型出现在多个连接里时，会带上连接名区分。
@@ -827,10 +987,10 @@ export function SettingsView({
         </div>
       </div>
 
-      <div className="panel settings-block">
+      <div className="panel settings-block" hidden={section !== '并发'}>
         <h3>并发</h3>
         <p>同时处理多少任务。调高会更快，但可能触发模型限流。</p>
-        <div className="conn-grid conn-grid-3">
+        <div className="conn-grid conn-grid-2">
           <label>
             <span>同时处理资源</span>
             <NumberField
@@ -865,7 +1025,82 @@ export function SettingsView({
         </>
       )}
 
-      <div className="panel settings-block">
+      <div className="panel settings-block" hidden={section !== '分享与长图'}>
+        <div className="discovery-feeds-head">
+          <h3>分享与长图</h3>
+          <button
+            className="btn btn-small btn-ghost"
+            onClick={() => setShareOpen((value) => !value)}
+          >
+            {shareOpen ? '收起' : shareConfigured ? '配置' : '展开配置'}
+          </button>
+        </div>
+        <p>把精读报告发成公开网页，或整篇截成一张长图，链接发给别人、手机也能直接打开。凭据只存在本机。</p>
+        <div className="hint" style={{ marginBottom: 'var(--space-3)' }}>
+          七牛 {shareConfigured ? '已配置，可直接分享网页与长图' : '未配置：不配也能本地生成长图，配好图床才可生成公网链接'}
+        </div>
+        {shareOpen && (
+        <>
+        <div className="conn-grid conn-grid-2">
+          <label>
+            <span>AccessKey</span>
+            <TextField
+              type="password"
+              value={shareAk}
+              onChange={setShareAk}
+              placeholder={shareConfigured ? '已配置；输入新的会覆盖' : '七牛 AccessKey'}
+            />
+          </label>
+          <label>
+            <span>SecretKey</span>
+            <TextField
+              type="password"
+              value={shareSk}
+              onChange={setShareSk}
+              placeholder={shareConfigured ? '已配置；输入新的会覆盖' : '七牛 SecretKey'}
+            />
+          </label>
+          <label>
+            <span>Bucket</span>
+            <TextField value={shareBucket} onChange={setShareBucket} placeholder="my-bucket" />
+          </label>
+          <label>
+            <span>公开域名</span>
+            <TextField value={shareDomain} onChange={setShareDomain} placeholder="cdn.example.com" />
+          </label>
+          <label>
+            <span>路径前缀</span>
+            <TextField value={sharePrefix} onChange={setSharePrefix} placeholder="loci" />
+          </label>
+        </div>
+        <div className="discovery-search-actions">
+          <button
+            className="btn btn-small btn-primary"
+            disabled={saving || (!shareAk.trim() && !shareSk.trim() && !shareConfigured)}
+            onClick={() => void saveShare()}
+          >
+            保存配置
+          </button>
+          <button
+            className="btn btn-small"
+            disabled={shareTestBusy || !shareConfigured}
+            onClick={() => void testShare()}
+          >
+            {shareTestBusy ? '测试中…' : '测试连接'}
+          </button>
+          {shareConfigured && (
+            <button className="btn btn-small btn-ghost" onClick={() => void clearShare()}>
+              清除凭据
+            </button>
+          )}
+          <span className="hint">Bucket 与公开域名要和控制台一致；路径前缀决定链接长什么样。</span>
+        </div>
+        {shareMessage && <div className="hint" style={{ marginTop: 'var(--space-2)' }}>{shareMessage}</div>}
+        </>
+        )}
+      </div>
+
+      <div className="panel settings-block" hidden={section !== '备份与恢复'}>
         <h3>备份与恢复</h3>
         <p>备份包含数据库和 raw 原文目录；不包含 API Key、主题等本机设置。</p>
         <div className="conn-actions">
@@ -901,9 +1136,13 @@ export function SettingsView({
             <div className="setting-label">自动备份</div>
             <div className="hint">
               每周一次，保留最近 4 份
-              {lastAutoBackupAt
-                ? ` · 上次：${new Date(lastAutoBackupAt).toLocaleString()}`
-                : ''}
+              {lastAutoBackupAt ? (
+                <span data-tip={fullDateTime(lastAutoBackupAt)}>
+                  {' '}· 上次：{relativeTime(lastAutoBackupAt)}
+                </span>
+              ) : (
+                ''
+              )}
             </div>
           </div>
           <button
@@ -919,8 +1158,8 @@ export function SettingsView({
           />
         </div>
         <div className="auto-backup-row">
-          <span className="auto-backup-dir" title={autoBackupDir || '~/Documents/Loci Backups'}>
-            {autoBackupDir || '~/Documents/Loci Backups'}
+          <span className="auto-backup-dir" data-tip={autoBackupDir || '~/Documents/Loci Backups'}>
+            {middleEllipsis(autoBackupDir || '~/Documents/Loci Backups', 48)}
           </span>
           <button className="btn btn-small" onClick={() => void chooseBackupDir()}>
             选择文件夹
@@ -933,16 +1172,20 @@ export function SettingsView({
         {backupError && <div className="error" style={{ marginTop: 'var(--space-2)' }}>{backupError}</div>}
       </div>
 
-      <div className="panel settings-block">
+      <div className="panel settings-block" hidden={section !== '自动周报'}>
         <h3>自动周报</h3>
         <p>每周固定时间把最近 7 天的资料写成一份简报，保存到「笔记」。</p>
         <div className="toggle">
           <div>
             <div className="setting-label">开启自动周报</div>
             <div className="hint">
-              {lastWeeklyBriefAt
-                ? `上次生成：${new Date(lastWeeklyBriefAt).toLocaleString()}`
-                : '还没有生成过'}
+              {lastWeeklyBriefAt ? (
+                <span data-tip={fullDateTime(lastWeeklyBriefAt)}>
+                  上次生成：{relativeTime(lastWeeklyBriefAt)}
+                </span>
+              ) : (
+                '还没有生成过'
+              )}
             </div>
           </div>
           <button
@@ -1013,7 +1256,7 @@ export function SettingsView({
         </div>
       </div>
 
-      <div className="panel settings-block">
+      <div className="panel settings-block" hidden={section !== '研究与订阅'}>
         <h3>深挖与补料</h3>
         <p>
           应用不再每天自动找文章。需要时，你可以在主题缺口或答案页主动发起一轮深挖；下面是深挖时的偏好。
@@ -1034,13 +1277,22 @@ export function SettingsView({
               setBackfillBusy(true)
               void window.kg
                 .backfillReports(5)
-                .then(() => setTimeout(() => void window.kg.reportStats().then(setReportStats), 1000))
+                .then((res) => {
+                  if (!res.started) {
+                    setBackfillNote('需要先连接可用的 AI 模型（且不要在演示模式），才能补生成精读报告')
+                  } else {
+                    setBackfillNote(`已开始后台生成 ${res.total} 篇精读报告，完成后会自动更新`)
+                    setTimeout(() => void window.kg.reportStats().then(setReportStats), 1500)
+                  }
+                })
+                .catch((err) => setBackfillNote(readError(err)))
                 .finally(() => setBackfillBusy(false))
             }}
           >
             {backfillBusy ? '生成中…' : '补 5 篇'}
           </button>
         </div>
+        {backfillNote && <div className="hint" style={{ marginTop: 'var(--space-2)' }}>{backfillNote}</div>}
 
         <div className="toggle" style={{ marginTop: 'var(--space-4)' }}>
           <div>
@@ -1089,7 +1341,7 @@ export function SettingsView({
           </div>
           {discoveryFeeds.map((feed) => (
             <div className="discovery-feed-row" key={feed}>
-              <span className="discovery-feed-url" title={feed}>
+              <span className="discovery-feed-url" data-tip={feed}>
                 {feed}
               </span>
               <button
@@ -1135,7 +1387,7 @@ export function SettingsView({
               </div>
               {feedSuggestions.map((suggestion) => (
                 <div className="discovery-feed-row" key={suggestion.url}>
-                  <span className="discovery-feed-suggestion" title={suggestion.url}>
+                  <span className="discovery-feed-suggestion" data-tip={suggestion.url}>
                     <span>{suggestion.title}</span>
                     <span className="hint">{suggestion.url}</span>
                   </span>
@@ -1230,9 +1482,9 @@ export function SettingsView({
         </div>
       </div>
 
-      <div className="panel settings-block">
-        <h3>存储</h3>
-        <p>所有数据都在本机。原文快照永久保留，方便随时回溯。</p>
+      <div className="panel settings-block" hidden={section !== '导入与导出'}>
+        <h3>导入与导出</h3>
+        <p>导出 Markdown，或从已有的书签和链接开始。</p>
         <div className="discovery-feed-discover" style={{ marginBottom: 'var(--space-3)' }}>
           <button
             className="btn btn-small"
@@ -1295,33 +1547,52 @@ export function SettingsView({
                   {importOnlyUnread ? '只导入未读：开' : '只导入未读：关'}
                 </button>
               )}
-              <button
-                className="btn btn-small btn-primary"
-                disabled={importBusy || importPreview.valid === 0}
-                onClick={() => void runImport()}
-              >
-                {importBusy ? '加入队列中…' : `导入 ${importPreview.valid} 条`}
-              </button>
+              {(() => {
+                const effective =
+                  importPreview.kind === 'pocket' && importOnlyUnread
+                    ? importPreview.unread
+                    : importPreview.valid
+                return (
+                  <button
+                    className="btn btn-small btn-primary"
+                    disabled={importBusy || effective === 0}
+                    onClick={() => void runImport()}
+                  >
+                    {importBusy ? '加入队列中…' : `导入 ${effective} 条`}
+                  </button>
+                )
+              })()}
             </div>
           </div>
         )}
-        <div className="stat-line" style={{ marginBottom: 'var(--space-1h)' }}>
-          <span>数据库</span>
-          <span className="mono">{dbPath}</span>
-        </div>
-        <div className="stat-line">
-          <span>全文索引</span>
-          <span className="mono">{fts ? 'FTS5 已启用' : 'FTS5 不可用，使用 LIKE 兜底'}</span>
-        </div>
-        <div className="stat-line">
-          <span>构建时间</span>
-          <span className="mono">
-            {buildTime ? new Date(buildTime).toLocaleString() : '未知'}
-          </span>
-        </div>
+      </div>
+      <div className="panel settings-block" hidden={section !== '资料与存储'}>
+        <h3>资料与存储</h3>
+        <p>检查重复资料，合并前请核对要保留的内容。</p>
+        <dl className="kv-grid settings-kv">
+          <div className="kv-row">
+            <dt>数据库</dt>
+            <dd className="mono" data-tip={dbPath}>
+              {middleEllipsis(dbPath, 54)}
+            </dd>
+          </div>
+          <div className="kv-row">
+            <dt>全文索引</dt>
+            <dd className="mono">{fts ? 'FTS5 已启用' : 'FTS5 不可用，使用 LIKE 兜底'}</dd>
+          </div>
+          <div className="kv-row">
+            <dt>构建时间</dt>
+            <dd
+              className="mono tabular"
+              data-tip={buildTime ? fullDateTime(new Date(buildTime).getTime()) : undefined}
+            >
+              {buildTime ? new Date(buildTime).toLocaleString('zh-CN') : '未知'}
+            </dd>
+          </div>
+        </dl>
 
         <div className="similar-sources">
-          <div className="discovery-feeds-head">
+        <div className="discovery-feeds-head">
             <span>来源查重</span>
             <button
               className="btn btn-small btn-ghost"
@@ -1345,7 +1616,7 @@ export function SettingsView({
                 </div>
                 {similarConfirm === `${key}:left` ? (
                   <div className="similar-pair-actions">
-                    <span className="hint">把右边合并进左边？</span>
+                    <span className="hint">把下面这篇合并进上面这篇？</span>
                     <button
                       className="btn btn-small btn-danger"
                       onClick={() => void mergeSourcePair(pair.left.id, pair.right.id)}
@@ -1358,7 +1629,7 @@ export function SettingsView({
                   </div>
                 ) : similarConfirm === `${key}:right` ? (
                   <div className="similar-pair-actions">
-                    <span className="hint">把左边合并进右边？</span>
+                    <span className="hint">把上面这篇合并进下面这篇？</span>
                     <button
                       className="btn btn-small btn-danger"
                       onClick={() => void mergeSourcePair(pair.right.id, pair.left.id)}
@@ -1388,6 +1659,25 @@ export function SettingsView({
               </div>
             )
           })}
+        </div>
+      </div>
+      {section === '快捷键' && <section className="panel settings-block">
+        <h3>快捷键</h3>
+        {Object.entries({'搜索与命令':'⌘ K','添加资料':'⌘ N','今天 / 资料 / 主题 / 笔记':'⌘ 1 – 4',
+          '本周 / 想法 / 研究记录':'⌘ 5 – 7','切换侧栏':'⌘ \\','预览选中资料':'空格',
+          '切换沉浸阅读':'⌘ ⇧ F','打开设置':'⌘ ,','关闭弹层':'Esc'}).map(([label,key]) =>
+          <div className="toggle" key={key}><span>{label}</span><kbd>{key}</kbd></div>)}
+      </section>}
+      {section === '隐私与数据' && <section className="panel settings-block">
+        <h3>隐私与数据</h3>
+        <p>资料库与原文快照保存在本机。使用在线模型、翻译或联网研究时，相关文本或查询会发送到配置的服务。公开分享会上传内容。</p>
+        <p>移走的资料可在资料库底部恢复。备份不包含模型密钥。</p>
+        <button className="btn btn-small" onClick={() => {setAdvancedOpen(true); setSection('备份与恢复')}}>管理备份</button>
+      </section>}
+      {section === '关于忆所' && <section className="panel settings-block">
+        <h3>Loci · 忆所</h3><p>收藏、细读、联系与写作。</p>
+        <button className="btn btn-small" onClick={() => setSection('快捷键')}>查看键盘操作</button>
+      </section>}
         </div>
       </div>
     </div>

@@ -1,14 +1,17 @@
-import { useCallback, useEffect, useState } from 'react'
+import { Skeleton } from '../workspace.js'
+import { useCallback, useEffect, useRef, useState } from 'react'
 
 import type {
   AskScope,
-  DailyReading,
+  DailyReading, JudgmentTimelineItem, SourceLinkView, RelatedSource, Thesis,
   NoteSummary,
   ThreadSummary,
   TodayOverview,
 } from '../../shared/models.js'
-import { TextArea } from './controls.js'
-import { relativeTime } from '../lib.js'
+import { Icon } from './Icon.js'
+import { Landscape } from './Landscape.js'
+import { TextArea, TextField } from './controls.js'
+import { fullDateTime, relativeTime } from '../lib.js'
 
 type TodayMode = 'read' | 'research'
 
@@ -22,9 +25,12 @@ export function TodayView({
   onOpenThread,
   onOpenThreads,
   onOpenNote,
+  onOpenNotes,
   onOpenLibrary,
   onOpenWeekly,
   onChanged,
+  hasConnection,
+  onOpenSettings,
 }: {
   refreshKey: number
   onAsk: (question: string, scope?: AskScope) => void
@@ -34,9 +40,12 @@ export function TodayView({
   onOpenThread: (id: string) => void
   onOpenThreads: () => void
   onOpenNote: (id: string) => void
+  onOpenNotes: () => void
   onOpenLibrary: (mode: 'list' | 'topics') => void
   onOpenWeekly: () => void
   onChanged: () => void
+  hasConnection: boolean
+  onOpenSettings: () => void
 }) {
   const [mode, setMode] = useState<TodayMode>(() =>
     localStorage.getItem('kg.todayMode') === 'research' ? 'research' : 'read',
@@ -48,6 +57,22 @@ export function TodayView({
   const [error, setError] = useState('')
   const [notice, setNotice] = useState('')
   const [busyId, setBusyId] = useState<string | null>(null)
+  const [thought, setThought] = useState<JudgmentTimelineItem>()
+  const [thesis, setThesis] = useState<Thesis>()
+  const [clock, setClock] = useState(() => new Date())
+  useEffect(() => {
+    const timer = setInterval(() => setClock(new Date()), 60000)
+    return () => clearInterval(timer)
+  }, [])
+  const day = clock.toDateString()
+  useEffect(() => {
+    let live = true
+    void window.kg.judgmentTimeline().then(rows => { if (live) setThought(rows[0]) }).catch(() => {})
+    void window.kg.thesisList().then(rows => {
+      if (live) setThesis(rows.find(t => t.status !== 'rejected' && t.evidence.length))
+    }).catch(() => {})
+    return () => { live = false }
+  }, [refreshKey, day])
   const [rotation, setRotation] = useState(0)
   const [secondaryOpen, setSecondaryOpen] = useState(false)
 
@@ -69,7 +94,7 @@ export function TodayView({
 
   useEffect(() => {
     void load()
-  }, [load, refreshKey])
+  }, [load, refreshKey, day])
 
   useEffect(() => {
     localStorage.setItem('kg.todayMode', mode)
@@ -106,44 +131,34 @@ export function TodayView({
 
   return (
     <div className="main-inner today-view">
-      <div className="page-head today-head">
-        <div>
-          <h1 className="page-title">今天</h1>
-          <div className="page-sub">
-            {new Date().toLocaleDateString('zh-CN', {
-              month: 'long',
-              day: 'numeric',
-              weekday: 'long',
-            })}
-            。读一篇深的，或者研究一个问题。
-          </div>
+      <header className="today-head">
+        <Landscape />
+        <div className="today-date">
+          {clock.toLocaleDateString('zh-CN', { month: 'long', day: 'numeric', weekday: 'long' })}
         </div>
-        <div className="head-actions">
-          <button className="btn btn-small btn-ghost" onClick={onOpenWeekly}>
-            本周
+        <h1 className="page-title">{clock.getHours() < 6 ? '夜深了' : clock.getHours() < 12 ? '早上好' : clock.getHours() < 18 ? '下午好' : '晚上好'}</h1>
+        <div className="today-mode-switch library-switch" role="group" aria-label="今日模式">
+          <button aria-pressed={mode === 'read'} className={mode === 'read' ? 'active' : ''} onClick={() => setMode('read')}>
+            <Icon name="read" />阅读
           </button>
-          <button className="btn btn-small btn-ghost" onClick={() => onOpenLibrary('list')}>
-            全部资料
+          <button aria-pressed={mode === 'research'} className={mode === 'research' ? 'active' : ''} onClick={() => setMode('research')}>
+            <Icon name="research" />研究
           </button>
         </div>
-      </div>
-
-      <div className="today-mode-switch library-switch">
-        <button className={mode === 'read' ? 'active' : ''} onClick={() => setMode('read')}>
-          阅读
-        </button>
-        <button
-          className={mode === 'research' ? 'active' : ''}
-          onClick={() => setMode('research')}
-        >
-          研究
-        </button>
-      </div>
+      </header>
 
       {notice && <div className="inbox-notice">{notice}</div>}
       {error && <div className="error">{error}</div>}
+      {!hasConnection && (
+        <div className="panel today-model-banner">
+          <span>连接模型后，即可生成中文导读、精读报告和跨篇问答。</span>
+          <button className="btn btn-small btn-primary" onClick={onOpenSettings}>
+            去连接模型
+          </button>
+        </div>
+      )}
       {!overview && !error && (
-        <div className="panel item-loading">正在准备今天的内容…</div>
+        <Skeleton />
       )}
 
       {mode === 'read' ? (
@@ -152,39 +167,36 @@ export function TodayView({
             onSaved={(message) => {
               setNotice(message)
             }}
+            onRefresh={() => {
+              void load()
+              onChanged()
+            }}
           />
           {libraryEmpty ? (
             <div className="panel today-day0">
-              <div className="today-day0-kicker">这是你会慢慢长出来的样子</div>
-              <div className="today-day0-lead">
-                先存点东西——一个链接、一段摘抄、一句突然想到的话都行。存完不用管，
-                它们会自己长成脉络、连上旧想法。
+              <div className="today-intro">
+                <div className="today-day0-kicker">从第一条收藏开始</div>
+                <p className="today-day0-lead">
+                  存下链接、摘抄或灵感。随着收藏增多，相关的内容会在「主题」里汇聚。
+                </p>
+                <button className="btn btn-primary" onClick={() => onOpenLibrary('list')}>
+                  <Icon name="folder" />添加资料
+                </button>
               </div>
               <div className="today-day0-sample">
-                <div className="today-day0-sample-label">举个例子，一条脉络长这样</div>
+                <div className="today-day0-sample-label">主题示例 · 团队协作</div>
                 <div className="today-day0-sample-thread">
-                  团队一扩张新人就卡住——问题不在文档不够，而在交接的是步骤而不是判断标准。
+                  团队扩张时，怎样帮新人掌握判断标准？
                 </div>
                 <div className="today-day0-sample-points">
-                  <span>要点 · 先交接「什么算做对了」</span>
-                  <span>要点 · 让新人复述判断，而非流程</span>
+                  <span>01　先说清楚「什么算做对了」</span>
+                  <span>02　请新人解释做决定的理由</span>
                 </div>
                 <div className="today-day0-sample-note">我暂时认为：标准比步骤更值得写下来。</div>
               </div>
             </div>
-          ) : encounter ? (
-            <button
-              className="panel today-encounter"
-              onClick={() => onOpenItem(encounter.sourceId)}
-            >
-              <div className="today-encounter-kicker">
-                你 {encounter.ageDays} 天前存过这个
-              </div>
-              <div className="today-encounter-title">{encounter.title}</div>
-              <div className="today-encounter-tldr">{encounter.tldr}</div>
-            </button>
           ) : null}
-          {empty ? (
+          {!libraryEmpty && empty ? (
             <div className="panel today-empty-hero">
               <div className="today-empty-kicker">今天没有新的推荐</div>
               <div className="today-empty-title">
@@ -193,7 +205,9 @@ export function TodayView({
                   : '去存一篇你真正想读的，明天再来。'}
               </div>
               <div className="today-empty-sub">
-                发现不是每天都有好内容。你存下来的，才是稳定的那一份。
+                {continueReading[0]
+                  ? '先把你存过、还没读的读掉；读完可以留下判断。'
+                  : '存一篇你真正想读的，明天再来看看。'}
               </div>
               <div className="today-empty-actions">
                 {continueReading[0] && (
@@ -216,10 +230,10 @@ export function TodayView({
             <>
               <div className="today-section-head">
                 <span className="section-label">今天值得读</span>
-                <span className="hint">只挑能读完的长文，不追新闻和论文</span>
+                <span className="hint">精选长文</span>
               </div>
 
-              <article className="panel today-lead today-read-card">
+              <article key={lead.sourceId} className="panel today-lead today-read-card">
                 <div className="today-read-meta">
                   <span className="today-read-index">01</span>
                   <span>{lead.origin}</span>
@@ -250,7 +264,7 @@ export function TodayView({
                     className="btn btn-primary"
                     onClick={() => onStartReading(lead.sourceId)}
                   >
-                    开始阅读
+                    {progressLabel(lead.sourceId)}
                   </button>
                   <button className="btn btn-ghost" onClick={rotate}>
                     换一篇
@@ -291,12 +305,14 @@ export function TodayView({
                       <p className="today-secondary-summary">
                         {reading.tldr || reading.summaryZh || reading.summary || '打开原文看看。'}
                       </p>
-                      <button
-                        className="today-link"
-                        onClick={() => onOpenItem(reading.sourceId)}
-                      >
-                        看导读 →
-                      </button>
+                      <div className="today-secondary-foot">
+                        <button
+                          className="today-link"
+                          onClick={() => onOpenItem(reading.sourceId)}
+                        >
+                          看导读 →
+                        </button>
+                      </div>
                     </article>
                   ))}
                   <button
@@ -310,11 +326,43 @@ export function TodayView({
             </>
           ) : null}
 
+          {lead && <Connections key={lead.sourceId} id={lead.sourceId} open={onOpenItem} ask={onAsk} />}
+          {!libraryEmpty && (thought || weekly?.openQuestion || thesis) && <div className="journal-grid">
+            {thought && <button className="journal-entry" onClick={() => onOpenItem(thought.sourceId)}>
+              <span>最近的想法 · {relativeTime(thought.judgment.writtenAt)}</span>
+              <b>{thought.judgment.text}</b>
+              <small>{thought.previousText ? '之前的判断 · ' + thought.previousText : thought.sourceTitle}</small>
+            </button>}
+            {weekly?.openQuestion && <button className="journal-entry" onClick={() => {
+              setQuestion(weekly.openQuestion!); setMode('research')
+              requestAnimationFrame(() => document.querySelector<HTMLTextAreaElement>('.today-research textarea')?.focus())
+            }}>
+              <span>尚未解决的问题</span><b>{weekly.openQuestion}</b><small>继续研究 →</small>
+            </button>}
+            {thesis && <div className="journal-entry">
+              <span>{{tension:'不同观点',converge:'多篇共识',gap:'知识缺口'}[thesis.kind]} · {thesis.status === 'candidate' ? '待核实' : '查看依据'}</span>
+              <b>{thesis.statement}</b>
+              {thesis.evidence.slice(0,3).map(e => <button key={e.claimId} className="today-link"
+                onClick={() => onOpenItem(e.sourceId)}>{e.sourceTitle || e.quote}</button>)}
+            </div>}
+          </div>}
+          {!libraryEmpty && encounter && (
+            <button
+              className="panel today-encounter"
+              onClick={() => onOpenItem(encounter.sourceId)}
+            >
+              <div className="today-encounter-kicker">
+                你 {encounter.ageDays} 天前存过这个
+              </div>
+              <div className="today-encounter-title">{encounter.title}</div>
+              <div className="today-encounter-tldr">{encounter.tldr}</div>
+            </button>
+          )}
           {continueReading.length > 0 && (
             <section className="today-saved">
               <div className="today-section-head">
-                <span className="section-label">你存过的</span>
-                <span className="hint">不用等推荐，接着读</span>
+                <span className="section-label">继续阅读</span>
+                <span className="hint">最近阅读与未读收藏</span>
               </div>
               <div className="today-saved-list">
                 {continueReading.map((reading) => (
@@ -329,19 +377,23 @@ export function TodayView({
                       </span>
                       <span className="today-saved-meta">
                         {reading.origin} · {reading.readingMinutes} 分钟
-                        {reading.lastReadAt
-                          ? ` · 上次读到 ${relativeTime(reading.lastReadAt)}`
-                          : ' · 还没读'}
+                        {reading.lastReadAt ? (
+                          <span data-tip={fullDateTime(reading.lastReadAt)}>
+                            {' '}· 上次读到 {relativeTime(reading.lastReadAt)}
+                          </span>
+                        ) : (
+                          ' · 还没读'
+                        )}
                       </span>
                     </span>
-                    <span className="today-saved-action">继续 →</span>
+                    <span className="today-saved-action">{progressLabel(reading.sourceId)} →</span>
                   </button>
                 ))}
               </div>
             </section>
           )}
 
-          {weekly && (
+          {!libraryEmpty && weekly && (
             <button className="panel today-weekly" onClick={onOpenWeekly}>
               <div className="today-weekly-head">
                 <span className="today-weekly-kicker">本周</span>
@@ -374,9 +426,9 @@ export function TodayView({
         <>
           <div className="panel today-research">
             <div className="today-research-kicker">研究一个问题</div>
-            <h2 className="today-research-title">你现在想搞清楚什么？</h2>
-            <div className="hint" style={{ marginBottom: 12 }}>
-              AI 会先检索你存过的资料；证据不够时再去公开来源补料，答案会带原文依据。
+            <h2 className="today-research-title">想深入了解什么？</h2>
+            <div className="hint today-research-sub">
+              优先检索你的资料，必要时补充公开来源。答案会标明出处。
             </div>
             <TextArea
               value={question}
@@ -446,7 +498,9 @@ export function TodayView({
                       onClick={() => onOpenThread(thread.id)}
                     >
                       <span className="today-row-main">{thread.title}</span>
-                      <span className="today-row-meta">{relativeTime(thread.updatedAt)}</span>
+                      <span className="today-row-meta" data-tip={fullDateTime(thread.updatedAt)}>
+                        {relativeTime(thread.updatedAt)}
+                      </span>
                     </button>
                   ))}
                 </div>
@@ -456,8 +510,8 @@ export function TodayView({
             <section className="panel today-card">
               <div className="today-card-head">
                 <div className="section-label">最近产出</div>
-                <button className="today-link" onClick={() => onOpenLibrary('list')}>
-                  从资料开始写
+                <button className="today-link" onClick={onOpenNotes}>
+                  查看全部笔记 →
                 </button>
               </div>
               {notes.length === 0 ? (
@@ -467,7 +521,9 @@ export function TodayView({
                   {notes.slice(0, 4).map((note) => (
                     <button className="today-row" key={note.id} onClick={() => onOpenNote(note.id)}>
                       <span className="today-row-main">{note.title}</span>
-                      <span className="today-row-meta">{relativeTime(note.updatedAt)}</span>
+                      <span className="today-row-meta" data-tip={fullDateTime(note.updatedAt)}>
+                        {relativeTime(note.updatedAt)}
+                      </span>
                     </button>
                   ))}
                 </div>
@@ -481,10 +537,78 @@ export function TodayView({
 }
 
 /** 一句话速记：想到就存，不问标题、分类、去处。 */
-function QuickCapture({ onSaved }: { onSaved: (message: string) => void }) {
+function progressLabel(id: string) {
+  const percent = Number(localStorage.getItem('kg.progress.' + id))
+  return percent >= 100 ? '重新阅读' : percent ? '继续阅读 · ' + percent + '%' : '开始阅读'
+}
+
+function Connections({ id, open, ask }: {
+  id: string
+  open: (id: string, passage?: string) => void
+  ask: (question: string, scope: AskScope) => void
+}) {
+  const [link, setLink] = useState<SourceLinkView>()
+  const [related, setRelated] = useState<RelatedSource>()
+  useEffect(() => {
+    let active = true
+    void window.kg.sourceLinks(id).then(rows => { if (active) setLink(rows[0]) }).catch(() => {})
+    void window.kg.itemDetail(id, true).then(d => {
+      if (active) setRelated(d.related[0])
+    }).catch(() => {})
+    return () => { active = false }
+  }, [id])
+  const target = link?.other.sourceId || related?.id
+  if (!target) return null
+  return <div className="connection-line">
+    <Icon name="topics" size={22} />
+    <div>
+      <span className="hint">{link ? '可能的分歧' : '关联阅读'} · {link?.reason || related?.reason}</span>
+      <button className="peek-text" onClick={() => open(target)}>
+        {link ? link.other.sourceTitle || link.other.text : related?.title}
+      </button>
+    </div>
+    <button className="btn btn-small" onClick={() => ask('对照两篇原文，哪些判断相互印证，哪些存在分歧？请逐条引用证据。', { sourceIds: [id, target] })}>
+      对照两篇
+    </button>
+  </div>
+}
+
+function QuickCapture({
+  onSaved,
+  onRefresh,
+}: {
+  onSaved: (message: string) => void
+  onRefresh: () => void
+}) {
   const [text, setText] = useState('')
   const [busy, setBusy] = useState(false)
   const [error, setError] = useState('')
+  const [progress, setProgress] = useState('')
+  const jobRef = useRef<string | null>(null)
+
+  useEffect(() => {
+    const off = window.kg.onJobs((state) => {
+      const target = jobRef.current
+      if (!target) return
+      if (state.running?.id === target) {
+        setProgress(state.running.message ?? '正在整理…')
+        return
+      }
+      const finished = state.finished.find((job) => job.id === target)
+      if (!finished) return
+      jobRef.current = null
+      if (finished.status === 'done') {
+        setProgress('')
+        setError('')
+        onSaved('整理好了，已经放进资料里')
+        onRefresh()
+      } else {
+        setProgress('')
+        setError(finished.error ?? '抓取或整理失败，请稍后重试')
+      }
+    })
+    return off
+  }, [onSaved, onRefresh])
 
   async function capture() {
     const value = text.trim()
@@ -494,18 +618,22 @@ function QuickCapture({ onSaved }: { onSaved: (message: string) => void }) {
     try {
       const url = /^https?:\/\/\S+$/i.test(value) ? value.match(/https?:\/\/\S+/i)?.[0] : undefined
       if (url) {
-        await window.kg.ingest({ kind: 'url', url })
+        const { jobId } = await window.kg.ingest({ kind: 'url', url })
+        jobRef.current = jobId
         setText('')
-        onSaved('已收好，正在抓正文。')
+        setProgress('已收好，正在抓正文…')
+        onSaved('已收好，正在抓正文')
       } else {
         if (value.length < 2) {
           setError('至少写两个字')
           setBusy(false)
           return
         }
-        await window.kg.ingest({ kind: 'text', text: value })
+        const { jobId } = await window.kg.ingest({ kind: 'text', text: value })
+        jobRef.current = jobId
         setText('')
-        onSaved('已收好，理好了会安静地出现在资料里。')
+        setProgress('已收好，正在整理…')
+        onSaved('已收好，正在整理')
       }
     } catch (err) {
       setError(err instanceof Error ? err.message : String(err))
@@ -516,25 +644,27 @@ function QuickCapture({ onSaved }: { onSaved: (message: string) => void }) {
 
   return (
     <div className="quick-capture">
-      <input
+      <Icon name="notes" size={19} />
+      <TextField
         className="quick-capture-input"
         type="text"
         value={text}
-        placeholder="想到什么了？写一句存进来——不用想放哪儿"
-        onChange={(event) => setText(event.target.value)}
+        placeholder="粘贴链接，或记下一闪而过的想法…"
+        onChange={setText}
         onKeyDown={(event) => {
           if (event.key === 'Enter') void capture()
         }}
-        aria-label="一句话速记"
+        label="一句话速记"
       />
       <button
-        className="btn"
+        className="btn btn-primary btn-small"
         disabled={busy || text.trim().length === 0}
         onClick={() => void capture()}
       >
-        {busy ? '收着中…' : '存'}
+        {busy ? '保存中…' : '存下'}
       </button>
       {error && <span className="hint error-text">{error}</span>}
+      {progress && !error && <span className="hint">{progress}</span>}
     </div>
   )
 }

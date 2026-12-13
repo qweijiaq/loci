@@ -1,3 +1,4 @@
+import { Icon } from './Icon.js'
 import { useEffect, useState } from 'react'
 
 import type {
@@ -11,21 +12,27 @@ import type {
 } from '../../shared/models.js'
 import { TextArea, TextField } from './controls.js'
 import { MarkdownAnswer } from './Markdown.js'
+import { ArticleMarkdown } from './ArticleMarkdown.js'
 import { EvidenceDrawer } from './ui.js'
-import { readError, Highlight } from '../lib.js'
+import { readError, Highlight, KIND_LABELS } from '../lib.js'
 
 export function GlobalSearch({
+  commands,
   open,
   onClose,
   onOpenSource,
+  onOpenNote,
   onAsk,
 }: {
+  commands: Array<{ label: string; key: string; run: () => void }>
   open: boolean
   onClose: () => void
   onOpenSource: (id: string, passageId?: string) => void
+  onOpenNote?: (id: string) => void
   onAsk: (question: string, scope?: AskScope) => void
 }) {
   const [query, setQuery] = useState('')
+  const trimmed = query.trim()
   const [sources, setSources] = useState<InboxItem[]>([])
   const [notes, setNotes] = useState<NoteSummary[]>([])
   const [threads, setThreads] = useState<ThreadSearchResult[]>([])
@@ -46,6 +53,9 @@ export function GlobalSearch({
   useEffect(() => {
     if (!open) return
     setQuery('')
+    setActiveIndex(0)
+    setFilter('all')
+    setTimeFilter('all')
     setSources([])
     setNotes([])
     setThreads([])
@@ -53,16 +63,20 @@ export function GlobalSearch({
     setThreadPreview(null)
     setFollowUp('')
     setError('')
-    setTimeout(() => {
+    const previous = document.activeElement
+    const timer = setTimeout(() => {
       const input = document.querySelector<HTMLInputElement>('.palette-input')
       input?.focus()
     }, 30)
+    return () => {
+      clearTimeout(timer)
+      if (previous instanceof HTMLElement) previous.focus()
+    }
   }, [open])
 
   useEffect(() => {
     if (!open) return
-    const trimmed = query.trim()
-    if (!trimmed) {
+    if (!trimmed || trimmed.startsWith('>')) {
       setSources([])
       setNotes([])
       setThreads([])
@@ -71,6 +85,9 @@ export function GlobalSearch({
     }
     let cancelled = false
     setLoading(true)
+    setSources([])
+    setThreads([])
+    setNotes([])
     const timer = setTimeout(() => {
       void window.kg
         .globalSearch(trimmed)
@@ -87,7 +104,7 @@ export function GlobalSearch({
         .finally(() => {
           if (!cancelled) setLoading(false)
         })
-    }, 180)
+    }, 110)
     return () => {
       cancelled = true
       clearTimeout(timer)
@@ -125,6 +142,18 @@ export function GlobalSearch({
     filter === 'sources' || filter === 'notes'
       ? []
       : threads.filter((thread) => inWindow(thread.updatedAt))
+  // 类型 tab 的计数按时间筛选后的结果算，避免出现「资料 12」但列表为空
+  const sourcesByTime = sources.filter((source) => inWindow(source.fetchedAt))
+  const notesByTime = notes.filter((item) => inWindow(item.updatedAt))
+  const threadsByTime = threads.filter((thread) => inWindow(thread.updatedAt))
+  const actions = !trimmed || trimmed.startsWith('>')
+    ? commands.filter(c => c.label.includes(trimmed.slice(1).trim())) : []
+  function execute(index: number) {
+    const action = actions[index]
+    if (!action) return
+    onClose()
+    action.run()
+  }
   const flat = [
     ...visibleSources.map((source) => ({ type: 'source' as const, id: source.id })),
     ...visibleNotes.map((item) => ({ type: 'note' as const, id: item.id })),
@@ -138,18 +167,26 @@ export function GlobalSearch({
   useEffect(() => {
     if (!open) return
     const handler = (event: KeyboardEvent) => {
+      if (event.isComposing) return
       if (event.key === 'Escape') {
-        if (threadPreview) setThreadPreview(null)
+        if (drawer) setDrawer(null)
+        else if (threadPreview) setThreadPreview(null)
         else if (note) setNote(null)
         else onClose()
         return
       }
-      if (note || threadPreview) return
+      if (note || threadPreview || !(event.target as HTMLElement)?.matches('.palette-input')) return
+      if (actions.length && event.key === 'Enter') {
+        event.preventDefault()
+        execute(activeIndex)
+        return
+      }
       if (event.key === 'ArrowDown' || event.key === 'ArrowUp') {
         event.preventDefault()
-        if (flat.length === 0) return
+        const count = actions.length || flat.length
+        if (!count) return
         const delta = event.key === 'ArrowDown' ? 1 : -1
-        const next = (activeIndex + delta + flat.length) % flat.length
+        const next = (activeIndex + delta + count) % count
         setActiveIndex(next)
         document
           .querySelector(`.palette-result[data-index="${next}"]`)
@@ -173,7 +210,7 @@ export function GlobalSearch({
     }
     window.addEventListener('keydown', handler)
     return () => window.removeEventListener('keydown', handler)
-  }, [open, note, threadPreview, onClose, onOpenSource, activeIndex, flat, notes])
+  }, [open, note, threadPreview, drawer, onClose, onOpenSource, activeIndex, flat, notes, actions])
 
   function submitFollowUp() {
     const question = followUp.trim()
@@ -187,7 +224,6 @@ export function GlobalSearch({
   }
 
   if (!open) return null
-  const trimmed = query.trim()
 
   return (
     <div
@@ -199,7 +235,7 @@ export function GlobalSearch({
     >
       <div className="palette" onClick={(event) => event.stopPropagation()}>
         <div className="palette-search">
-          <span className="palette-icon">⌕</span>
+          <span className="palette-icon"><Icon name="research" size={20} /></span>
           <TextField
             className="palette-input"
             value={query}
@@ -208,46 +244,50 @@ export function GlobalSearch({
               setNote(null)
               setThreadPreview(null)
             }}
-            placeholder="搜索资料、笔记…"
+            placeholder="搜索资料、笔记、研究记录…"
           />
           <span className="palette-key">esc</span>
         </div>
 
-        <div className="palette-filters palette-type-filters">
-          <span className="palette-filter-label">类型</span>
-          {[
-            { value: 'all' as const, label: '全部' },
-            { value: 'sources' as const, label: `资料 ${sources.length}` },
-            { value: 'notes' as const, label: `笔记 ${notes.length}` },
-            { value: 'threads' as const, label: `问答 ${threads.length}` },
-          ].map((item) => (
-            <button
-              key={item.value}
-              className={filter === item.value ? 'active' : ''}
-              onClick={() => setFilter(item.value)}
-            >
-              {item.label}
-            </button>
-          ))}
-        </div>
+        {trimmed && !trimmed.startsWith('>') && (
+          <>
+            <div className="palette-filters palette-type-filters">
+              <span className="palette-filter-label">类型</span>
+              {[
+                { value: 'all' as const, label: '全部' },
+                { value: 'sources' as const, label: `资料 ${sourcesByTime.length}` },
+                { value: 'notes' as const, label: `笔记 ${notesByTime.length}` },
+                { value: 'threads' as const, label: `研究 ${threadsByTime.length}` },
+              ].map((item) => (
+                <button
+                  key={item.value}
+                  className={filter === item.value ? 'active' : ''}
+                  onClick={() => setFilter(item.value)}
+                >
+                  {item.label}
+                </button>
+              ))}
+            </div>
 
-        <div className="palette-filters palette-time-filters">
-          <span className="palette-filter-label">时间</span>
-          {[
-            { value: 'all' as const, label: '全部时间' },
-            { value: 'today' as const, label: '今天' },
-            { value: 'week' as const, label: '最近 7 天' },
-            { value: 'older' as const, label: '更早' },
-          ].map((item) => (
-            <button
-              key={item.value}
-              className={timeFilter === item.value ? 'active' : ''}
-              onClick={() => setTimeFilter(item.value)}
-            >
-              {item.label}
-            </button>
-          ))}
-        </div>
+            <div className="palette-filters palette-time-filters">
+              <span className="palette-filter-label">时间</span>
+              {[
+                { value: 'all' as const, label: '全部时间' },
+                { value: 'today' as const, label: '今天' },
+                { value: 'week' as const, label: '最近 7 天' },
+                { value: 'older' as const, label: '更早' },
+              ].map((item) => (
+                <button
+                  key={item.value}
+                  className={timeFilter === item.value ? 'active' : ''}
+                  onClick={() => setTimeFilter(item.value)}
+                >
+                  {item.label}
+                </button>
+              ))}
+            </div>
+          </>
+        )}
 
         {error && <div className="error palette-error">{error}</div>}
 
@@ -314,28 +354,49 @@ export function GlobalSearch({
               <span className="hint">
                 {note.sourceIds.length > 0 ? `基于 ${note.sourceIds.length} 篇原文` : '独立笔记'}
               </span>
+              {onOpenNote && (
+                <button
+                  className="btn btn-small"
+                  onClick={() => {
+                    onOpenNote(note.id)
+                    onClose()
+                  }}
+                >
+                  在笔记中打开
+                </button>
+              )}
             </div>
             <h3>{note.title}</h3>
-            <div className="palette-note-body">{note.body}</div>
+            <div className="palette-note-body">
+              <ArticleMarkdown
+                text={note.body}
+                onOpenLink={(url) => void window.kg.openExternal(url)}
+              />
+            </div>
           </div>
         ) : (
           <div className="palette-results">
             {loading && <div className="palette-empty">正在搜索…</div>}
 
             {!loading &&
-              trimmed &&
+              trimmed && !actions.length &&
               visibleSources.length === 0 &&
               visibleNotes.length === 0 &&
               visibleThreads.length === 0 && (
               <div className="palette-empty">没有找到「{trimmed}」相关内容。</div>
             )}
 
-            {!trimmed && (
-              <div className="palette-empty">
-                输入关键词，搜索已保存的资料和笔记。
-                <br />
-                <span className="hint">⌘K 随时打开，Enter 打开第一条资料</span>
-              </div>
+            {actions.length > 0 && (
+              <section className="palette-section">
+                <div className="palette-label">快捷命令 · 输入 &gt; 筛选</div>
+                {actions.map((action, index) => (
+                  <button key={action.key} className="command-row palette-result" data-index={index}
+                    aria-current={index === activeIndex} onMouseMove={() => setActiveIndex(index)}
+                    onClick={() => execute(index)}>
+                    {action.label}<kbd>{action.key}</kbd>
+                  </button>
+                ))}
+              </section>
             )}
 
             {visibleSources.length > 0 && (
@@ -350,7 +411,7 @@ export function GlobalSearch({
                     onClick={() => onOpenSource(source.id, source.matchPassageId)}
                   >
                     <span className="palette-result-title">
-                      <span className="kind">{source.kind}</span>
+                      <span className="kind">{KIND_LABELS[source.kind] ?? source.kind}</span>
                       {source.matchKind === 'semantic' && (
                         <span className="match-badge">语义</span>
                       )}
@@ -364,7 +425,7 @@ export function GlobalSearch({
                             key={match.passageId}
                             role="button"
                             tabIndex={0}
-                            title={`打开第 ${matchIndex + 1} 处`}
+                            data-tip={`打开第 ${matchIndex + 1} 处`}
                             onClick={(event) => {
                               event.stopPropagation()
                               onOpenSource(source.id, match.passageId)
@@ -420,7 +481,7 @@ export function GlobalSearch({
 
             {visibleThreads.length > 0 && (
               <section className="palette-section">
-                <div className="palette-label">问答 · {visibleThreads.length}</div>
+                <div className="palette-label">研究记录 · {visibleThreads.length}</div>
                 {visibleThreads.map((thread, index) => {
                   const flatIndex = visibleSources.length + visibleNotes.length + index
                   return (

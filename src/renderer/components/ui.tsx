@@ -1,7 +1,8 @@
-import { useEffect } from 'react'
+import { useEffect, useRef } from 'react'
 
 import type { ClaimEvidence } from '../../shared/models.js'
 import type { ProgressEvent } from '../../shared/protocol.js'
+import { middleEllipsis } from '../lib.js'
 import { InlineText } from './Markdown.js'
 
 export function Metric({
@@ -59,6 +60,12 @@ export function EvidenceDrawer({
   claim: ClaimEvidence | null
   onClose: () => void
 }) {
+  const backdropRef = useRef<HTMLDivElement>(null)
+  // 只有抽屉打开时才聚焦；内联 ref 每次渲染抢焦点会导致输入无法进行
+  useEffect(() => {
+    if (claim) backdropRef.current?.focus()
+  }, [claim])
+
   if (!claim) return null
   const start = Math.max(0, claim.quoteStart)
   const end = Math.min(claim.passageText.length, claim.quoteEnd)
@@ -72,44 +79,60 @@ export function EvidenceDrawer({
       onKeyDown={(event) => {
         if (event.key === 'Escape') onClose()
       }}
-      ref={(node) => node?.focus()}
-      onClick={onClose}
+      ref={backdropRef}
+      onClick={(event) => {
+        // 阻止冒泡：抽屉常嵌在别的浮层里，点遮罩只该关抽屉，不该连底层搜索框一起关
+        event.stopPropagation()
+        onClose()
+      }}
     >
       <div className="drawer" onClick={(event) => event.stopPropagation()}>
-        <h3>来源追溯</h3>
-        <div className="meta">
-          {claim.sourceTitle ?? '未命名来源'}
-          <br />
-          {claim.sourceUri}
-          {claim.page ? ` · 第 ${claim.page} 页` : ''}
-          {claim.startMs !== null ? ` · ${formatTime(claim.startMs)}` : ''}
-          <br />
-          置信度 {claim.confidence.toFixed(2)} · 独立佐证 {claim.corroborationCount}
+        <div className="drawer-head">
+          <h3>来源追溯</h3>
+          <button type="button" className="btn btn-small btn-ghost" onClick={onClose}>
+            关闭
+          </button>
         </div>
+        <dl className="kv-grid drawer-meta">
+          <div className="kv-row">
+            <dt>来源</dt>
+            <dd data-tip={claim.sourceTitle ?? '未命名来源'}>{claim.sourceTitle ?? '未命名来源'}</dd>
+          </div>
+          <div className="kv-row">
+            <dt>位置</dt>
+            <dd className="mono" data-tip={claim.sourceUri}>
+              {middleEllipsis(claim.sourceUri, 44)}
+              {claim.page ? ` · 第 ${claim.page} 页` : ''}
+              {claim.startMs !== null ? ` · ${formatTime(claim.startMs)}` : ''}
+            </dd>
+          </div>
+          <div className="kv-row">
+            <dt>可信度</dt>
+            <dd className="tabular">
+              置信度 {claim.confidence.toFixed(2)} · 独立佐证 {claim.corroborationCount}
+            </dd>
+          </div>
+        </dl>
         <div className="passage">
           {claim.passageText.slice(0, start)}
           <mark>{claim.passageText.slice(start, end)}</mark>
           {claim.passageText.slice(end)}
         </div>
         {claim.evidence.length > 1 && (
-          <div style={{ marginTop: 18 }}>
+          <div className="drawer-section">
             <div className="section-label">合并前的原文依据（{claim.evidence.length} 条）</div>
             {claim.evidence.slice(1).map((item, index) => (
-              <div
-                key={index}
-                className="evidence-item"
-                style={{ cursor: 'default', marginBottom: 8 }}
-              >
+              <div key={index} className="evidence-item evidence-item-static">
                 <div className="evidence-quote"><InlineText text={item.text ?? item.quote ?? ''} /></div>
               </div>
             ))}
           </div>
         )}
 
-        <div style={{ marginTop: 18 }}>
+        <div className="drawer-section">
           <div className="section-label">抽取出的断言</div>
-          <div className="evidence-item" style={{ cursor: 'default' }}>
-            <div style={{ lineHeight: 1.7 }}>{claim.text}</div>
+          <div className="evidence-item evidence-item-static">
+            <div className="drawer-claim-text">{claim.text}</div>
           </div>
         </div>
       </div>

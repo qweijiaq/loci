@@ -75,6 +75,7 @@ export function TopicsView({
   const [loading, setLoading] = useState(true)
   const [error, setError] = useState('')
   const [query, setQuery] = useState('')
+  const [showAllTopics, setShowAllTopics] = useState(false)
   const [selectedId, setSelectedId] = useState<string | null>(() =>
     sessionStorage.getItem('kg.topicSelected'),
   )
@@ -219,12 +220,12 @@ export function TopicsView({
     [merges, dismissedMerges],
   )
 
-  const topics = useMemo(() => {
+  const filteredTopics = useMemo(() => {
     const trimmed = query.trim().toLowerCase()
     const hasCrossSource = (overview?.topics ?? []).some(
       (topic) => topic.sourceCount >= 2,
     )
-    return (overview?.topics ?? [])
+    const list = (overview?.topics ?? [])
       .filter((topic) => {
         const matchesQuery =
           !trimmed ||
@@ -241,16 +242,24 @@ export function TopicsView({
           b.claimCount - a.claimCount ||
           b.coverage - a.coverage,
       )
-      .reduce<CoverageItem[]>((kept, topic) => {
-        const duplicate = kept.find(
-          (entry: CoverageItem) =>
-            entry.name.includes(topic.name) || topic.name.includes(entry.name),
-        )
-        if (!duplicate) kept.push(topic)
-        return kept
-      }, [])
-      .slice(0, 8)
+    // 只按规范化后的全等去重（如大小写/空格差异），不做子串吞并——
+    // 否则「AI」会把「AI Agent」这类正常子主题一起吞掉，相似主题交给「合并相似主题」由用户决定
+    const seen = new Set<string>()
+    const kept: CoverageItem[] = []
+    for (const topic of list) {
+      const key = topic.name.trim().toLowerCase()
+      if (seen.has(key)) continue
+      seen.add(key)
+      kept.push(topic)
+    }
+    return kept
   }, [overview, query])
+
+  const TOPIC_PREVIEW = 12
+  const topics = useMemo(() => {
+    if (query.trim()) return filteredTopics
+    return showAllTopics ? filteredTopics : filteredTopics.slice(0, TOPIC_PREVIEW)
+  }, [filteredTopics, query, showAllTopics])
 
   return (
     <div className="main-inner topics-view">
@@ -258,7 +267,7 @@ export function TopicsView({
         <div>
           <h1 className="page-title">主题</h1>
           <div className="page-sub">
-            从资料里自动归纳，不需要手动整理。点开能看到哪些资料讲过、关键原文，以及还缺什么。
+            按主题查看相关资料、关键原文和待探索的问题。
           </div>
         </div>
         <div className="item-head-actions">
@@ -398,7 +407,7 @@ export function TopicsView({
         graphLoading ? (
           <div className="panel topic-loading">正在整理主题关系…</div>
         ) : graph ? (
-          <TopicGraphView graph={graph} onSelect={setSelectedId} />
+          <TopicGraphView onOpenItem={onOpenItem} graph={graph} onSelect={setSelectedId} />
         ) : (
           <div className="panel topic-loading">
             <div>主题关系没能加载。</div>
@@ -431,28 +440,43 @@ export function TopicsView({
               onChange={setQuery}
               placeholder="搜索主题…"
             />
-            <span className="hint">至少两篇资料都碰到的概念</span>
+            <span className="hint">
+              {query.trim()
+                ? `命中 ${filteredTopics.length} 个主题`
+                : showAllTopics
+                  ? `共 ${filteredTopics.length} 个跨篇主题`
+                  : `显示 ${topics.length} / 共 ${filteredTopics.length} 个跨篇主题`}
+            </span>
           </div>
 
           {topics.length === 0 ? (
             <div className="panel topic-loading">没有匹配的主题。</div>
           ) : (
-            <div className="topic-grid">
-              {topics.map((topic) => (
-                <button
-                  className="topic-card"
-                  key={topic.conceptId}
-                  onClick={() => setSelectedId(topic.conceptId)}
-                >
-                  <div className="topic-card-top">
-                    <span className="topic-card-name">{topic.name}</span>
-                  </div>
-                  <div className="topic-card-meta">
-                    {topic.sourceCount} 篇资料 · {topic.claimCount} 条依据
-                  </div>
-                </button>
-              ))}
-            </div>
+            <>
+              <div className="topic-grid">
+                {topics.map((topic) => (
+                  <button
+                    className="topic-card"
+                    key={topic.conceptId}
+                    onClick={() => setSelectedId(topic.conceptId)}
+                  >
+                    <div className="topic-card-top">
+                      <span className="topic-card-name">{topic.name}</span>
+                    </div>
+                    <div className="topic-card-meta">
+                      {topic.sourceCount} 篇资料 · {topic.claimCount} 条依据
+                    </div>
+                  </button>
+                ))}
+              </div>
+              {!query.trim() && !showAllTopics && filteredTopics.length > TOPIC_PREVIEW && (
+                <div className="topic-expand">
+                  <button className="btn btn-small" onClick={() => setShowAllTopics(true)}>
+                    展开全部（共 {filteredTopics.length} 个）
+                  </button>
+                </div>
+              )}
+            </>
           )}
         </>
       )}

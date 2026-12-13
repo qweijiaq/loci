@@ -17,6 +17,35 @@ export function relativeTime(timestamp: number): string {
   return new Date(timestamp).toLocaleDateString('zh-CN', { month: 'numeric', day: 'numeric' })
 }
 
+export function fullDateTime(timestamp: number): string {
+  return new Date(timestamp).toLocaleString('zh-CN', {
+    year: 'numeric',
+    month: '2-digit',
+    day: '2-digit',
+    hour: '2-digit',
+    minute: '2-digit',
+    second: '2-digit',
+  })
+}
+
+export function middleEllipsis(text: string, maxLength = 46): string {
+  if (!text || text.length <= maxLength) return text
+  const keep = Math.max(8, maxLength - 1)
+  const tail = Math.min(18, Math.max(8, Math.floor(keep * 0.42)))
+  const head = keep - tail
+  return `${text.slice(0, head)}…${text.slice(-tail)}`
+}
+
+export function groupToken(token: string, size = 4): string {
+  const clean = token.replace(/\s+/g, '')
+  if (clean.length <= size) return clean
+  const parts: string[] = []
+  for (let i = 0; i < clean.length; i += size) {
+    parts.push(clean.slice(i, i + size))
+  }
+  return parts.join(' ')
+}
+
 export function Highlight({ text, query }: { text: string; query: string }) {
   const needle = query.trim()
   if (!needle) return <>{text}</>

@@ -419,3 +419,27 @@ describe('empty database', () => {
     expect(relatedSources(db, 'missing')).toEqual([])
   })
 })
+
+describe('library workspace', () => {
+  it('previews original text without changing unread state', () => {
+    addSource({ id: 'preview' })
+    addPassage({ id: 'p', sourceId: 'preview', seq: 0, text: '正文片段' })
+    expect(itemDetail(db, 'preview', true).passages[0]?.text).toBe('正文片段')
+    expect(listInbox(db, { opened: 'no' })).toHaveLength(1)
+    itemDetail(db, 'preview')
+    expect(listInbox(db, { opened: 'no' })).toHaveLength(0)
+    expect(listInbox(db, { opened: 'yes' })).toHaveLength(1)
+  })
+  it('combines filters before pagination and breaks timestamp ties consistently', () => {
+    for (const id of ['alpha1', 'alpha2', 'alpha3', 'other']) {
+      addSource({ id, fetchedAt: 20, status: 'ready' })
+    }
+    addSource({ id: 'alpha4', fetchedAt: 21, openedAt: 23, status: 'ready' })
+    addSource({ id: 'alpha5', fetchedAt: 22 })
+    addSource({ id: 'alpha6', fetchedAt: 10, status: 'ready' })
+    const filter = { status: 'ready', opened: 'no', since: 15, origin: 'ALPHA', kind: 'text', limit: 2 } as const
+    expect(listInbox(db, filter).map(s => s.id)).toEqual(['alpha3', 'alpha2'])
+    expect(listInbox(db, { ...filter, offset: 2 }).map(s => s.id)).toEqual(['alpha1'])
+    expect(listInbox(db, { ...filter, kind: 'pdf' })).toHaveLength(0)
+  })
+})

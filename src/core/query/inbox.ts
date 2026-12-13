@@ -1,5 +1,6 @@
 import type {
   InboxItem,
+  InboxOptions,
   InboxPassage,
   ItemDetail,
   RelatedSource,
@@ -206,7 +207,7 @@ function buildItems(
 
 export function listInbox(
   db: Db,
-  options: { query?: string; status?: SourceStatus; limit?: number } = {},
+  options: InboxOptions = {},
 ): InboxItem[] {
   const limit = clampLimit(options.limit)
   const query = options.query?.trim()
@@ -223,13 +224,27 @@ export function listInbox(
     return items.sort((a, b) => b.fetchedAt - a.fetchedAt).slice(0, limit)
   }
 
-  const where = options.status
-    ? "WHERE s.status = ? AND s.uri NOT LIKE 'retry:%'"
-    : "WHERE s.uri NOT LIKE 'retry:%'"
-  const params: unknown[] = options.status ? [options.status] : []
-  params.push(limit)
+  const clauses = ["s.uri NOT LIKE 'retry:%'"]
+  const params: (string | number)[] = []
+  for (const [column, value] of [['status', options.status], ['kind', options.kind]] as const) {
+    if (value) {
+      clauses.push(`s.${column} = ?`)
+      params.push(value)
+    }
+  }
+  if (options.since) {
+    clauses.push('s.fetched_at >= ?')
+    params.push(options.since)
+  }
+  if (options.opened) clauses.push(options.opened === 'yes' ? 's.opened_at IS NOT NULL' : 's.opened_at IS NULL')
+  if (options.origin) {
+    clauses.push("instr(lower(s.uri || ' ' || coalesce(s.author, '')), lower(?)) > 0")
+    params.push(options.origin)
+  }
+  params.push(limit, Math.max(0, Math.trunc(options.offset || 0)))
   return db
-    .all<SourceRow>(`${SOURCE_SELECT} ${where} ORDER BY s.fetched_at DESC LIMIT ?`, ...params)
+    .all<SourceRow>(`${SOURCE_SELECT} WHERE ${clauses.join(' AND ')}
+      ORDER BY s.fetched_at DESC, s.id DESC LIMIT ? OFFSET ?`, ...params)
     .map(toInboxItem)
 }
 
@@ -469,13 +484,13 @@ export function relatedSources(db: Db, sourceId: string, limit = 5): RelatedSour
   })
 }
 
-export function itemDetail(db: Db, id: string): ItemDetail {
+export function itemDetail(db: Db, id: string, preview = false): ItemDetail {
   const row = db.get<SourceRow>(`${SOURCE_SELECT} WHERE s.id = ?`, id)
   if (!row) return { item: null, claims: [], passages: [], related: [] }
 
   // 打开即视为已读；只影响未读点，不代表读完了原文。
-  const openedAt = Date.now()
-  db.run('UPDATE source SET opened_at = ? WHERE id = ?', openedAt, id)
+  const openedAt = preview ? row.opened_at : Date.now()
+  if (!preview) db.run('UPDATE source SET opened_at = ? WHERE id = ?', openedAt, id)
 
   const claimIds = db
     .all<{ id: string }>(

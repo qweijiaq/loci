@@ -238,10 +238,10 @@ export async function ask(
   if (evidence.length === 0) {
     if (notes.length > 0) return noteOnlyAnswer(notes, started)
     return {
-      answer: '现有知识图谱里没有找到相关内容。',
+      answer: '已存资料里还没有找到和这个问题相关的内容。',
       mode: 'extractive',
       sufficient: false,
-      missing: '这个概念还没有进入图谱，先投喂几份相关资料。',
+      missing: '可以先存几篇相关资料，或点下方「深度研究」去公开来源补料。',
       claims: [],
       elapsedMs: Date.now() - started,
     }
@@ -582,11 +582,11 @@ export async function streamAnswer(
       type: 'done',
       answer: scope?.sinceDays
         ? `最近 ${scope.sinceDays} 天没有新增内容。`
-        : '现有知识图谱里没有找到相关内容。',
+        : '已存资料里还没有找到和这个问题相关的内容。',
       sufficient: false,
       missing: scope?.sinceDays
         ? '可以先存几条新内容，或者看全部收藏。'
-        : '这个概念还没有进入图谱，先投喂几份相关资料。',
+        : '可以先存几篇相关资料，或点下方「深度研究」去公开来源补料。',
       elapsedMs: Date.now() - started,
     })
     return

@@ -262,19 +262,21 @@ export function deleteThread(db: Db, id: string): boolean {
 export function updateNote(
   db: Db,
   id: string,
-  input: { title?: string; body?: string },
+  input: { title?: string; body?: string; addSource?: string },
 ): boolean {
-  const existing = db.get<{ id: string }>('SELECT id FROM note WHERE id = ?', id)
+  const existing = db.get<{ source_ids: string }>('SELECT source_ids FROM note WHERE id = ?', id)
   if (!existing) return false
   const title = typeof input.title === 'string' ? input.title.trim() : undefined
   const body = typeof input.body === 'string' ? input.body : undefined
-  if (title === undefined && body === undefined) return true
+  const ids = input.addSource ? [...new Set([...parseStringArray(existing.source_ids), input.addSource])] : null
+  if (title === undefined && body === undefined && !ids) return true
   db.run(
     `UPDATE note
-     SET title = COALESCE(?, title), body = COALESCE(?, body), updated_at = ?
+     SET title = COALESCE(?, title), body = COALESCE(?, body), source_ids = COALESCE(?, source_ids), updated_at = ?
      WHERE id = ?`,
     title && title.length > 0 ? title : null,
     body ?? null,
+    ids ? JSON.stringify(ids) : null,
     Date.now(),
     id,
   )
@@ -288,7 +290,14 @@ export function deleteNote(db: Db, id: string): boolean {
   return true
 }
 
-export function listNotes(db: Db, limit?: number): NoteSummary[] {
+export function listNotes(db: Db, limit?: number, sourceId?: string): NoteSummary[] {
+  if (sourceId) {
+    return db.all<NoteRow>(
+      `SELECT ${NOTE_COLUMNS} FROM note
+       WHERE EXISTS (SELECT 1 FROM json_each(source_ids) WHERE value = ?)
+       ORDER BY updated_at DESC, rowid DESC`, sourceId,
+    ).map(mapNote)
+  }
   return db
     .all<NoteRow>(
       `SELECT ${NOTE_COLUMNS} FROM note

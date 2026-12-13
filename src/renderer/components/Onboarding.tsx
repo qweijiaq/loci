@@ -1,11 +1,13 @@
-import { useState } from 'react'
+import { Landscape } from './Landscape.js'
+import { useEffect, useState } from 'react'
 
 export function Onboarding({
   hasConnection,
-  onDone,
+  onCapture, onDone,
   onOpenSettings,
 }: {
   hasConnection: boolean
+  onCapture: () => void
   onDone: () => void
   onOpenSettings: () => void
 }) {
@@ -16,18 +18,28 @@ export function Onboarding({
     onDone()
   }
 
+  // 全局监听 ESC：无论焦点在不在弹窗上都能一次性关闭，并写入已看过标记，避免下次又弹
+  useEffect(() => {
+    const handler = (event: KeyboardEvent) => {
+      if (event.isComposing) return
+      if (event.key === 'Escape') {
+        event.preventDefault()
+        finish()
+      }
+    }
+    window.addEventListener('keydown', handler)
+    return () => window.removeEventListener('keydown', handler)
+  }, [])
+
   return (
     <div
       className="onboarding-backdrop"
       role="dialog"
       aria-modal="true"
       aria-label="使用引导"
-      onKeyDown={(event) => {
-        if (event.key === 'Escape') onDone?.()
-      }}
-      tabIndex={-1}
     >
       <div className="onboarding">
+        <div className="onboarding-art"><Landscape /></div>
         <div className="onboarding-dots">
           {[0, 1].map((index) => (
             <span className={index === step ? 'on' : ''} key={index} />
@@ -37,17 +49,11 @@ export function Onboarding({
         {step === 0 && (
           <>
             <div className="onboarding-kicker">Loci · 忆所</div>
-            <h2 className="onboarding-title">今天读什么，读完记住什么</h2>
+            <h2 className="onboarding-title">欢迎来到忆所</h2>
             <p className="onboarding-copy">
-              不用维护知识库。每天读一篇值得读的，读完带走三句话；有问题再深挖，
-              周末看看这一周串起了什么。
+              在这里收藏文章，记下想法。每天挑一篇细读，周末回顾这一周的阅读与发现。
             </p>
-            <div className="onboarding-steps">
-              <span>今天读什么</span>
-              <span>读完带走</span>
-              <span>这周串起来</span>
-            </div>
-            <button className="btn btn-primary onboarding-next" onClick={() => setStep(1)}>
+            <button autoFocus className="btn btn-primary onboarding-next" onClick={() => setStep(1)}>
               开始
             </button>
           </>
@@ -62,23 +68,36 @@ export function Onboarding({
             <p className="onboarding-copy">
               {hasConnection
                 ? '存进来的内容会自动整理成中文导读和精读报告；你存过的也不会丢。'
-                : '整理、翻译和问答需要模型。也可以先在设置里看看界面，之后再补 Key。'}
+                : '整理、翻译和问答需要模型。也可以先逛逛界面，之后在设置里补上 Key。'}
             </p>
+            <p className="hint">添加链接或文件后，打开资料，选择「原文」开始阅读。选中一句话就能记笔记。</p>
             <div className="onboarding-actions">
-              {!hasConnection && (
-                <button
-                  className="btn"
-                  onClick={() => {
-                    finish()
-                    onOpenSettings()
-                  }}
-                >
-                  去设置连接
+              <button className="btn" onClick={() => { finish(); onCapture() }}>添加第一篇</button>
+              {!hasConnection ? (
+                <>
+                  <button
+                    autoFocus className="btn btn-ghost"
+                    onClick={() => {
+                      finish()
+                    }}
+                  >
+                    稍后再说
+                  </button>
+                  <button
+                    className="btn btn-primary"
+                    onClick={() => {
+                      finish()
+                      onOpenSettings()
+                    }}
+                  >
+                    去设置连接
+                  </button>
+                </>
+              ) : (
+                <button autoFocus className="btn btn-primary" onClick={finish}>
+                  进入今天
                 </button>
               )}
-              <button className="btn btn-primary" onClick={finish}>
-                进入今天
-              </button>
             </div>
           </>
         )}

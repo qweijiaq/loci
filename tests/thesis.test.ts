@@ -140,6 +140,26 @@ describe('thesis discovery & synthesis loop', () => {
     db.close()
   })
 
+  it('promote 幂等，且 listTheses 回填 promotedSourceId', async () => {
+    const db = seedWorld()
+    await discoverTheses(db, { runtime: { connections: [] }, modelRef: 'm:fast', generateJson: fakeDiscover() as never } as never)
+    const thesis = listTheses(db)[0]!
+    await writeThesisArticle(db, thesis.id, { runtime: { connections: [] }, modelRef: 'm:strong', generateJson: fakeDiscover() as never } as never)
+    decideThesis(db, thesis.id, 'approved')
+    const first = promoteThesisToSource(db, thesis.id)
+    const second = promoteThesisToSource(db, thesis.id)
+    expect(first).toBeTruthy()
+    expect(second).toBe(first) // 重复存回返回同一条，不产生重复资料
+    const count = db.get<{ n: number }>(
+      "SELECT COUNT(*) n FROM source WHERE uri = ?",
+      `synthesis://thesis/${thesis.id}`,
+    )?.n
+    expect(count).toBe(1)
+    const reloaded = listTheses(db).find((t) => t.id === thesis.id)
+    expect(reloaded?.promotedSourceId).toBe(first)
+    db.close()
+  })
+
   it('reject hides the thesis', async () => {
     const db = seedWorld()
     await discoverTheses(db, { runtime: { connections: [] }, modelRef: 'm:fast', generateJson: fakeDiscover() as never } as never)

@@ -370,14 +370,11 @@ async function runUiSmoke(): Promise<void> {
       document.querySelector('.item-passages-reader')?.textContent ?? ''
     ).trim().length
     const readerModeSwitch = Boolean(document.querySelector('.item-view-mode'))
-    document.querySelector('.item-back')?.click()
+    document.querySelector('.reader-tools button, .item-back')?.click()
     await sleep(600)
     const openLibraryTab = async (label, timeout = 5000) => {
-      libraryNav?.click()
-      await sleep(300)
-      const tab = [...document.querySelectorAll('.library-switch button')].find(
-        (button) => button.textContent?.trim().includes(label),
-      )
+      const tab = label === '列表' ? libraryNav :
+        [...document.querySelectorAll('.nav-shortcut')].find(el => el.textContent?.trim() === label)
       tab?.click()
       await sleep(400)
       await waitFor(() => Boolean(document.querySelector('.main-inner')), timeout)
@@ -408,7 +405,10 @@ async function runUiSmoke(): Promise<void> {
     }
     await openLibraryTab('列表', 9000)
     await sleep(500)
-    const inboxComposer = Boolean(document.querySelector('.inbox-composer'))
+    const addButton = document.querySelector('.library-desk .head-actions .btn-primary')
+    if (addButton?.getAttribute('aria-expanded') === 'false') addButton.click()
+    await sleep(100)
+    const inboxComposer = Boolean(document.querySelector('.inbox-composer:not([hidden])'))
     const inboxSearch = Boolean(document.querySelector('.inbox-search'))
     const inboxRows = document.querySelectorAll('.inbox-row').length
     const navItems = document.querySelectorAll('.nav-item').length
@@ -490,7 +490,7 @@ async function runUiSmoke(): Promise<void> {
     )
     cancelNoteEdit?.click()
     await sleep(300)
-    const noteBody = Boolean(document.querySelector('.note-body'))
+    const noteBody = Boolean(document.querySelector('.note-detail .article-markdown')?.textContent?.trim())
     const noteSources = Boolean(document.querySelector('.note-sources'))
 
     // 原文选中后新建笔记：新建的笔记应直接带着引用打开编辑。
@@ -603,7 +603,9 @@ async function runUiSmoke(): Promise<void> {
     )
     graphButton?.click()
     await waitFor(() => Boolean(document.querySelector('.topic-graph')), 5000)
-    const topicGraphVisible = Boolean(document.querySelector('.topic-graph'))
+    document.querySelector('.topic-graph-node')?.dispatchEvent(new MouseEvent('click', {bubbles:true}))
+    await waitFor(() => document.querySelector('.atlas-info .peek-text'), 3000)
+    const topicGraphVisible = Boolean(document.querySelector('.topic-graph') && document.querySelector('.atlas-info .peek-text'))
     const listButton = [...document.querySelectorAll('.topics-view .page-head button')]
       .filter((button) => button.textContent?.trim() === '看列表')
       .pop()
@@ -672,22 +674,22 @@ async function runUiSmoke(): Promise<void> {
 
     settingsNav?.click()
     await sleep(700)
-    const feedDiscoveryButton = [...document.querySelectorAll('button')].some(
-      (button) => button.textContent?.trim() === '从已存网站自动发现',
-    )
-    const translateToggle = (document.body.textContent ?? '').includes('外文自动翻译')
-    const exportMarkdownButton = [...document.querySelectorAll('button')].some(
-      (button) => button.textContent?.trim() === '导出全部为 Markdown',
-    )
-    const similarSourcesButton = [...document.querySelectorAll('button')].some(
-      (button) => button.textContent?.trim() === '检查相似来源',
-    )
-    const importButton = [...document.querySelectorAll('button')].some(
-      (button) => button.textContent?.trim() === '导入已有收藏',
-    )
-    const autoResearchToggle = (document.body.textContent ?? '').includes(
-      '证据不足自动补资料',
-    )
+    const showSettings = async (label) => {
+      const button = [...document.querySelectorAll('.settings-index button')].find(el => el.textContent?.trim() === label)
+      button?.click()
+      await sleep(120)
+      return document.querySelector('.settings-block:not([hidden])')
+    }
+    const includesButton = (block, label) => [...(block?.querySelectorAll('button') ?? [])].some(
+      b => b.textContent?.trim() === label && b.getClientRects().length > 0)
+    const translateToggle = Boolean((await showSettings('阅读与外观'))?.textContent?.includes('外文自动翻译'))
+    const research = await showSettings('研究与订阅')
+    const feedDiscoveryButton = includesButton(research, '扫描已存网站的订阅')
+    const autoResearchToggle = Boolean(research?.textContent?.includes('证据不足自动补资料'))
+    const transfers = await showSettings('导入与导出')
+    const exportMarkdownButton = includesButton(transfers, '导出全部为 Markdown')
+    const importButton = includesButton(transfers, '导入已有收藏')
+    const similarSourcesButton = includesButton(await showSettings('资料与存储'), '检查相似来源')
 
     return {
       rootChildren: document.getElementById('root')?.childElementCount ?? 0,
@@ -1383,7 +1385,7 @@ async function runLiveSmoke(): Promise<void> {
     // 返回单篇，再回收件箱搜索
     document.querySelector('.answer-back')?.click()
     await sleep(800)
-    document.querySelector('.item-back')?.click()
+    document.querySelector('.reader-tools button, .item-back')?.click()
     await sleep(800)
     const search = document.querySelector('.inbox-search')
     if (search) {
@@ -1446,7 +1448,7 @@ async function runLiveSmoke(): Promise<void> {
     )
     cancelNoteEdit?.click()
     await sleep(300)
-    const noteBody = Boolean(document.querySelector('.note-body'))
+    const noteBody = Boolean(document.querySelector('.note-detail .article-markdown')?.textContent?.trim())
 
     return {
       inboxRows,
@@ -1758,7 +1760,7 @@ for layer in encoder_layers:
   await capture('00c-reading-digest.png')
   await window.webContents.executeJavaScript(
     `(() => {
-      document.querySelector('.item-back')?.click()
+      document.querySelector('.reader-tools button, .item-back')?.click()
       return true
     })()`,
   )

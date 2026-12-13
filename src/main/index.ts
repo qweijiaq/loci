@@ -258,7 +258,7 @@ function registerCaptureShortcut(): void {
       const url = match[0]
       enqueueIngest({ kind: 'url', url })
       new ElectronNotification({
-        title: '已存入收件箱',
+        title: '已存入资料库',
         body: url.slice(0, 120),
       }).show()
     })

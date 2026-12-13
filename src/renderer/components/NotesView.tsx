@@ -1,26 +1,35 @@
+import { Icon } from './Icon.js'
 import { useEffect, useRef, useState } from 'react'
 
 import type { NoteSummary } from '../../shared/models.js'
+import { ArticleMarkdown } from './ArticleMarkdown.js'
 import { TextArea, TextField } from './controls.js'
-import { readError, relativeTime } from '../lib.js'
+import { fullDateTime, readError, relativeTime } from '../lib.js'
 
 export function NotesView({
+  modeSwitch,
   refreshKey,
   focusNoteId,
   startEditing = false,
   onStartWriting,
+  onOpenItem,
+  onOpenThread,
   onBack,
 }: {
+  modeSwitch: React.ReactNode
   refreshKey: number
   focusNoteId?: string | null
   startEditing?: boolean
   onStartWriting?: () => void
+  onOpenItem?: (id: string) => void
+  onOpenThread?: (id: string) => void
   onBack?: () => void
 }) {
   const [notes, setNotes] = useState<NoteSummary[]>([])
   const [titles, setTitles] = useState<Map<string, string>>(new Map())
   const [threadTitles, setThreadTitles] = useState<Map<string, string>>(new Map())
   const [expandedId, setExpandedId] = useState<string | null>(null)
+  const [expandedSourcesId, setExpandedSourcesId] = useState<string | null>(null)
   const [editingId, setEditingId] = useState<string | null>(null)
   const [draftTitle, setDraftTitle] = useState('')
   const [draftBody, setDraftBody] = useState('')
@@ -29,6 +38,8 @@ export function NotesView({
   const [saving, setSaving] = useState(false)
   const [notice, setNotice] = useState('')
   const [error, setError] = useState('')
+  const [search, setSearch] = useState('')
+  const [creating, setCreating] = useState(false)
   const focusHandled = useRef<string | null>(null)
 
   useEffect(() => {
@@ -142,26 +153,74 @@ export function NotesView({
     }
   }
 
+  async function createBlankNote() {
+    setCreating(true)
+    setError('')
+    try {
+      const id = await window.kg.saveNote({ title: '未命名笔记', body: '' })
+      const now = Date.now()
+      const note: NoteSummary = { id, title: '未命名笔记', body: '', sourceIds: [], threadId: null, updatedAt: now }
+      setNotes((current) => [note, ...current])
+      setExpandedId(id)
+      setEditingId(id)
+      setDraftTitle('未命名笔记')
+      setDraftBody('')
+      setNotice('已新建一条空笔记，写下你的想法')
+    } catch (err) {
+      setError(readError(err))
+    } finally {
+      setCreating(false)
+    }
+  }
+
+  const trimmedSearch = search.trim().toLowerCase()
+  const filteredNotes = trimmedSearch
+    ? notes.filter(
+        (note) =>
+          note.title.toLowerCase().includes(trimmedSearch) ||
+          note.body.toLowerCase().includes(trimmedSearch),
+      )
+    : notes
+
   return (
     <div className="main-inner notes-view">
       <div className="page-head">
         <div>
           <h1 className="page-title">笔记</h1>
-          <div className="page-sub">读完之后留下的判断和摘录。每一条都能回到原文。</div>
+          <div className="page-sub">阅读摘录、研究结论和写作草稿</div>
         </div>
         <div className="head-actions">
-          {onStartWriting && (
-            <button className="btn btn-small btn-primary" onClick={onStartWriting}>
-              从资料开始写
-            </button>
-          )}
-          {onBack && (
-            <button className="btn btn-small btn-ghost" onClick={onBack}>
-              返回今天
-            </button>
-          )}
+          {modeSwitch}
           <span className="hint">{loading ? '正在读取…' : `共 ${notes.length} 条`}</span>
         </div>
+      </div>
+
+      <div className="notes-toolbar">
+        {notes.length > 0 && (
+          <TextField
+            className="notes-search"
+            value={search}
+            onChange={setSearch}
+            placeholder="搜索笔记标题或正文…"
+          />
+        )}
+        <button
+          className="btn btn-small btn-primary"
+          disabled={creating}
+          onClick={() => void createBlankNote()}
+        >
+          {creating ? '新建中…' : '新建笔记'}
+        </button>
+        {notes.length > 0 && onStartWriting && (
+          <button className="btn btn-small" onClick={onStartWriting}>
+            从资料开始写
+          </button>
+        )}
+        {onBack && (
+          <button className="btn btn-small btn-ghost" onClick={onBack}>
+            返回
+          </button>
+        )}
       </div>
 
       {notice && <div className="inbox-notice">{notice}</div>}
@@ -179,9 +238,15 @@ export function NotesView({
         </div>
       )}
 
-      {notes.length > 0 && (
+      {notes.length > 0 && filteredNotes.length === 0 && (
+        <div className="panel inbox-empty">
+          <div className="inbox-empty-title">没有找到和「{search.trim()}」相关的笔记。</div>
+        </div>
+      )}
+
+      {filteredNotes.length > 0 && (
         <div className="notes-list">
-          {notes.map((note) => {
+          {filteredNotes.map((note) => {
             const expanded = expandedId === note.id
             const editing = editingId === note.id
             return (
@@ -193,16 +258,19 @@ export function NotesView({
                 <button
                   type="button"
                   className="note-row-head"
+                  aria-expanded={expanded}
                   onClick={() => {
                     setExpandedId(expanded ? null : note.id)
                     setConfirmingId(null)
                   }}
                 >
+                  <Icon name="notes" size={18} />
                   <span className="note-title">{note.title}</span>
-                  <span className="note-meta">
+                  <span className="note-meta" data-tip={fullDateTime(note.updatedAt)}>
                     {relativeTime(note.updatedAt)}
                     {note.sourceIds.length > 0 ? ` · 基于 ${note.sourceIds.length} 篇原文` : ''}
                   </span>
+                  <Icon name="down" />
                 </button>
 
                 {expanded && (
@@ -238,15 +306,49 @@ export function NotesView({
                       </div>
                     ) : (
                       <>
-                        <div className="note-body">{note.body}</div>
+                        <ArticleMarkdown
+                          text={note.body}
+                          onOpenLink={(url) => void window.kg.openExternal(url)}
+                        />
                         <div className="note-sources">
                           <span className="note-sources-label">引用</span>
                           {note.sourceIds.length > 0 ? (
-                            note.sourceIds.map((sourceId) => (
-                              <span className="note-source-chip" key={sourceId}>
-                                {titles.get(sourceId) ?? sourceId}
-                              </span>
-                            ))
+                            <div className="tag-row">
+                              {(expandedSourcesId === note.id
+                                ? note.sourceIds
+                                : note.sourceIds.slice(0, 3)
+                              ).map((sourceId) => {
+                                const title = titles.get(sourceId)
+                                return title ? (
+                                  <button
+                                    type="button"
+                                    className="note-source-chip clickable"
+                                    key={sourceId}
+                                    data-tip={`打开《${title}》`}
+                                    onClick={() => onOpenItem?.(sourceId)}
+                                  >
+                                    {title}
+                                  </button>
+                                ) : (
+                                  <span
+                                    className="note-source-chip missing"
+                                    key={sourceId}
+                                    data-tip="原资料已移走"
+                                  >
+                                    原资料已移走
+                                  </span>
+                                )
+                              })}
+                              {note.sourceIds.length > 3 && expandedSourcesId !== note.id && (
+                                <button
+                                  type="button"
+                                  className="tag-more"
+                                  onClick={() => setExpandedSourcesId(note.id)}
+                                >
+                                  +{note.sourceIds.length - 3}
+                                </button>
+                              )}
+                            </div>
                           ) : (
                             <span className="hint">没有关联原文</span>
                           )}
@@ -254,9 +356,13 @@ export function NotesView({
                         {note.threadId && (
                           <div className="note-thread">
                             <span className="note-sources-label">来自研究</span>
-                            <span className="note-thread-title">
+                            <button
+                              type="button"
+                              className="note-thread-title clickable"
+                              onClick={() => onOpenThread?.(note.threadId!)}
+                            >
                               {threadTitles.get(note.threadId) ?? '一次研究记录'}
-                            </span>
+                            </button>
                           </div>
                         )}
                         <div className="note-actions">

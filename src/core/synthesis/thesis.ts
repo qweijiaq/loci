@@ -27,6 +27,7 @@ export interface Thesis {
   status: ThesisStatus
   createdAt: number
   updatedAt: number
+  promotedSourceId?: string | null
 }
 
 export interface ThesisOptions {
@@ -78,6 +79,7 @@ function mapRow(row: {
   status: string
   created_at: number
   updated_at: number
+  promoted_source_id?: string | null
 }): Thesis {
   let evidence: ThesisEvidence[] = []
   try {
@@ -95,6 +97,7 @@ function mapRow(row: {
     status: row.status as ThesisStatus,
     createdAt: row.created_at,
     updatedAt: row.updated_at,
+    promotedSourceId: row.promoted_source_id ?? null,
   }
 }
 
@@ -102,11 +105,17 @@ function mapRow(row: {
 export function listTheses(db: Db, status?: 'candidate'): Thesis[] {
   const rows = status
     ? db.all<Parameters<typeof mapRow>[0]>(
-        `SELECT * FROM thesis WHERE status = ? ORDER BY updated_at DESC LIMIT 20`,
+        `SELECT t.*, (SELECT s.id FROM source s
+          WHERE s.uri = 'synthesis://thesis/' || t.id AND s.removed_at IS NULL
+          LIMIT 1) AS promoted_source_id
+         FROM thesis t WHERE t.status = ? ORDER BY t.updated_at DESC LIMIT 20`,
         status,
       )
     : db.all<Parameters<typeof mapRow>[0]>(
-        `SELECT * FROM thesis WHERE status <> 'rejected' ORDER BY updated_at DESC LIMIT 20`,
+        `SELECT t.*, (SELECT s.id FROM source s
+          WHERE s.uri = 'synthesis://thesis/' || t.id AND s.removed_at IS NULL
+          LIMIT 1) AS promoted_source_id
+         FROM thesis t WHERE t.status <> 'rejected' ORDER BY t.updated_at DESC LIMIT 20`,
       )
   return rows.map(mapRow)
 }
@@ -313,6 +322,13 @@ export function promoteThesisToSource(db: Db, thesisId: string): string | null {
   if (!thesis || thesis.status !== 'approved' || !thesis.article) return null
   const article = thesis.article
 
+  // 幂等：同一命题已存回资料库了就返回既有记录，避免连点产生重复
+  const existing = db.get<{ id: string }>(
+    'SELECT id FROM source WHERE uri = ? AND removed_at IS NULL',
+    `synthesis://thesis/${thesis.id}`,
+  )
+  if (existing) return existing.id
+
   let evidence: ThesisEvidence[] = []
   try {
     evidence = JSON.parse(thesis.evidence) as ThesisEvidence[]
@@ -328,7 +344,7 @@ export function promoteThesisToSource(db: Db, thesisId: string): string | null {
   db.tx(() => {
     db.run(
       `INSERT INTO source (id, uri, kind, title, fetched_at, content_hash, raw_path, status, is_synthesis, derivation_depth, meta, created_at)
-       VALUES (?, ?, 'note', ?, ?, ?, ?, 'ready', 1, 1, ?, ?)`,
+       VALUES (?, ?, 'synthesis', ?, ?, ?, ?, 'ready', 1, 1, ?, ?)`,
       sourceId,
       `synthesis://thesis/${thesis.id}`,
       title.slice(0, 120),

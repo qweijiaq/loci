@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useState } from 'react'
+import { lazy, Suspense, useCallback, useEffect, useState } from 'react'
 
 import type { AskScope } from '../shared/models.js'
 import type { PublicSettings } from '../shared/protocol.js'
@@ -7,14 +7,18 @@ import { GlobalSearch } from './components/GlobalSearch.js'
 import { Icon, type IconName } from './components/Icon.js'
 import { ItemView } from './components/ItemView.js'
 import { LibraryView, type LibraryMode } from './components/LibraryView.js'
-import { NotesView } from './components/NotesView.js'
 import { Onboarding } from './components/Onboarding.js'
-import { SettingsView } from './components/SettingsView.js'
 import { ThreadsView } from './components/ThreadsView.js'
 import { TodayView } from './components/TodayView.js'
 import { WeeklyView } from './components/WeeklyView.js'
 import { WriteView } from './components/WriteView.js'
+import { Tooltip, SidebarGrip, UndoRemoval, usePosition, Skeleton } from './workspace.js'
 import { applyTheme } from './theme.js'
+
+const SettingsView = lazy(async () => {
+  const { SettingsView } = await import('./components/SettingsView.js')
+  return { default: SettingsView }
+})
 
 type Tab = 'today' | 'library' | 'settings'
 
@@ -22,10 +26,9 @@ type AnswerOrigin = 'today' | 'library' | 'item' | 'threads'
 
 type View =
   | { kind: 'item'; id: string; passageId?: string; reading?: boolean }
-  | { kind: 'write'; sourceIds: string[]; topic?: string }
+  | { kind: 'write'; sourceIds: string[]; topic?: string; brief?: boolean }
   | { kind: 'weekly' }
   | { kind: 'threads'; focusId?: string }
-  | { kind: 'notes'; focusId?: string; edit?: boolean }
   | {
       kind: 'answer'
       question: string
@@ -41,12 +44,6 @@ const TABS: Tab[] = ['today', 'library', 'settings']
 /** 与 src/core/query/ask.ts 的 compareSources 保持一致。 */
 const COMPARE_QUESTION = '请对比这些资料：共同点、关键分歧、各自结论、哪篇更值得读。'
 
-const NAV: Array<{ id: Tab; label: string; icon: IconName }> = [
-  { id: 'today', label: '今天', icon: 'today' },
-  { id: 'library', label: '资料', icon: 'library' },
-  { id: 'settings', label: '设置', icon: 'settings' },
-]
-
 export function App() {
   const [tab, setTab] = useState<Tab>(() => {
     const saved = localStorage.getItem('kg.tab')
@@ -54,13 +51,37 @@ export function App() {
     if (saved === 'discovery' || saved === 'topics' || saved === 'notes') return 'library'
     return TABS.includes(saved as Tab) ? (saved as Tab) : 'today'
   })
-  const [view, setView] = useState<View | null>(null)
+  // 视图采用返回栈：无论从哪一层进入子页面，返回都能精确回到上一层
+  const [viewStack, setViewStack] = useState<View[]>([])
+  const view = viewStack[viewStack.length - 1] ?? null
+  const pushView = useCallback((next: View) => {
+    setViewStack((stack) => [...stack.slice(-9), next])
+  }, [])
+  const replaceView = useCallback((next: View) => {
+    setViewStack((stack) => (stack.length === 0 ? [next] : [...stack.slice(0, -1), next]))
+  }, [])
+  const popView = useCallback(() => setViewStack((stack) => stack.slice(0, -1)), [])
+  const resetViews = useCallback(() => setViewStack([]), [])
   const [sourceCount, setSourceCount] = useState(0)
   const [settings, setSettings] = useState<PublicSettings | null>(null)
   const [refreshKey, setRefreshKey] = useState(0)
   const [searchOpen, setSearchOpen] = useState(false)
   const [libraryMode, setLibraryMode] = useState<LibraryMode>('list')
+  const [noteFocus, setNoteFocus] = useState<{ id?: string; edit?: boolean } | null>(null)
   const [showOnboarding, setShowOnboarding] = useState(false)
+
+  const [collapsed, setCollapsed] = useState(() => localStorage.getItem('kg.rail') === '1')
+  const [width, setWidth] = useState(() => Number(localStorage.getItem('kg.width')) || 224)
+  const [removed, setRemoved] = useState<string[]>([])
+  const [capture, setCapture] = useState(0)
+  const [dragging, setDragging] = useState(false)
+  const mainRef = usePosition(view ? view.kind + (view.kind === 'item' ? view.id : viewStack.length)
+    : tab === 'library' ? libraryMode : tab)
+  const toggleRail = useCallback(() => setCollapsed(v => !v), [])
+  useEffect(() => {
+    localStorage.setItem('kg.rail', collapsed ? '1' : '0')
+    localStorage.setItem('kg.width', String(width))
+  }, [collapsed, width])
 
   const refresh = useCallback(async () => {
     try {
@@ -75,17 +96,6 @@ export function App() {
   useEffect(() => {
     void refresh()
   }, [refresh])
-
-  useEffect(() => {
-    const handler = (event: KeyboardEvent) => {
-      if ((event.metaKey || event.ctrlKey) && event.key.toLowerCase() === 'k') {
-        event.preventDefault()
-        setSearchOpen((open) => !open)
-      }
-    }
-    window.addEventListener('keydown', handler)
-    return () => window.removeEventListener('keydown', handler)
-  }, [])
 
   useEffect(() => {
     localStorage.setItem('kg.tab', tab)
@@ -116,163 +126,258 @@ export function App() {
   }, [refresh])
 
   const openItem = useCallback((id: string, passageId?: string) => {
-    setView({ kind: 'item', id, passageId })
-  }, [])
+    pushView({ kind: 'item', id, passageId })
+  }, [pushView])
 
   const startReading = useCallback((id: string) => {
-    setView({ kind: 'item', id, reading: true })
-  }, [])
+    pushView({ kind: 'item', id, reading: true })
+  }, [pushView])
 
   const ask = useCallback(
     (question: string, scope?: AskScope, options?: { autoResearch?: boolean }) => {
       const origin: AnswerOrigin =
         view?.kind === 'item'
           ? 'item'
-          : view?.kind === 'answer'
-            ? view.origin
-            : tab === 'today'
-              ? 'today'
-              : 'library'
-      setView({
+          : view?.kind === 'threads'
+            ? 'threads'
+            : view?.kind === 'answer'
+              ? view.origin
+              : tab === 'today'
+                ? 'today'
+                : 'library'
+      const next: View = {
         kind: 'answer',
         question,
         scope,
         origin,
         autoResearch: options?.autoResearch,
-      })
+      }
+      // 追问不算新一层：替换当前答案页，避免返回栈堆积
+      if (view?.kind === 'answer') replaceView(next)
+      else pushView(next)
     },
-    [view, tab],
+    [view, tab, pushView, replaceView],
   )
 
   const research = useCallback(
     (question: string) => {
       const origin: AnswerOrigin = tab === 'today' ? 'today' : 'library'
-      setView({ kind: 'answer', question, origin, autoResearch: true })
+      pushView({ kind: 'answer', question, origin, autoResearch: true })
     },
-    [tab],
+    [tab, pushView],
   )
 
-  const askWrite = useCallback((ids: string[], topic?: string) => {
-    setView({ kind: 'write', sourceIds: ids, topic })
-  }, [])
+  const askWrite = useCallback((ids: string[], topic?: string, brief?: boolean) => {
+    pushView({ kind: 'write', sourceIds: ids, topic, brief })
+  }, [pushView])
 
   const askCompare = useCallback((ids: string[]) => {
-    setView({
+    pushView({
       kind: 'answer',
       question: COMPARE_QUESTION,
       scope: { sourceIds: ids },
       compareIds: ids,
       origin: 'library',
     })
-  }, [])
+  }, [pushView])
 
   const openNote = useCallback((id: string, edit = false) => {
-    setView({ kind: 'notes', focusId: id, edit })
+    resetViews()
+    setNoteFocus({ id, edit })
+    setLibraryMode('notes')
+    setTab('library')
     setRefreshKey((key) => key + 1)
-  }, [])
+  }, [resetViews])
 
   const openLibrary = useCallback((mode: LibraryMode) => {
-    setView(null)
+    resetViews()
     setLibraryMode(mode)
     setTab('library')
-  }, [])
+  }, [resetViews])
 
   const openThread = useCallback((id: string) => {
-    setView({ kind: 'threads', focusId: id })
-  }, [])
+    pushView({ kind: 'threads', focusId: id })
+  }, [pushView])
 
   const openThreads = useCallback(() => {
-    setView({ kind: 'threads' })
-  }, [])
+    pushView({ kind: 'threads' })
+  }, [pushView])
 
   const openNotes = useCallback(() => {
-    setView({ kind: 'notes' })
-  }, [])
+    resetViews()
+    setNoteFocus(null)
+    setLibraryMode('notes')
+    setTab('library')
+  }, [resetViews])
 
   const openWeekly = useCallback(() => {
-    setView({ kind: 'weekly' })
-  }, [])
+    pushView({ kind: 'weekly' })
+  }, [pushView])
 
-  const openSettings = useCallback(() => {
-    setView(null)
+  const [preference, setPreference] = useState('')
+  const openSettings = useCallback((section?: unknown) => {
+    setPreference(typeof section === 'string' ? section : '')
+    resetViews()
     setTab('settings')
-  }, [])
+  }, [resetViews])
 
   const closeView = useCallback(() => {
-    setView(null)
+    popView()
     setRefreshKey((key) => key + 1)
-  }, [])
+  }, [popView])
 
   const backFromAnswer = useCallback(() => {
-    const current = view
-    if (
-      current?.kind === 'answer' &&
-      current.origin === 'item' &&
-      current.scope?.sourceId &&
-      !current.compareIds
-    ) {
-      setView({ kind: 'item', id: current.scope.sourceId })
-    } else {
-      setView(null)
-    }
+    // 返回栈保证回到打开答案页的那一层（文章 / 研究记录 / 今天 / 资料）
+    popView()
     setRefreshKey((key) => key + 1)
-  }, [view])
+  }, [popView])
 
-  const activeTab: Tab = view
-    ? view.kind === 'item' || view.kind === 'write'
-      ? 'library'
-      : view.kind === 'answer'
-        ? view.origin === 'today'
-          ? 'today'
-          : 'library'
-        : 'today'
-    : tab
+  const finishUndo = useCallback(() => {
+    setRemoved([])
+    onChanged()
+  }, [onChanged])
+
+  const addMaterial = useCallback(() => {
+    openLibrary('list')
+    setCapture(v => v + 1)
+  }, [openLibrary])
+  const home = useCallback(() => { resetViews(); setTab('today') }, [resetViews])
+  const commands = [
+    { label: '添加资料', key: '⌘N', run: addMaterial },
+    { label: '今天', key: '⌘1', run: home },
+    { label: '资料库', key: '⌘2', run: () => openLibrary('list') },
+    { label: '主题与关系图', key: '⌘3', run: () => openLibrary('topics') },
+    { label: '我的笔记', key: '⌘4', run: openNotes },
+    { label: '本周回顾', key: '⌘5', run: () => { if (view?.kind !== 'weekly') openWeekly() } },
+    { label: '想法时间线', key: '⌘6', run: () => openLibrary('thoughts') },
+    { label: '研究记录', key: '⌘7', run: () => { if (view?.kind !== 'threads') openThreads() } },
+    { label: '设置', key: '⌘,', run: openSettings },
+    { label: collapsed ? '展开侧栏' : '收起侧栏', key: '⌘\\', run: toggleRail },
+  ]
+
+  useEffect(() => {
+    const handler = (event: KeyboardEvent) => {
+      if (event.isComposing || event.defaultPrevented || showOnboarding || event.shiftKey || event.altKey) return
+      if (!event.metaKey && !event.ctrlKey) return
+      const key = event.key.toUpperCase()
+      if (!searchOpen && document.querySelector('[role="dialog"]')) return
+      if (key === 'K') {
+        event.preventDefault()
+        setSearchOpen(v => !v)
+        return
+      }
+      if (searchOpen) return
+      const command = commands.find(c => c.key === '⌘' + key)
+      if (command) {
+        event.preventDefault()
+        command.run()
+      }
+    }
+    window.addEventListener('keydown', handler)
+    return () => window.removeEventListener('keydown', handler)
+  })
+
+  async function dropFiles(files: File[]) {
+    try {
+      const paths = files.map(file => window.kg.pathForFile(file)).filter(Boolean)
+      if (!paths.length) throw new Error('无法读取拖入的文件')
+      await window.kg.ingest({ kind: 'paths', paths })
+      openLibrary('list')
+    } catch (err) { setDropError(String(err)) }
+  }
+  const [dropError, setDropError] = useState('')
+
+  const active = view?.kind === 'weekly' || view?.kind === 'threads'
+    ? view.kind
+    : view ? (view.kind === 'answer' && view.origin === 'today' ? 'today' : 'library')
+      : tab === 'library' && libraryMode !== 'list' ? libraryMode : tab
+
+  function navButton(id: IconName, label: string, action: () => void, shortcut = false) {
+    return (
+      <button
+        className={shortcut ? 'nav-shortcut' : 'nav-item'}
+        aria-label={label}
+        data-label={label}
+        aria-current={active === id ? 'page' : undefined}
+        onClick={action}
+      >
+        <Icon name={id} size={18} />
+        <span>{label}</span>
+      </button>
+    )
+  }
 
   return (
-    <div className="app">
-      <aside className="sidebar">
+    <div className={collapsed ? 'app rail-small' : 'app'} style={{ '--rail': width + 'px' } as React.CSSProperties}
+      onDragOver={e => {
+        if (!e.dataTransfer.types.includes('Files')) return
+        e.preventDefault()
+        if (!showOnboarding && !searchOpen) setDragging(true)
+      }}
+      onDragLeave={e => { if (!e.relatedTarget) setDragging(false) }}
+      onDrop={e => {
+        setDragging(false)
+        if (e.defaultPrevented || !e.dataTransfer.files.length) return
+        e.preventDefault()
+        if (!showOnboarding && !searchOpen) void dropFiles(Array.from(e.dataTransfer.files))
+      }}>
+      {dragging && <div className="drop-veil">松开以存入资料库</div>}
+      {dropError && <div className="undo-toast" role="alert">{dropError}<button className="btn" onClick={() => setDropError('')}>关闭</button></div>}
+      {removed.length > 0 && <UndoRemoval key={removed.join()} ids={removed} done={finishUndo} />}
+      <aside className="sidebar" inert={showOnboarding || searchOpen}>
+        <SidebarGrip collapsed={collapsed} toggle={toggleRail} width={width}
+          resize={v => setWidth(Math.round(Math.max(200, Math.min(v, 320))))} />
         <div className="brand">
-          <div className="brand-mark" />
-          <div>
-            <div className="brand-title">Loci</div>
-            <div className="brand-sub">忆所</div>
-          </div>
+          <svg className="brand-mark" viewBox="0 0 36 36" fill="currentColor" aria-hidden="true">
+            <path d="M2 4l14 6v23L2 27zM19 10l14-6v7l-14 6zM19 20l14-6v13l-14 6z" />
+          </svg>
+          <span className="brand-title">Loci</span>
+          <span className="brand-sub">忆所</span>
         </div>
 
-        <button className="sidebar-search" onClick={() => setSearchOpen(true)}>
-          <span>搜索</span>
+        <button className="sidebar-search" aria-label="搜索与命令" onClick={() => setSearchOpen(true)}>
+          <span className="sidebar-search-label">
+            <svg
+              className="sidebar-search-icon"
+              width="14"
+              height="14"
+              viewBox="0 0 16 16"
+              fill="none"
+              stroke="currentColor"
+              strokeWidth="1.6"
+              strokeLinecap="round"
+              strokeLinejoin="round"
+              aria-hidden="true"
+            >
+              <circle cx="7.2" cy="7.2" r="4.8" />
+              <path d="M10.8 10.8L14 14" />
+            </svg>
+            <span>搜索</span>
+          </span>
           <span className="sidebar-search-key">⌘K</span>
         </button>
 
-        <nav className="nav">
-          {NAV.map((item) => {
-            const active = item.id === activeTab
-            return (
-              <button
-                key={item.id}
-                className={active ? 'nav-item active' : 'nav-item'}
-                onClick={() => {
-                  setView(null)
-                  setTab(item.id)
-                }}
-              >
-                <span className="nav-icon">
-                  <Icon name={item.icon} />
-                </span>
-                {item.label}
-              </button>
-            )
-          })}
+        <nav className="nav" aria-label="工作区">
+          {navButton('today', '今天', home)}
+          {navButton('library', '资料', () => openLibrary('list'))}
+          {navButton('weekly', '本周', () => { if (view?.kind !== 'weekly') openWeekly() }, true)}
+          <span className="nav-caption">我的知识库</span>
+          {navButton('topics', '主题', () => openLibrary('topics'), true)}
+          {navButton('thoughts', '想法', () => openLibrary('thoughts'), true)}
+          {navButton('notes', '笔记', openNotes, true)}
+          {navButton('threads', '研究记录', () => { if (view?.kind !== 'threads') openThreads() }, true)}
         </nav>
-
         <div className="sidebar-foot">
           {settings?.demoMode && <div className="badge-demo">演示模式</div>}
+          {navButton('settings', '设置', openSettings)}
         </div>
       </aside>
 
-      <main className="main">
+      <main ref={mainRef} className="main" inert={showOnboarding || searchOpen}>
         {view && view.kind === 'item' ? (
           <ItemView
+            key={view.id}
+            onRemoved={setRemoved}
             sourceId={view.id}
             focusPassageId={view.passageId}
             startReading={view.reading}
@@ -280,7 +385,11 @@ export function App() {
             onAsk={ask}
             onOpenItem={openItem}
             onOpenNote={(id) => openNote(id, true)}
+            onOpenNotes={openNotes}
             onOpenWeekly={openWeekly}
+            onOpenSettings={openSettings}
+            onReplaceItem={(id) => replaceView({ kind: 'item', id })}
+            onChanged={onChanged}
           />
         ) : view && view.kind === 'weekly' ? (
           <WeeklyView
@@ -288,7 +397,7 @@ export function App() {
             onBack={closeView}
             onOpenItem={startReading}
             onResearch={research}
-            onWriteArticle={askWrite}
+            onWriteArticle={(ids) => askWrite(ids, undefined, true)}
           />
         ) : view && view.kind === 'threads' ? (
           <ThreadsView
@@ -297,19 +406,12 @@ export function App() {
             focusThreadId={view.focusId}
             onBack={closeView}
           />
-        ) : view && view.kind === 'notes' ? (
-          <NotesView
-            refreshKey={refreshKey}
-            focusNoteId={view.focusId}
-            startEditing={view.edit}
-            onStartWriting={() => openLibrary('list')}
-            onBack={closeView}
-          />
         ) : view && view.kind === 'write' ? (
           <WriteView
-            key={`${view.sourceIds.join(',')}${view.topic ? `|${view.topic}` : ''}`}
+            key={`${view.sourceIds.join(',')}${view.topic ? `|${view.topic}` : ''}${view.brief ? '|brief' : ''}`}
             sourceIds={view.sourceIds}
             initialTopic={view.topic}
+            brief={view.brief}
             onBack={closeView}
           />
         ) : view && view.kind === 'answer' ? (
@@ -321,6 +423,7 @@ export function App() {
             autoResearch={view.autoResearch ?? settings?.autoResearch ?? false}
             onBack={backFromAnswer}
             onFollowUp={ask}
+            onOpenNote={(id) => openNote(id)}
           />
         ) : tab === 'today' ? (
           <TodayView
@@ -332,24 +435,39 @@ export function App() {
             onOpenThread={openThread}
             onOpenThreads={openThreads}
             onOpenNote={(id) => openNote(id)}
+            onOpenNotes={openNotes}
             onOpenLibrary={openLibrary}
             onOpenWeekly={openWeekly}
             onChanged={onChanged}
+            hasConnection={
+              Boolean(settings?.demoMode) ||
+              (settings?.connections.some((connection) => connection.usable) ?? false)
+            }
+            onOpenSettings={() => openSettings('模型与服务')}
           />
         ) : tab === 'library' ? (
           <LibraryView
+            onRemoved={setRemoved}
+            capture={capture}
+            onCaptured={() => setCapture(0)}
             mode={libraryMode}
             onMode={setLibraryMode}
             refreshKey={refreshKey}
+            noteFocus={noteFocus}
             onOpenItem={openItem}
-            onOpenSettings={openSettings}
+            onOpenSettings={() => openSettings('模型与服务')}
+            onOpenThread={openThread}
             onAsk={ask}
             onAskCompare={askCompare}
             onAskWrite={askWrite}
             onWrite={askWrite}
+            totalSources={sourceCount}
+            onChanged={onChanged}
           />
         ) : (
-          <SettingsView demoMode={settings?.demoMode ?? false} onSaved={onChanged} />
+          <Suspense fallback={<Skeleton />}>
+            <SettingsView key={preference} initialSection={preference} demoMode={settings?.demoMode ?? false} onSaved={onChanged} />
+          </Suspense>
         )}
       </main>
 
@@ -360,19 +478,26 @@ export function App() {
             setShowOnboarding(false)
             onChanged()
           }}
+          onCapture={addMaterial}
           onOpenSettings={() => {
             setShowOnboarding(false)
-            openSettings()
+            openSettings('模型与服务')
           }}
         />
       )}
 
+      <Tooltip />
       <GlobalSearch
+        commands={commands}
         open={searchOpen}
         onClose={() => setSearchOpen(false)}
         onOpenSource={(id, passageId) => {
           setSearchOpen(false)
           openItem(id, passageId)
+        }}
+        onOpenNote={(id) => {
+          setSearchOpen(false)
+          openNote(id)
         }}
         onAsk={ask}
       />

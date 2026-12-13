@@ -427,6 +427,7 @@ export async function pumpJobs(): Promise<void> {
       broadcastJobs()
     })
     job.batch = batch
+    job.resultSourceId = batch.receipts[0]?.sourceId
     job.claims = batch.receipts.reduce((total, receipt) => total + receipt.claimsKept, 0)
     job.units = batch.receipts.reduce((total, receipt) => total + (receipt.units ?? 0), 0)
     await job.onSuccess?.(batch)
@@ -1121,7 +1122,7 @@ export async function doRestartCaptureServer(): Promise<void> {
         if (request.kind === 'url') {
           enqueueIngest({ kind: 'url', url: request.url }, request.title || request.url)
           new ElectronNotification({
-            title: '已存入收件箱',
+            title: '已存入资料库',
             body: request.title || request.url,
           }).show()
         } else {
@@ -1130,7 +1131,7 @@ export async function doRestartCaptureServer(): Promise<void> {
             request.title || '手机保存',
           )
           new ElectronNotification({
-            title: '已存入收件箱',
+            title: '已存入资料库',
             body: request.title || request.text.slice(0, 80),
           }).show()
         }

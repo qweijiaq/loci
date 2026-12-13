@@ -647,3 +647,17 @@ describe('searchJuejin', () => {
     expect(results[0]?.summary).toContain('long form')
   })
 })
+
+it('stops research between planning and search on cancellation', async () => {
+  const c = new AbortController()
+  let searched = false
+  await expect(runResearch({
+    question: 'test', knownUrls: new Set(), signal: c.signal,
+    plan: async () => { c.abort(); return ['test'] },
+    search: async () => { searched = true; return [] },
+    rank: async rows => rows, select: async rows => rows,
+    ingest: async () => { throw new Error('unexpected import') },
+    onEvent: () => {},
+  })).rejects.toMatchObject({ name: 'AbortError' })
+  expect(searched).toBe(false)
+})

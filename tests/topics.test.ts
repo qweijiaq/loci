@@ -260,3 +260,11 @@ describe('suggestTopicMerges / mergeTopics', () => {
     ).toBe(false)
   })
 })
+
+it('omits removed sources from graph paths and evidence', () => {
+  seed()
+  db.run('UPDATE source SET removed_at = 1 WHERE id = ?', 's1')
+  expect(topicGraph(db).edges).toEqual([])
+  expect(conceptDetail(db, 'attn')?.sources.map(s => s.id)).toEqual(['s2'])
+  expect(conceptDetail(db, 'attn')?.claims.map(c => c.sourceId)).toEqual(['s2'])
+})

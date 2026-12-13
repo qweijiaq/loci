@@ -66,6 +66,12 @@ interface StoredSettings {
   autoBackupEnabled: boolean
   autoBackupDir: string
   lastAutoBackupAt: number | null
+  /** 分享到七牛：AccessKey / SecretKey 走 safeStorage 加密，其余是公开信息 */
+  shareQiniuAkEnc: string
+  shareQiniuSkEnc: string
+  shareQiniuBucket: string
+  shareQiniuDomain: string
+  shareQiniuPrefix: string
   concurrency: ConcurrencySettings
   connections: StoredConnection[]
   legacyUpgradedAt?: number | null
@@ -117,6 +123,11 @@ const DEFAULTS: StoredSettings = {
   autoBackupEnabled: false,
   autoBackupDir: '',
   lastAutoBackupAt: null,
+  shareQiniuAkEnc: '',
+  shareQiniuSkEnc: '',
+  shareQiniuBucket: '',
+  shareQiniuDomain: '',
+  shareQiniuPrefix: 'loci',
   concurrency: {
     docs: clampInt(process.env.KG_DOC_CONCURRENCY, 2, 1, 8),
     extracts: clampInt(process.env.KG_EXTRACT_CONCURRENCY, 4, 1, 12),
@@ -601,6 +612,24 @@ export function webSearchConfig(): {
   return { provider: stored.searchProvider, apiKey }
 }
 
+/** 分享用七牛配置（密钥已解密）。 */
+export function shareQiniuConfig(): {
+  accessKey: string
+  secretKey: string
+  bucket: string
+  domain: string
+  prefix: string
+} {
+  const stored = readSettings()
+  return {
+    accessKey: decryptKey(stored.shareQiniuAkEnc ?? ''),
+    secretKey: decryptKey(stored.shareQiniuSkEnc ?? ''),
+    bucket: stored.shareQiniuBucket ?? '',
+    domain: stored.shareQiniuDomain ?? '',
+    prefix: stored.shareQiniuPrefix ?? 'loci',
+  }
+}
+
 export function publicSettings(stored = readSettings()): PublicSettings {
   return {
     fastModel: stored.fastModel,
@@ -643,6 +672,10 @@ export function publicSettings(stored = readSettings()): PublicSettings {
     autoBackupEnabled: stored.autoBackupEnabled ?? false,
     autoBackupDir: stored.autoBackupDir ?? '',
     lastAutoBackupAt: stored.lastAutoBackupAt ?? null,
+    shareQiniuConfigured: Boolean(decryptKey(stored.shareQiniuAkEnc ?? '') && decryptKey(stored.shareQiniuSkEnc ?? '')),
+    shareQiniuBucket: stored.shareQiniuBucket ?? '',
+    shareQiniuDomain: stored.shareQiniuDomain ?? '',
+    shareQiniuPrefix: stored.shareQiniuPrefix ?? 'loci',
     concurrency: normalizeConcurrency(stored.concurrency),
     connections: stored.connections.map(toPublic),
     legacyUpgradedAt: stored.legacyUpgradedAt ?? null,
@@ -737,6 +770,22 @@ export function patchSettings(patch: SettingsPatch): PublicSettings {
   }
   if (patch.lastAutoBackupAt !== undefined) {
     stored.lastAutoBackupAt = patch.lastAutoBackupAt
+  }
+  if (typeof patch.shareQiniuAk === 'string') {
+    stored.shareQiniuAkEnc = patch.shareQiniuAk.trim() ? encryptKey(patch.shareQiniuAk.trim()) : ''
+  }
+  if (typeof patch.shareQiniuSk === 'string') {
+    stored.shareQiniuSkEnc = patch.shareQiniuSk.trim() ? encryptKey(patch.shareQiniuSk.trim()) : ''
+  }
+  if (typeof patch.shareQiniuBucket === 'string') {
+    stored.shareQiniuBucket = patch.shareQiniuBucket.trim()
+  }
+  if (typeof patch.shareQiniuDomain === 'string') {
+    stored.shareQiniuDomain = patch.shareQiniuDomain.trim().replace(/\/+$/, '')
+  }
+  if (typeof patch.shareQiniuPrefix === 'string') {
+    stored.shareQiniuPrefix =
+      patch.shareQiniuPrefix.trim().replace(/^\/+|\/+$/g, '').replace(/[^a-zA-Z0-9/_-]/g, '') || 'loci'
   }
   if (patch.concurrency) {
     stored.concurrency = normalizeConcurrency({ ...stored.concurrency, ...patch.concurrency })

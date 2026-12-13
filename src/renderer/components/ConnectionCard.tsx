@@ -32,7 +32,7 @@ export function modelWarning(ref: string, connections: ConnectionPublic[]): stri
   if (!ref) return undefined
   const name = ref.slice(0, ref.indexOf(':'))
   const connection = connections.find((item) => item.name === name)
-  if (!connection) return `模型前缀「${name}」没有对应的连接`
+  if (!connection) return `模型名称前缀「${name}」没有对应的连接`
   if (!connection.enabled) return `连接「${name}」已停用`
   if (!connection.usable) return `连接「${name}」还没有配置 Key`
   return undefined
@@ -43,6 +43,7 @@ export function ConnectionCard({
   draft,
   providers,
   onSaved,
+  onCreated,
   onDeleted,
   onCancel,
 }: {
@@ -50,6 +51,8 @@ export function ConnectionCard({
   draft?: Draft
   providers: ProviderStatus[]
   onSaved: () => void
+  /** 新建连接保存成功后回调（用于在父层做一次连通性测试，避免被卸载吞掉结果） */
+  onCreated?: (id: string, name: string) => void
   onDeleted?: () => void
   onCancel?: () => void
 }) {
@@ -98,9 +101,9 @@ export function ConnectionCard({
         enabled,
       })
       onSaved()
-      // 新建连接保存成功后自动测一次，省掉「先保存再点测试」的来回
+      // 新建连接成功后在父层触发一次连通性测试；本卡片马上会被卸载，不能在这里测
       const saved = settings.connections?.find((item) => item.name === name)
-      if (isNew && saved?.usable) void runTest(saved.id)
+      if (isNew && saved) onCreated?.(saved.id, name)
     } catch (err) {
       setError(String(err instanceof Error ? err.message : err).slice(0, 200))
     } finally {
@@ -186,15 +189,37 @@ export function ConnectionCard({
           className="conn-name"
           value={name}
           onChange={setName}
-          placeholder="连接名（模型前缀）"
+          placeholder="连接名（用作模型名称前缀）"
         />
-        <span className={connection?.hasKey ? 'key-dot on' : 'key-dot'} />
+        <span
+          className={connection?.hasKey ? 'key-dot on' : 'key-dot'}
+          data-tip={connection?.hasKey ? '已配置 Key' : '尚未配置 Key'}
+          aria-hidden="true"
+        />
+        <span className="hint">{connection?.hasKey ? '已配 Key' : '未配 Key'}</span>
         <button
           className={enabled ? 'switch on' : 'switch'}
-                role="switch"
-                aria-checked={enabled}
-          onClick={() => setEnabled((value) => !value)}
-          aria-label="enable connection"
+          role="switch"
+          aria-checked={enabled}
+          aria-label="启用此连接"
+          onClick={() => {
+            const next = !enabled
+            setEnabled(next)
+            // 已保存的连接：开关即生效，避免「改了没保存」的疑惑
+            if (connection) {
+              void window.kg
+                .saveConnection({
+                  id: connection.id,
+                  name,
+                  provider,
+                  baseUrl,
+                  models,
+                  enabled: next,
+                })
+                .then(() => onSaved())
+                .catch((err) => setError(readError(err)))
+            }
+          }}
         />
       </div>
 
@@ -260,7 +285,7 @@ export function ConnectionCard({
           className="btn btn-small"
           onClick={() => void fetchModels()}
           disabled={busy}
-          title="从端点读取这个连接实际可用的模型"
+          data-tip="从端点读取这个连接实际可用的模型"
         >
           {suggestedSource === 'live' ? '重新拉取' : '拉取端点模型'}
         </button>
@@ -298,7 +323,7 @@ export function ConnectionCard({
           )}
           <details className="conn-model-manual">
             <summary>手动填写模型 id</summary>
-            <div style={{ marginTop: 8 }}>
+            <div style={{ marginTop: 'var(--space-2)' }}>
               <ChipInput
                 value={models.filter((model) => !suggested.includes(model))}
                 onChange={(manual) =>
@@ -363,7 +388,7 @@ export function TestChip({ state }: { state: TestState }) {
   if (!state) return null
   if (state === 'testing') return <span className="test-chip testing">测试中…</span>
   return (
-    <span className={state.ok ? 'test-chip ok' : 'test-chip fail'} title={state.message}>
+    <span className={state.ok ? 'test-chip ok' : 'test-chip fail'} data-tip={state.message}>
       {state.ok ? `✓ ${state.latencyMs}ms` : state.message}
     </span>
   )
@@ -397,11 +422,13 @@ export function ModelPicker({
   }, [options])
 
   const isCustom = value.length > 0 && !options.some((option) => option.value === value)
+  // 自定义模式独立于 value：选「自定义 id…」时 value 还是空的，不能靠 isCustom 判断输入框是否显示
+  const [customMode, setCustomMode] = useState(isCustom)
   const selectOptions = [
     ...grouped.flatMap(([group, items]) =>
       items.map((item) => ({ value: item.value, label: item.label, group })),
     ),
-    { value: '__custom__', label: isCustom ? `自定义（${value || '未填写'}）` : '自定义 id…' },
+    { value: '__custom__', label: customMode ? `自定义（${value || '未填写'}）` : '自定义 id…' },
   ]
 
   return (
@@ -409,19 +436,20 @@ export function ModelPicker({
       <div className="model-label">{title}</div>
       <div className="model-controls">
         <Select
-          value={isCustom ? '__custom__' : value}
+          value={customMode ? '__custom__' : value}
           options={selectOptions}
           placeholder="选择一个模型…"
           onChange={(next) => {
             if (next === '__custom__') {
-              if (!isCustom) onChange('')
+              setCustomMode(true)
             } else {
+              setCustomMode(false)
               onChange(next)
             }
           }}
         />
 
-        {isCustom && (
+        {customMode && (
           <TextField
             value={value}
             onChange={onChange}
@@ -435,7 +463,7 @@ export function ModelPicker({
         <TestChip state={state} />
       </div>
       {warning && (
-        <div className="hint" style={{ color: 'var(--warn)', marginTop: 6 }}>
+        <div className="hint hint-warn" style={{ marginTop: 'var(--space-1h)' }}>
           {warning}
         </div>
       )}
