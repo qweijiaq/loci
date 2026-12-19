@@ -1,3 +1,5 @@
+import { Feedback } from './Feedback.js'
+import { History } from './History.js'
 import { Icon } from './Icon.js'
 import { useEffect, useRef, useState } from 'react'
 
@@ -25,6 +27,23 @@ export function NotesView({
   onOpenThread?: (id: string) => void
   onBack?: () => void
 }) {
+  const [importOpen,toggleImport]=useState(false)
+  const [pasted,setPasted]=useState('')
+  const [importing,wait]=useState(false)
+  const trigger=useRef<HTMLButtonElement>(null)
+  const importer=useRef<HTMLDivElement>(null)
+  useEffect(()=>{if(importOpen)importer.current?.querySelector('textarea')?.focus()},[importOpen])
+  async function importNotes(files:File[]){
+    setError('');wait(true)
+    try{
+      const rows=files.length?await Promise.all(files.filter(f=>/\.(md|markdown)$/i.test(f.name)).map(async f=>({name:f.name,body:await f.text()}))):[{name:'导入笔记.md',body:pasted}]
+      if(!rows.length)throw new Error('请选择 .md 或 .markdown 文件')
+      const n=await window.kg.work('importNotes',rows)
+      if(n)setNotes(await window.kg.notes())
+      setNotice('已导入 '+n+' 条笔记'+(n<rows.length?'，跳过 '+(rows.length-n)+' 条空白或重复笔记':''))
+      setPasted('');toggleImport(false);trigger.current?.focus()
+    }catch(e){setError(readError(e))}finally{wait(false)}
+  }
   const [notes, setNotes] = useState<NoteSummary[]>([])
   const [titles, setTitles] = useState<Map<string, string>>(new Map())
   const [threadTitles, setThreadTitles] = useState<Map<string, string>>(new Map())
@@ -37,6 +56,12 @@ export function NotesView({
   const [loading, setLoading] = useState(true)
   const [saving, setSaving] = useState(false)
   const [notice, setNotice] = useState('')
+  const [savedId, setSavedId] = useState<string | null>(null)
+  useEffect(() => {
+    if (!savedId) return
+    const timer = window.setTimeout(() => setSavedId(null), 4000)
+    return () => window.clearTimeout(timer)
+  }, [savedId])
   const [error, setError] = useState('')
   const [search, setSearch] = useState('')
   const [creating, setCreating] = useState(false)
@@ -46,7 +71,7 @@ export function NotesView({
     let cancelled = false
     setLoading(true)
     setError('')
-    void Promise.all([window.kg.notes(), window.kg.inbox(), window.kg.threads()])
+    void Promise.all([window.kg.notes(), window.kg.inbox({ limit: 500 }), window.kg.threads()])
       .then(([list, inbox, threads]) => {
         if (cancelled) return
         setNotes(list)
@@ -74,7 +99,11 @@ export function NotesView({
   }, [refreshKey])
 
   useEffect(() => {
-    if (!focusNoteId || focusHandled.current === focusNoteId) return
+    if (!focusNoteId) {
+      focusHandled.current = null
+      return
+    }
+    if (focusHandled.current === focusNoteId) return
     const note = notes.find((entry) => entry.id === focusNoteId)
     if (!note) return
     focusHandled.current = focusNoteId
@@ -98,6 +127,7 @@ export function NotesView({
   }, [focusNoteId, notes, startEditing])
 
   function startEdit(note: NoteSummary) {
+    setSavedId(null)
     setEditingId(note.id)
     setDraftTitle(note.title)
     setDraftBody(note.body)
@@ -122,7 +152,8 @@ export function NotesView({
         ),
       )
       setEditingId(null)
-      setNotice('笔记已保存')
+      setNotice('')
+      setSavedId(note.id)
     } catch (err) {
       setError(readError(err))
     } finally {
@@ -211,8 +242,12 @@ export function NotesView({
         >
           {creating ? '新建中…' : '新建笔记'}
         </button>
+        <button ref={trigger} className="btn btn-small btn-ghost" aria-expanded={importOpen} onClick={() => {
+          setNotice('')
+          toggleImport(!importOpen)
+        }}>导入 Markdown</button>
         {notes.length > 0 && onStartWriting && (
-          <button className="btn btn-small" onClick={onStartWriting}>
+          <button className="btn btn-small btn-ghost" onClick={onStartWriting}>
             从资料开始写
           </button>
         )}
@@ -223,7 +258,18 @@ export function NotesView({
         )}
       </div>
 
-      {notice && <div className="inbox-notice">{notice}</div>}
+      {importOpen&&<div ref={importer} className="note-import desk-editor" onDragOver={e=>{e.preventDefault();e.stopPropagation()}}
+        onDrop={e=>{e.preventDefault();if(!importing&&e.dataTransfer.files.length)void importNotes(Array.from(e.dataTransfer.files))}}
+        onKeyDown={e=>{if(e.key==='Escape'&&!e.nativeEvent.isComposing){toggleImport(false);trigger.current?.focus()}}}>
+        <h3>导入 Markdown</h3>
+        <small>拖入一个或多个 Markdown 文件，或粘贴正文。首行一级标题会用作笔记名称。</small>
+        <TextArea placeholder="粘贴 Markdown 正文" value={pasted} onChange={setPasted} minHeight={120}/>
+        <div className="desk-flex">
+          <button className="btn btn-primary" disabled={importing||!pasted.trim()} onClick={()=>void importNotes([])}>存为笔记</button>
+          <button className="btn" onClick={()=>{toggleImport(false);trigger.current?.focus()}}>取消</button>
+        </div>
+      </div>}
+      <Feedback message={notice} />
       {error && <div className="error">{error}</div>}
 
       {!loading && notes.length === 0 && !error && (
@@ -264,10 +310,12 @@ export function NotesView({
                     setConfirmingId(null)
                   }}
                 >
-                  <Icon name="notes" size={18} />
+                  <Icon name="notes" size={16} />
                   <span className="note-title">{note.title}</span>
                   <span className="note-meta" data-tip={fullDateTime(note.updatedAt)}>
-                    {relativeTime(note.updatedAt)}
+                    {savedId === note.id ? (
+                      <span className="note-saved" role="status"><Icon name="check" size={14} />已保存</span>
+                    ) : relativeTime(note.updatedAt)}
                     {note.sourceIds.length > 0 ? ` · 基于 ${note.sourceIds.length} 篇原文` : ''}
                   </span>
                   <Icon name="down" />
@@ -399,6 +447,17 @@ export function NotesView({
                               删除
                             </button>
                           )}
+                          <History
+                            kind="note"
+                            target={note.id}
+                            onUse={(raw) => {
+                              const prior = JSON.parse(raw)
+                              setSavedId(null)
+                              setDraftTitle(prior.title)
+                              setDraftBody(prior.body)
+                              setEditingId(note.id)
+                            }}
+                          />
                         </div>
                       </>
                     )}

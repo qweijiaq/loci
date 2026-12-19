@@ -28,15 +28,15 @@ interface Heading {
   title: string
 }
 
-const TARGET_TOKENS = 500
-const MAX_TOKENS = 900
+const TARGET_TOKENS = 900
+const MAX_TOKENS = 1400
 const MIN_TOKENS = 60
 
 /**
  * 按结构切片：
  *   1. 不跨 block（PDF 页 / 音视频块是硬边界）
  *   2. 不跨句子
- *   3. 目标 500 token，上限 900
+ *   3. 目标 900 token，上限 1400
  *   4. 保留标题层级，作为 section_path
  */
 export function segmentDoc(doc: ParsedDoc): PassageDraft[] {

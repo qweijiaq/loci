@@ -57,7 +57,7 @@ export function ConnectionCard({
   onCancel?: () => void
 }) {
   const [name, setName] = useState(draft?.name ?? connection?.name ?? '')
-  const [provider, setProvider] = useState(draft?.provider ?? connection?.provider ?? 'opencode-go')
+  const [provider, setProvider] = useState(draft?.provider ?? connection?.provider ?? 'deepseek')
   const [baseUrl, setBaseUrl] = useState(draft?.baseUrl ?? connection?.baseUrl ?? '')
   const [apiKey, setApiKey] = useState(draft?.apiKey ?? '')
   const [models, setModels] = useState<string[]>(draft?.models ?? connection?.models ?? [])
@@ -69,7 +69,7 @@ export function ConnectionCard({
   const [busy, setBusy] = useState(false)
   // 卡片里可点选的模型清单：默认内置目录，拉取端点后换成实时列表
   const [suggested, setSuggested] = useState<string[]>(
-    () => providerInfo(draft?.provider ?? connection?.provider ?? 'opencode-go')?.models ?? [],
+    () => providerInfo(draft?.provider ?? connection?.provider ?? 'deepseek')?.models ?? [],
   )
   const [suggestedSource, setSuggestedSource] = useState<'catalog' | 'live'>('catalog')
 

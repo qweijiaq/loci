@@ -1,3 +1,4 @@
+import { useStarterPack } from './useStarterPack.js'
 import { Landscape } from './Landscape.js'
 import { useEffect, useState } from 'react'
 
@@ -5,23 +6,26 @@ export function Onboarding({
   hasConnection,
   onCapture, onDone,
   onOpenSettings,
+  onLoadStarterPack,
 }: {
   hasConnection: boolean
   onCapture: () => void
   onDone: () => void
   onOpenSettings: () => void
+  onLoadStarterPack?: () => Promise<void>
 }) {
   const [step, setStep] = useState(0)
+  const starter = useStarterPack(onLoadStarterPack, finish)
 
   function finish() {
     localStorage.setItem('kg.onboarded', '1')
     onDone()
   }
 
-  // 全局监听 ESC：无论焦点在不在弹窗上都能一次性关闭，并写入已看过标记，避免下次又弹
+  // 导入事务结束前保持引导可见，失败后可重试。
   useEffect(() => {
     const handler = (event: KeyboardEvent) => {
-      if (event.isComposing) return
+      if (event.isComposing || starter.busy) return
       if (event.key === 'Escape') {
         event.preventDefault()
         finish()
@@ -29,7 +33,7 @@ export function Onboarding({
     }
     window.addEventListener('keydown', handler)
     return () => window.removeEventListener('keydown', handler)
-  }, [])
+  }, [starter.busy])
 
   return (
     <div
@@ -71,12 +75,24 @@ export function Onboarding({
                 : '整理、翻译和问答需要模型。也可以先逛逛界面，之后在设置里补上 Key。'}
             </p>
             <p className="hint">添加链接或文件后，打开资料，选择「原文」开始阅读。选中一句话就能记笔记。</p>
+            {starter.error && <p className="error" role="alert">{starter.error}</p>}
             <div className="onboarding-actions">
-              <button className="btn" onClick={() => { finish(); onCapture() }}>添加第一篇</button>
+              <button disabled={starter.busy} className="btn" onClick={() => { finish(); onCapture() }}>添加第一篇</button>
+              {onLoadStarterPack && (
+                <button
+                  className="btn"
+                  ref={starter.button}
+                  disabled={starter.busy}
+                  aria-busy={starter.busy}
+                  onClick={starter.start}
+                >
+                  {starter.busy ? '加载中…' : starter.error ? '重新加载示例' : '体验内置示例（3 篇）'}
+                </button>
+              )}
               {!hasConnection ? (
                 <>
                   <button
-                    autoFocus className="btn btn-ghost"
+                    disabled={starter.busy} className="btn btn-ghost"
                     onClick={() => {
                       finish()
                     }}
@@ -84,7 +100,7 @@ export function Onboarding({
                     稍后再说
                   </button>
                   <button
-                    className="btn btn-primary"
+                    autoFocus disabled={starter.busy} className="btn btn-primary"
                     onClick={() => {
                       finish()
                       onOpenSettings()
@@ -94,7 +110,7 @@ export function Onboarding({
                   </button>
                 </>
               ) : (
-                <button autoFocus className="btn btn-primary" onClick={finish}>
+                <button autoFocus disabled={starter.busy} className="btn btn-primary" onClick={finish}>
                   进入今天
                 </button>
               )}

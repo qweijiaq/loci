@@ -1,3 +1,5 @@
+import { Feedback } from './Feedback.js'
+import { exactExcerpt,citationSummary } from '../../shared/evidence.js'
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 
 import type {
@@ -39,6 +41,9 @@ export function AnswerView({
   compareIds,
   writeIds,
   autoResearch = false,
+  hasConnection = true,
+  onOpenSettings,
+  onOpenSource,
   onBack,
   onFollowUp,
   onOpenNote,
@@ -50,6 +55,9 @@ export function AnswerView({
   writeIds?: string[]
   /** 证据不足时自动跑一轮深度研究 */
   autoResearch?: boolean
+  hasConnection?: boolean
+  onOpenSettings?: () => void
+  onOpenSource?: (id: string, passageId?: string) => void
   onBack: () => void
   onFollowUp: (question: string, scope?: AskScope) => void
   onOpenNote?: (id: string) => void
@@ -424,7 +432,7 @@ export function AnswerView({
       })
       setSavedNoteId(id)
       setSaved(true)
-      setNotice('已保存为笔记，引用与依据都保留在文末')
+      setNotice('')
     } catch (err) {
       setError(readError(err))
     } finally {
@@ -465,7 +473,17 @@ export function AnswerView({
         </button>
       </div>
 
-      {notice && <div className="inbox-notice answer-notice">{notice}</div>}
+      {!hasConnection && (
+        <div className="panel today-model-banner">
+          <span>该功能需要先连接 AI 模型，连接后即可基于你的资料生成有出处的回答。</span>
+          {onOpenSettings && (
+            <button className="btn btn-small btn-primary" onClick={onOpenSettings}>
+              去连接模型
+            </button>
+          )}
+        </div>
+      )}
+      <Feedback message={notice} />
       {error && (
         <div className="error answer-error">
           <span>{error}</span>
@@ -480,7 +498,7 @@ export function AnswerView({
           <span className="answer-label" role="status">
             {streaming ? answer ? '正在成文…' : claims.length ? '正在核对依据…' : '正在检索…' : done ? '结论' : '已停止'}
           </span>
-          {done && <span className="hint">根据 {claims.length} 条原文整理</span>}
+          {done && <span className="hint">{citationSummary(answer,claims,conflicts.length).label}</span>}
           {streaming && (
             <button
               className="btn btn-small btn-ghost"
@@ -680,6 +698,7 @@ export function AnswerView({
                   >
                     <span className="answer-evidence-quote">“<InlineText text={claim.quote} />”</span>
                     <span className="answer-evidence-meta">
+                      {exactExcerpt(claim)?claim.kind==='opinion'?'作者观点 · ':'原文摘录 · ':'引文待核实 · '}
                       {claim.page ? `第 ${claim.page} 页 · ` : ''}
                       {claim.corroborationCount > 0
                         ? `${claim.corroborationCount} 个来源佐证`
@@ -725,7 +744,9 @@ export function AnswerView({
               查看笔记 →
             </button>
           )}
-          <span className="hint">笔记会保留引用，可以在「笔记」里找到。</span>
+          <span className="hint" role="status">
+            {saved ? '引用与依据已保留在笔记末尾。' : '笔记会保留引用，可以在「笔记」里找到。'}
+          </span>
         </div>
 
         <div className="answer-followup">
@@ -769,7 +790,7 @@ export function AnswerView({
         </div>
       </div>
 
-      <EvidenceDrawer claim={drawer} onClose={() => setDrawer(null)} />
+      <EvidenceDrawer claim={drawer} onClose={() => setDrawer(null)} onOpenSource={onOpenSource} />
     </div>
   )
 }

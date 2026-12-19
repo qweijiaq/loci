@@ -1,8 +1,26 @@
+import { desk, getDraft } from '../core/desk.js'
+import { saveNote } from '../core/query/threads.js'
 import fs from 'node:fs/promises'
 import path from 'node:path'
 
 import type { Db } from '../core/db/db.js'
 import { conceptDetail, listCoverage, parseDigest } from '../core/query/read.js'
+
+export function importMarkdownNotes(db: Db, files: { name: string; body: string }[]) {
+  return db.tx(() => {
+    let added = 0
+    for (const file of files) {
+      const text = file.body.replace(/^\uFEFF/, '').replace(/\r\n/g, '\n')
+      const header = /^#[ \t]+([^\n]+)\n/.exec(text)
+      const title = header?.[1]?.trim() || path.parse(file.name).name
+      const body = (header ? text.slice(header[0].length) : text).trim()
+      if (!body || db.get('SELECT 1 FROM note WHERE title=? AND trim(body)=?', title, body)) continue
+      saveNote(db, { title, body })
+      added++
+    }
+    return added
+  })
+}
 
 interface SourceRow {
   id: string
@@ -189,7 +207,7 @@ export async function exportLibraryMarkdown(
 
   const sources = db.all<SourceRow>(
     `SELECT id, title, title_zh, uri, author, fetched_at, status, digest
-     FROM source WHERE status <> 'processing' AND uri NOT LIKE 'retry:%'
+     FROM source WHERE removed_at IS NULL AND status <> 'processing' AND uri NOT LIKE 'retry:%'
      ORDER BY fetched_at DESC`,
   )
   const sourceTitles = new Map<string, string>()
@@ -211,6 +229,59 @@ export async function exportLibraryMarkdown(
   const topics = listCoverage(db, 5000).filter((topic) => topic.sourceCount > 0).length
   await fs.writeFile(path.join(dir, 'notes.md'), notesMarkdown(db, sourceTitles), 'utf8')
   await fs.writeFile(path.join(dir, 'topics.md'), topicsMarkdown(db), 'utf8')
+  const state = desk(db)
+  const noteDir = path.join(dir, 'notes')
+  const draftDir = path.join(dir, 'drafts')
+  await fs.mkdir(noteDir, { recursive: true })
+  await fs.mkdir(draftDir, { recursive: true })
+  for (const [index, note] of db
+    .all<{ title: string; body: string }>('SELECT title,body FROM note ORDER BY updated_at DESC')
+    .entries()) {
+    const filename = `${index + 1}-${safeName(note.title, '笔记')}.md`
+    await fs.writeFile(
+      path.join(noteDir, filename),
+      '# ' + note.title.replace(/[\r\n]+/g, ' ') + '\n\n' + note.body + '\n',
+      'utf8',
+    )
+  }
+  for (const [index, draft] of state.drafts.entries()) {
+    const content = JSON.parse(getDraft(db, draft.key)!)
+    const outline = content.outline
+    const sections = outline?.sections?.map((s: { title: string }) => '## ' + s.title) ?? []
+    const body =
+      content.draft?.markdown || ['# ' + draft.title, outline?.thesis, ...sections].join('\n\n')
+    await fs.writeFile(
+      path.join(draftDir, `${index + 1}-${safeName(draft.title, '草稿')}.md`),
+      body,
+      'utf8',
+    )
+  }
+  const projects = state.dossiers.flatMap((p) => [
+    '## ' + p.title + (p.archived ? '（已归档）' : ''),
+    p.goal,
+    '### 结论',
+    p.conclusion,
+    '### 分歧',
+    p.disputes,
+    '### 待查证',
+    p.questions,
+    ...p.ids.map((id) => '- ' + (sourceTitles.get(id) ?? '已移走的资料')),
+  ])
+  const reviews = state.reviews.flatMap((r) => [
+    '## ' + r.title,
+    r.text,
+    '把握程度 ' + r.confidence + '/3',
+    '### 支持',
+    r.support,
+    '### 反例',
+    r.opposition,
+    ...Object.entries(r.links).map(
+      ([id, role]) =>
+        '- ' + (role === 'support' ? '支持' : '反例') + ' · ' + (sourceTitles.get(id) ?? '已移走的资料'),
+    ),
+  ])
+  await fs.writeFile(path.join(dir, 'projects.md'), ['# 专题', ...projects].join('\n\n'), 'utf8')
+  await fs.writeFile(path.join(dir, 'reviews.md'), ['# 我的判断', ...reviews].join('\n\n'), 'utf8')
   const indexLines = [
     '# Loci 导出',
     '',
@@ -220,7 +291,10 @@ export async function exportLibraryMarkdown(
     `- 主题：${topics} 个 → [topics.md](topics.md)`,
     `- 笔记：${notes} 条 → [notes.md](notes.md)`,
     '',
-    '原文、claim 和引用仍然保留在应用数据库里；这里的 Markdown 是只读导出。',
+    '- [专题](projects.md) · [我的判断](reviews.md)',
+    '- 单篇笔记见 notes/，写作草稿见 drafts/。',
+    '',
+    'Markdown 保留可读内容。跨设备迁移历史、关联和附件时，请使用完整资料库备份。',
   ]
   await fs.writeFile(path.join(dir, 'index.md'), indexLines.join('\n'), 'utf8')
   return { dir, sources: sources.length, notes, topics }

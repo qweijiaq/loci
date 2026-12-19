@@ -56,40 +56,62 @@ export async function embedTexts(
   runtime: AiRuntime,
   texts: string[],
   provider = pickEmbeddingProvider(runtime),
+  timeoutMs = 45_000,
 ): Promise<Float32Array[] | null> {
   if (!provider || texts.length === 0) return null
   if (Date.now() < cooldownUntil) return null
   const apiKey = connectionApiKey(provider.connection)
   if (!apiKey) return null
 
-  const vectors: Float32Array[] = []
   const batchSize = 10
+  const batches: string[][] = []
+  for (let offset = 0; offset < texts.length; offset += batchSize) {
+    batches.push(texts.slice(offset, offset + batchSize))
+  }
+  const results = new Array<Float32Array[]>(batches.length)
+  let nextBatch = 0
+  let aborted = false
   try {
-    for (let offset = 0; offset < texts.length; offset += batchSize) {
-      const batch = texts.slice(offset, offset + batchSize)
-      const response = await fetch(`${provider.baseUrl}/embeddings`, {
-        method: 'POST',
-        headers: {
-          'content-type': 'application/json',
-          authorization: `Bearer ${apiKey}`,
-        },
-        body: JSON.stringify({ model: provider.model, input: batch }),
-        signal: AbortSignal.timeout(45_000),
-      })
-      if (!response.ok) {
-        cooldownUntil = Date.now() + 5 * 60_000
-        return null
+    const workers = Array.from({ length: Math.min(2, batches.length) }, async () => {
+      while (!aborted) {
+        const index = nextBatch++
+        if (index >= batches.length) return
+        const batch = batches[index]!
+        const response = await fetch(`${provider.baseUrl}/embeddings`, {
+          method: 'POST',
+          headers: {
+            'content-type': 'application/json',
+            authorization: `Bearer ${apiKey}`,
+          },
+          body: JSON.stringify({ model: provider.model, input: batch }),
+          signal: AbortSignal.timeout(timeoutMs),
+        })
+        if (!response.ok) {
+          aborted = true
+          cooldownUntil = Date.now() + 5 * 60_000
+          return
+        }
+        const json = (await response.json()) as EmbeddingResponse
+        const data = json.data ?? []
+        if (data.length !== batch.length) {
+          aborted = true
+          return
+        }
+        const ordered = data.slice().sort((a, b) => (a.index ?? 0) - (b.index ?? 0))
+        const batchVectors: Float32Array[] = []
+        for (const item of ordered) {
+          if (!Array.isArray(item.embedding) || item.embedding.length === 0) {
+            aborted = true
+            return
+          }
+          batchVectors.push(normalize(Float32Array.from(item.embedding)))
+        }
+        results[index] = batchVectors
       }
-      const json = (await response.json()) as EmbeddingResponse
-      const data = json.data ?? []
-      if (data.length !== batch.length) return null
-      const ordered = data.slice().sort((a, b) => (a.index ?? 0) - (b.index ?? 0))
-      for (const item of ordered) {
-        if (!Array.isArray(item.embedding) || item.embedding.length === 0) return null
-        vectors.push(normalize(Float32Array.from(item.embedding)))
-      }
-    }
-    return vectors
+    })
+    await Promise.all(workers)
+    if (aborted) return null
+    return results.flat()
   } catch (error) {
     cooldownUntil = Date.now() + 5 * 60_000
     console.warn(
@@ -110,7 +132,7 @@ export async function embedQuery(runtime: AiRuntime, text: string): Promise<Floa
   const cached = queryCache.get(key)
   if (cached) return cached
 
-  const vectors = await embedTexts(runtime, [text], provider)
+  const vectors = await embedTexts(runtime, [text], provider, 4_000)
   const vector = vectors?.[0]
   if (!vector) return null
   if (queryCache.size > 200) queryCache.clear()

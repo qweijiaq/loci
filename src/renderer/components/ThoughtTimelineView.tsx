@@ -1,3 +1,4 @@
+import { Feedback } from './Feedback.js'
 import { useEffect, useState } from 'react'
 
 import type { JudgmentTimelineItem, Thesis } from '../../shared/models.js'
@@ -193,7 +194,7 @@ function ThesisPanel({ onOpenItem }: { onOpenItem: (id: string) => void }) {
           {busyId === 'discover' ? '正在看…' : '发现新线索'}
         </button>
       </div>
-      {notice && <div className="inbox-notice">{notice}</div>}
+      <Feedback message={notice} />
       {theses.length === 0 && <div className="hint thesis-empty">还没有线索。先多存、多读几篇相关内容。</div>}
       {theses.map((thesis) => (
         <article className="thesis-card" key={thesis.id}>

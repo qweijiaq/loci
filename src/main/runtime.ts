@@ -1,3 +1,5 @@
+import { storeTask, readTasks, failTask, failureKind } from '../core/tasks.js'
+import type { Work } from '../shared/desk.js'
 // 主进程运行时：采集队列、模型上下文、发现/研究、后台调度等可变状态与服务。
 import path from 'node:path'
 import fs from 'node:fs'
@@ -206,7 +208,7 @@ export let queuePaused = false
 
 export async function waitForJobsIdle(timeoutMs = 30_000): Promise<void> {
   const until = Date.now() + timeoutMs
-  while ((runningJob || pendingJobs.length > 0) && Date.now() < until) {
+  while ((runningJob || (!queuePaused && pendingJobs.length > 0)) && Date.now() < until) {
     await new Promise((resolve) => setTimeout(resolve, 250))
   }
 }
@@ -339,9 +341,10 @@ export function jobSnapshot(): IngestJobState {
   const terminal =
     currentProgress?.stage === 'done' || currentProgress?.stage === 'error'
   return {
+    paused: userPaused,
     running: runningJob ? publicJob(runningJob) : null,
     pending: pendingJobs.map(publicJob),
-    finished: finishedJobs.slice(-8).reverse().map(publicJob),
+    finished: [...finishedJobs].reverse().filter((job,i)=>i<8 || job.status==='failed').map(publicJob),
     // 终态不留在快照里，否则进度条会一直挂在页面上；结果看 finished 列表
     progress: terminal ? null : currentProgress,
     lastBatch: null,
@@ -400,14 +403,55 @@ export function enqueueIngest(
     onSuccess: hooks?.onSuccess,
     onFailure: hooks?.onFailure,
   }
+  if (restoring) throw new Error('正在恢复资料库，请稍后重试')
+  if (!prelude && !hooks) {
+    storeTask(db,job)
+    job.persistent = true
+  }
   pendingJobs.push(job)
   broadcastJobs()
   void pumpJobs()
   return { jobId: job.id }
 }
 
+let userPaused=false
+let restoring=false
+export function setRestoring(value:boolean) { restoring=value }
+export function resumeTasks() {
+  userPaused=db.get<{value:string}>("SELECT value FROM workspace_pref WHERE key='paused'")?.value==='1'
+  for (const row of readTasks(db)) {
+    if (pendingJobs.some(j=>j.id===row.id)||runningJob?.id===row.id||finishedJobs.some(j=>j.id===row.id)) continue
+    const job:InternalJob={...row,persistent:true,status:row.error?'failed':'queued'}
+    if(row.error){job.error=failureKind(row.error)+' · '+row.error;finishedJobs.push(job)}
+    else pendingJobs.push(job)
+  }
+  broadcastJobs()
+  void pumpJobs()
+}
+export function manageTasks({action,id}:Work['tasks'][0]) {
+  if(restoring) throw new Error('正在恢复资料库')
+  if(action==='pause'||action==='resume'){
+    userPaused=action==='pause'
+    db.run("INSERT OR REPLACE INTO workspace_pref VALUES('paused',?)",userPaused?'1':'0')
+  } else if(action==='cancel'||action==='cancelPending'){
+    const discard = (j:InternalJob)=>j.persistent && (action==='cancelPending'?j.status==='queued':j.id===id)
+    const remove = [...pendingJobs,...finishedJobs].filter(discard)
+    db.tx(()=>{for(const j of remove)db.run('DELETE FROM capture_task WHERE id=?',j.id)})
+    pendingJobs=pendingJobs.filter(j=>!discard(j))
+    finishedJobs=finishedJobs.filter(j=>!discard(j))
+  } else if(action==='retry'||action==='retryAll'){
+    for(const job of [...finishedJobs]) {
+      if(!job.persistent || job.status!=='failed' || (action==='retry'&&job.id!==id)) continue
+      db.run("UPDATE capture_task SET error=NULL,state='queued',attempts=0 WHERE id=?",job.id)
+      finishedJobs=finishedJobs.filter(j=>j!==job)
+      pendingJobs.push({id:job.id,label:job.label,input:job.input,status:'queued',persistent:true})
+    }
+  }
+  broadcastJobs()
+  void pumpJobs()
+}
 export async function pumpJobs(): Promise<void> {
-  if (queuePaused || runningJob || pendingJobs.length === 0) return
+  if (queuePaused || userPaused || runningJob || pendingJobs.length === 0) return
   const job = pendingJobs.shift()!
   runningJob = job
   job.status = 'running'
@@ -426,11 +470,17 @@ export async function pumpJobs(): Promise<void> {
       emitProgress(event)
       broadcastJobs()
     })
+    if(!batch.receipts.length && batch.failures.length) throw new Error(batch.failures[0]!.message)
     job.batch = batch
     job.resultSourceId = batch.receipts[0]?.sourceId
     job.claims = batch.receipts.reduce((total, receipt) => total + receipt.claimsKept, 0)
     job.units = batch.receipts.reduce((total, receipt) => total + (receipt.units ?? 0), 0)
     await job.onSuccess?.(batch)
+    if (job.persistent && batch.failures.length) {
+      job.input={kind:'paths', paths:batch.failures.map(f=>f.uri)}
+      db.run('UPDATE capture_task SET payload=? WHERE id=?',JSON.stringify(job.input),job.id)
+      throw new Error(`已保存 ${batch.receipts.length} 份，${batch.failures.length} 份失败。${batch.failures[0]?.message}`)
+    }
     job.status = 'done'
     lastBatch = batch
     void translateSources(2)
@@ -467,11 +517,24 @@ export async function pumpJobs(): Promise<void> {
     }
   } finally {
     job.finishedAt = Date.now()
-    finishedJobs.push(job)
-    if (finishedJobs.length > 50) finishedJobs.shift()
+    if(job.persistent && job.status==='failed'){
+      const error=job.error||'处理失败'
+      if(failTask(db,job.id,error,job.attempts??0)){
+        job.status='queued'
+        job.attempts=(job.attempts??0)+1
+        job.error=undefined
+        pendingJobs.push(job)
+      } else job.error=failureKind(error)+' · '+error
+    } else if(job.persistent) db.run('DELETE FROM capture_task WHERE id=?',job.id)
+    if(job.status!=='queued') finishedJobs.push(job)
+    if (finishedJobs.length > 50) {
+      const i=finishedJobs.findIndex(j=>j.status==='done')
+      if(i>=0) finishedJobs.splice(i,1)
+    }
     runningJob = null
     broadcastJobs()
-    void pumpJobs()
+    if(job.status==='queued') setTimeout(()=>void pumpJobs(),1000*(job.attempts??1))
+    else void pumpJobs()
   }
 }
 
@@ -1542,6 +1605,8 @@ export function setQueuePaused(paused: boolean): void {
 export function clearQueueState(): void {
   runningJob = null
   pendingJobs = []
+  finishedJobs = []
+  currentProgress=null
   lastBatch = null
 }
 

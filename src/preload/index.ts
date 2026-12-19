@@ -8,6 +8,7 @@ import {
   type IngestInput,
   type KgApi,
   type SettingsPatch,
+  type WriteStreamEvent,
 } from '../shared/protocol.js'
 import type { AskScope, ReportDoc, SourceDigest } from '../shared/models.js'
 
@@ -24,6 +25,7 @@ function invoke<T = unknown>(channel: string, ...args: unknown[]): Promise<T> {
 }
 
 const api: KgApi = {
+  work: (action,input) => invoke(IPC.work,action,input),
   health: () => invoke(IPC.health),
   saveSettings: (patch: SettingsPatch) => invoke(IPC.saveSettings, patch),
   saveConnection: (input: ConnectionInput) => invoke(IPC.saveConnection, input),
@@ -55,14 +57,14 @@ const api: KgApi = {
   deleteThread: (id: string) => invoke(IPC.deleteThread, id),
   outlineArticle: (sourceIds: string[], topic: string, template?) =>
     invoke(IPC.outlineArticle, sourceIds, topic, template),
-  draftArticle: (sourceIds: string[], outline) =>
-    invoke(IPC.draftArticle, sourceIds, outline),
+  draftArticle: (sourceIds: string[], outline, requestId) =>
+    invoke(IPC.draftArticle, sourceIds, outline,requestId),
   auditArticle: (sourceIds: string[], markdown: string) =>
     invoke(IPC.auditArticle, sourceIds, markdown),
   exportDocument: (format: 'markdown' | 'docx' | 'pdf', title: string, markdown: string) =>
     invoke(IPC.exportDocument, format, title, markdown),
   backupLibrary: () => invoke(IPC.backupLibrary),
-  restoreLibrary: () => invoke(IPC.restoreLibrary),
+  restoreLibrary: token => invoke(IPC.restoreLibrary,token),
   chooseBackupDir: () => invoke(IPC.chooseBackupDir),
   backupToAutoDir: () => invoke(IPC.backupToAutoDir),
   rewriteSection: (sourceIds: string[], section, current: string, mode?) =>
@@ -112,6 +114,11 @@ const api: KgApi = {
     const listener = (_event: unknown, payload: AskEvent) => callback(payload)
     ipcRenderer.on(IPC.askEvent, listener)
     return () => ipcRenderer.removeListener(IPC.askEvent, listener)
+  },
+  onWriteEvent: (callback) => {
+    const listener = (_event: unknown, payload: WriteStreamEvent) => callback(payload)
+    ipcRenderer.on(IPC.writeEvent, listener)
+    return () => ipcRenderer.removeListener(IPC.writeEvent, listener)
   },
   discoveryOverview: () => invoke(IPC.discoveryOverview),
   runDiscovery: () => invoke(IPC.runDiscovery),
@@ -170,6 +177,7 @@ const api: KgApi = {
   listConnectionModels: (id: string) => invoke(IPC.listConnectionModels, id),
   previewProviderModels: (input: { provider: string; baseUrl?: string; apiKey?: string }) =>
     invoke(IPC.previewProviderModels, input),
+  loadStarterPack: () => invoke(IPC.loadStarterPack),
 }
 
 contextBridge.exposeInMainWorld('kg', api)

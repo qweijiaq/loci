@@ -70,6 +70,24 @@ function reportTextOf(doc: Pick<ReportDoc, 'title' | 'dek' | 'sections' | 'closi
   ].join('\n')
 }
 
+async function mapLimitOrdered<T, R>(
+  items: T[],
+  limit: number,
+  fn: (item: T, index: number) => Promise<R>,
+): Promise<R[]> {
+  const results = new Array<R>(items.length)
+  let cursor = 0
+  const workers = Array.from({ length: Math.min(limit, items.length) }, async () => {
+    while (true) {
+      const index = cursor++
+      if (index >= items.length) return
+      results[index] = await fn(items[index]!, index)
+    }
+  })
+  await Promise.all(workers)
+  return results
+}
+
 function missingEntitiesOf(entities: string[], reportText: string): string[] {
   return entities.filter((e) => e.trim() && !reportText.includes(e))
 }
@@ -95,8 +113,8 @@ function clampDocs(raw: z.infer<typeof WriteSchema>): ReportDoc | null {
  * 失败时写 report_error 返回 null，调用方决定降级行为。
  */
 export async function generateReport(db: Db, sourceId: string, options: ReportOptions): Promise<ReportDoc | null> {
-  const call =
-    options.generateJson ?? (generateJson as unknown as (req: LlmRequest<unknown>) => Promise<unknown>)
+  const call = (req:LlmRequest<unknown>) =>
+    (options.generateJson ?? generateJson)({...req,sourceId})
   const passages = db.all<{ text: string }>(
     'SELECT text FROM passage WHERE source_id = ? ORDER BY seq',
     sourceId,
@@ -114,7 +132,7 @@ export async function generateReport(db: Db, sourceId: string, options: ReportOp
   }
 
   try {
-    // 1) 长文读薄（顺序 + 尾句衔接防复读）
+    // 1) 长文读薄（并发 3 路 + 块尾衔接防复读）
     let material = fullText
     if (fullText.length > CONDENSE_TRIGGER) {
       options.onProgress?.('正在分块读薄…')
@@ -122,9 +140,8 @@ export async function generateReport(db: Db, sourceId: string, options: ReportOp
       for (let i = 0; i < fullText.length; i += CONDENSE_CHUNK) {
         chunks.push(fullText.slice(i, i + CONDENSE_CHUNK))
       }
-      const condensed: string[] = []
-      let tail = ''
-      for (const chunk of chunks) {
+      const condensed = await mapLimitOrdered(chunks, 3, async (chunk, index) => {
+        const prevTail = index > 0 ? chunks[index - 1]!.slice(-160) : ''
         const result = (await call({
           db,
           runtime: options.runtime,
@@ -133,7 +150,7 @@ export async function generateReport(db: Db, sourceId: string, options: ReportOp
           modelRef: options.fastModel ?? options.modelRef,
           system: '你把材料读薄：保留事实、数字、观点及其性质，输出连贯中文段落。',
           prompt: `压缩到原文的 45–60%，输出连贯段落，禁止列表和“本章/作者认为”式元话语；不要重复上一段已写过的内容。
-${tail ? `上一块结尾（衔接用）：……${tail}` : ''}
+${prevTail ? `上一块结尾（衔接用）：……${prevTail}` : ''}
 
 <material>
 ${chunk}
@@ -142,10 +159,8 @@ ${chunk}
           maxOutputTokens: 2000,
           timeoutMs: 120_000,
         })) as z.infer<typeof CondenseSchema>
-        const text = result.text.trim()
-        condensed.push(text)
-        tail = text.slice(-80)
-      }
+        return result.text.trim()
+      })
       material = condensed.join('\n\n')
     }
 
@@ -194,22 +209,21 @@ ${material.slice(0, 24000)}
     let doc = clampDocs(written)
     if (!doc) return fail('报告结构不完整')
 
-    // 3.5) 一轮扩写：单节太薄就基于材料重写厚一些；失败保留原节
-    const thin = doc.sections.filter(
-      (s) =>
+    // 3.5) 一轮扩写：单节太薄就并发（限 3 路）基于材料重写厚一些；失败保留原节
+    const thinIndices = doc.sections
+      .map((s, index) =>
         s.paragraphs.length < THIN_SECTION_PARAS ||
-        s.paragraphs.join('').length < THIN_SECTION_CHARS,
-    )
-    if (thin.length > 0 && !options.skipExpand) {
-      options.onProgress?.(`正在扩写 ${thin.length} 个单薄的章节…`)
-      const expanded = [...doc.sections]
-      for (let i = 0; i < doc.sections.length; i++) {
-        const section = doc.sections[i]!
-        if (
-          section.paragraphs.length >= THIN_SECTION_PARAS &&
-          section.paragraphs.join('').length >= THIN_SECTION_CHARS
-        )
-          continue
+        s.paragraphs.join('').length < THIN_SECTION_CHARS
+          ? index
+          : -1,
+      )
+      .filter((index) => index >= 0)
+    if (thinIndices.length > 0 && !options.skipExpand) {
+      const baseDoc = doc
+      options.onProgress?.(`正在扩写 ${thinIndices.length} 个单薄的章节…`)
+      const expanded = [...baseDoc.sections]
+      await mapLimitOrdered(thinIndices, 3, async (i) => {
+        const section = baseDoc.sections[i]!
         try {
           const result = (await call({
             db,
@@ -250,32 +264,35 @@ ${material.slice(0, 24000)}
         } catch {
           /* 扩写失败保留原节 */
         }
-      }
+      })
       doc = { ...doc, sections: expanded }
     }
 
     // 4) 观点级覆盖回查
     options.onProgress?.('正在核对覆盖与归属…')
     let missEnt = missingEntitiesOf(key.entities, reportTextOf(doc))
-    const viewCheck = (await call({
-      db,
-      runtime: options.runtime,
-      promptVersion: 'viewcheck@v1',
-      modelRef: options.fastModel ?? options.modelRef,
-      schema: ViewCheckSchema,
-      system: '你核对报告是否覆盖了给定的观点。',
-      prompt: `下面是一份报告和它应当覆盖的观点列表。逐观点判断报告正文是否实质覆盖（意思到位即可，不要求原话）。只返回未覆盖的观点原文，全部覆盖则返回空数组。
+    let missView: string[] = []
+    if (key.viewpoints.length > 0) {
+      const viewCheck = (await call({
+        db,
+        runtime: options.runtime,
+        promptVersion: 'viewcheck@v1',
+        modelRef: options.fastModel ?? options.modelRef,
+        schema: ViewCheckSchema,
+        system: '你核对报告是否覆盖了给定的观点。',
+        prompt: `下面是一份报告和它应当覆盖的观点列表。逐观点判断报告正文是否实质覆盖（意思到位即可，不要求原话）。只返回未覆盖的观点原文，全部覆盖则返回空数组。
 
 观点：
-${key.viewpoints.map((v) => `- ${v}`).join('\n') || '（无）'}
+${key.viewpoints.map((v) => `- ${v}`).join('\n')}
 
 报告：
 ${reportTextOf(doc).slice(0, 20000)}`,
-      temperature: 0.2,
-      maxOutputTokens: 800,
-      timeoutMs: 120_000,
-    })) as z.infer<typeof ViewCheckSchema>
-    let missView = viewCheck.missing.filter((m) => key.viewpoints.includes(m))
+        temperature: 0.2,
+        maxOutputTokens: 800,
+        timeoutMs: 120_000,
+      })) as z.infer<typeof ViewCheckSchema>
+      missView = viewCheck.missing.filter((m) => key.viewpoints.includes(m))
+    }
 
     // 5) 一轮修复：只有确实减少缺失才采用
     doc = { ...doc, coverage: { missingEntities: missEnt, missingViewpoints: missView } }

@@ -67,6 +67,8 @@ export interface ProgressEvent {
 
 /** 队列里的一个后台任务 */
 export interface QueueJob {
+  persistent?:boolean
+  attempts?:number
   id: string
   label: string
   status: 'queued' | 'running' | 'done' | 'failed'
@@ -84,6 +86,7 @@ export interface QueueJob {
 }
 
 export interface IngestJobState {
+  paused?: boolean
   running: QueueJob | null
   pending: QueueJob[]
   finished: QueueJob[]
@@ -289,6 +292,7 @@ export type AskEvent =
   | { seq: number; type: 'error'; message: string }
 
 export interface KgApi {
+  work: import('./desk.js').WorkApi
   health(): Promise<{
     ok: boolean
     dbPath: string
@@ -339,6 +343,7 @@ export interface KgApi {
   draftArticle(
     sourceIds: string[],
     outline: ArticleOutline,
+    requestId:string,
   ): Promise<{ markdown: string; claims: ClaimEvidence[] }>
   auditArticle(sourceIds: string[], markdown: string): Promise<ArticleAudit>
   rewriteSection(
@@ -367,7 +372,7 @@ export interface KgApi {
     path?: string
     manifest?: { sources: number; rawFiles: number; dbBytes: number }
   }>
-  restoreLibrary(): Promise<{
+  restoreLibrary(token:string): Promise<{
     ok: boolean
     manifest?: { sources: number; rawFiles: number; dbBytes: number }
   }>
@@ -434,6 +439,7 @@ export interface KgApi {
     missing?: string,
   ): Promise<number>
   onResearchEvent(callback: (event: ResearchEvent) => void): () => void
+  onWriteEvent(callback: (event: WriteStreamEvent) => void): () => void
   onDiscoveryChanged(callback: () => void): () => void
   generateWeeklyBrief(): Promise<{
     ok: boolean
@@ -497,9 +503,11 @@ export interface KgApi {
     baseUrl?: string
     apiKey?: string
   }): Promise<ModelList>
+  loadStarterPack(): Promise<{ added: number; total: number; firstSourceId: string }>
 }
 
 export const IPC = {
+  work: 'kg:work',
   health: 'kg:health',
   saveSettings: 'kg:save-settings',
   saveConnection: 'kg:save-connection',
@@ -570,6 +578,7 @@ export const IPC = {
   cancelResearch: 'kg:cancel-research',
   startResearch: 'kg:start-research',
   researchEvent: 'kg:research-event',
+  writeEvent: 'kg:write:event',
   generateWeeklyBrief: 'kg:generate-weekly-brief',
   discoveryChanged: 'kg:discovery-changed',
   topicOverview: 'kg:topic-overview',
@@ -599,12 +608,20 @@ export const IPC = {
   testConnection: 'kg:test-connection',
   listConnectionModels: 'kg:list-connection-models',
   previewProviderModels: 'kg:preview-provider-models',
+  loadStarterPack: 'kg:load-starter-pack',
 } as const
+
+export interface WriteStreamEvent {
+  requestId?:string
+  kind: 'draft' | 'rewrite'
+  delta: string
+}
 
 /** 主进程单向推送给渲染层的通道（不走 ipcMain.handle，走 webContents.send） */
 export const IPC_EVENTS = [
   'jobs',
   'askEvent',
   'researchEvent',
+  'writeEvent',
   'discoveryChanged',
 ] as const

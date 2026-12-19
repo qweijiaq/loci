@@ -1,3 +1,4 @@
+import { recordUsage } from '../desk.js'
 import { generateText, streamText } from 'ai'
 import { z } from 'zod'
 
@@ -642,6 +643,7 @@ export async function streamAnswer(
         text += delta
         onEvent({ type: 'delta', text: delta })
       }
+      recordUsage(ctx.db,ref,'ask',await Promise.resolve(result.totalUsage).catch(()=>undefined))
       if (text.trim()) {
         usedRef = ref
         lastError = undefined
@@ -658,6 +660,7 @@ export async function streamAnswer(
         reasoning: 'none',
         abortSignal,
       })
+      recordUsage(ctx.db,ref,'ask',fallback.usage)
       if (fallback.text.trim()) {
         text = fallback.text
         onEvent({ type: 'delta', text })

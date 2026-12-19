@@ -1,3 +1,6 @@
+import { Feedback } from './Feedback.js'
+import { ReviewPrompt } from './DeskView.js'
+import { useStarterPack } from './useStarterPack.js'
 import { Skeleton } from '../workspace.js'
 import { useCallback, useEffect, useRef, useState } from 'react'
 
@@ -24,6 +27,7 @@ export function TodayView({
   onStartReading,
   onOpenThread,
   onOpenThreads,
+  onReview,
   onOpenNote,
   onOpenNotes,
   onOpenLibrary,
@@ -31,6 +35,7 @@ export function TodayView({
   onChanged,
   hasConnection,
   onOpenSettings,
+  onLoadStarterPack,
 }: {
   refreshKey: number
   onAsk: (question: string, scope?: AskScope) => void
@@ -39,6 +44,7 @@ export function TodayView({
   onStartReading: (id: string) => void
   onOpenThread: (id: string) => void
   onOpenThreads: () => void
+  onReview: ()=>void
   onOpenNote: (id: string) => void
   onOpenNotes: () => void
   onOpenLibrary: (mode: 'list' | 'topics') => void
@@ -46,7 +52,9 @@ export function TodayView({
   onChanged: () => void
   hasConnection: boolean
   onOpenSettings: () => void
+  onLoadStarterPack?: () => Promise<void>
 }) {
+  const starter = useStarterPack(onLoadStarterPack)
   const [mode, setMode] = useState<TodayMode>(() =>
     localStorage.getItem('kg.todayMode') === 'research' ? 'research' : 'read',
   )
@@ -147,7 +155,6 @@ export function TodayView({
         </div>
       </header>
 
-      {notice && <div className="inbox-notice">{notice}</div>}
       {error && <div className="error">{error}</div>}
       {!hasConnection && (
         <div className="panel today-model-banner">
@@ -172,6 +179,8 @@ export function TodayView({
               onChanged()
             }}
           />
+          <Feedback message={notice} />
+          <ReviewPrompt onOpen={onReview}/>
           {libraryEmpty ? (
             <div className="panel today-day0">
               <div className="today-intro">
@@ -179,9 +188,23 @@ export function TodayView({
                 <p className="today-day0-lead">
                   存下链接、摘抄或灵感。随着收藏增多，相关的内容会在「主题」里汇聚。
                 </p>
-                <button className="btn btn-primary" onClick={() => onOpenLibrary('list')}>
-                  <Icon name="folder" />添加资料
-                </button>
+                {starter.error && <p className="error" role="alert">{starter.error}</p>}
+                <div className="today-empty-actions">
+                  <button className="btn btn-primary" onClick={() => onOpenLibrary('list')}>
+                    <Icon name="folder" />添加资料
+                  </button>
+                  {onLoadStarterPack && (
+                    <button
+                      className="btn"
+                      ref={starter.button}
+                      disabled={starter.busy}
+                      aria-busy={starter.busy}
+                      onClick={starter.start}
+                    >
+                      {starter.busy ? '加载中…' : starter.error ? '重新加载示例' : '体验内置示例（3 篇）'}
+                    </button>
+                  )}
+                </div>
               </div>
               <div className="today-day0-sample">
                 <div className="today-day0-sample-label">主题示例 · 团队协作</div>
@@ -439,9 +462,9 @@ export function TodayView({
             <div className="today-research-actions">
               <button
                 className="btn btn-primary"
-                disabled={!question.trim()}
+                disabled={!question.trim() || !hasConnection}
                 onClick={() => {
-                  if (!question.trim()) return
+                  if (!question.trim() || !hasConnection) return
                   onResearch(question.trim())
                   setQuestion('')
                 }}
@@ -450,9 +473,9 @@ export function TodayView({
               </button>
               <button
                 className="btn btn-small btn-ghost"
-                disabled={!question.trim()}
+                disabled={!question.trim() || !hasConnection}
                 onClick={() => {
-                  if (!question.trim()) return
+                  if (!question.trim() || !hasConnection) return
                   onAsk(question.trim())
                   setQuestion('')
                 }}
@@ -460,6 +483,11 @@ export function TodayView({
                 只查已存资料
               </button>
             </div>
+            {!hasConnection && (
+              <div className="hint" style={{ marginTop: 'var(--space-2)' }}>
+                发起研究或问答需要先连接 AI 模型，可点击上方「去连接模型」完成配置。
+              </div>
+            )}
           </div>
 
           <div className="today-research-suggestions">
@@ -584,27 +612,32 @@ function QuickCapture({
   const [busy, setBusy] = useState(false)
   const [error, setError] = useState('')
   const [progress, setProgress] = useState('')
-  const jobRef = useRef<string | null>(null)
+  const pendingJobsRef = useRef<Set<string>>(new Set())
 
   useEffect(() => {
     const off = window.kg.onJobs((state) => {
-      const target = jobRef.current
-      if (!target) return
-      if (state.running?.id === target) {
-        setProgress(state.running.message ?? '正在整理…')
-        return
+      const pending = pendingJobsRef.current
+      if (pending.size === 0) return
+
+      let finishedAny = false
+      for (const job of state.finished) {
+        if (!pending.has(job.id)) continue
+        pending.delete(job.id)
+        finishedAny = true
+        if (job.status === 'done') {
+          setError('')
+          onSaved('整理好了，已经放进资料里')
+          onRefresh()
+        } else {
+          setError(job.error ?? '抓取或整理失败，请稍后重试')
+        }
       }
-      const finished = state.finished.find((job) => job.id === target)
-      if (!finished) return
-      jobRef.current = null
-      if (finished.status === 'done') {
+
+      if (state.running && pending.has(state.running.id)) {
+        const suffix = pending.size > 1 ? `（还有 ${pending.size - 1} 条排队）` : ''
+        setProgress(`${state.running.message ?? '正在整理…'}${suffix}`)
+      } else if (pending.size === 0 && finishedAny) {
         setProgress('')
-        setError('')
-        onSaved('整理好了，已经放进资料里')
-        onRefresh()
-      } else {
-        setProgress('')
-        setError(finished.error ?? '抓取或整理失败，请稍后重试')
       }
     })
     return off
@@ -615,14 +648,18 @@ function QuickCapture({
     if (!value || busy) return
     setBusy(true)
     setError('')
+    onSaved('')
     try {
       const url = /^https?:\/\/\S+$/i.test(value) ? value.match(/https?:\/\/\S+/i)?.[0] : undefined
       if (url) {
         const { jobId } = await window.kg.ingest({ kind: 'url', url })
-        jobRef.current = jobId
+        pendingJobsRef.current.add(jobId)
         setText('')
-        setProgress('已收好，正在抓正文…')
-        onSaved('已收好，正在抓正文')
+        setProgress(
+          pendingJobsRef.current.size > 1
+            ? `已收好，正在排队抓取（共 ${pendingJobsRef.current.size} 条）…`
+            : '已收好，正在抓正文…',
+        )
       } else {
         if (value.length < 2) {
           setError('至少写两个字')
@@ -630,10 +667,13 @@ function QuickCapture({
           return
         }
         const { jobId } = await window.kg.ingest({ kind: 'text', text: value })
-        jobRef.current = jobId
+        pendingJobsRef.current.add(jobId)
         setText('')
-        setProgress('已收好，正在整理…')
-        onSaved('已收好，正在整理')
+        setProgress(
+          pendingJobsRef.current.size > 1
+            ? `已收好，正在排队整理（共 ${pendingJobsRef.current.size} 条）…`
+            : '已收好，正在整理…',
+        )
       }
     } catch (err) {
       setError(err instanceof Error ? err.message : String(err))
@@ -664,7 +704,7 @@ function QuickCapture({
         {busy ? '保存中…' : '存下'}
       </button>
       {error && <span className="hint error-text">{error}</span>}
-      {progress && !error && <span className="hint">{progress}</span>}
+      {progress && !error && <span className="hint" role="status">{progress}</span>}
     </div>
   )
 }

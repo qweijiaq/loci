@@ -64,7 +64,7 @@ export async function parseWeb(
     // 403/418/429/451/5xx 常是反爬或临时故障——带登录态的渲染还有一救
     const retryable = status === 403 || status === 418 || status === 429 || status === 451 || status >= 500
     if (!retryable || !options.fetchHtml) {
-      throw new UnsupportedInputError(`抓取失败：HTTP ${status}`)
+      throw new UnsupportedInputError(`抓取失败：HTTP ${status}，可改用浏览器扩展在已登录页面一键收录，或直接复制正文粘贴存入`)
     }
     let rendered = ''
     try {
@@ -72,10 +72,10 @@ export async function parseWeb(
     } catch {
       /* 渲染也失败就报原始状态码 */
     }
-    if (!rendered) throw new UnsupportedInputError(`抓取失败：HTTP ${status}`)
+    if (!rendered) throw new UnsupportedInputError(`抓取失败：HTTP ${status}，可改用浏览器扩展在已登录页面一键收录，或直接复制正文粘贴存入`)
     const renderedDoc = await extract(rendered, parsed.toString())
     if (renderedDoc.text.length < 120) {
-      throw new UnsupportedInputError(`抓取被拒绝（HTTP ${status}），页面渲染也没拿到正文，可能需要先在该浏览器里登录`)
+      throw new UnsupportedInputError(`抓取被拒绝（HTTP ${status}），页面渲染也没拿到正文。可改用浏览器扩展在已登录页面一键收录，或直接复制正文粘贴存入`)
     }
     return {
       kind: 'web',
@@ -123,7 +123,7 @@ export async function parseWeb(
 
   if (extracted.text.length < 120) {
     if (fetchError) {
-      throw new UnsupportedInputError('网络抓取失败：目标站点可能无法访问或超时，请稍后重试')
+      throw new UnsupportedInputError('网络抓取失败：目标站点可能无法访问或超时。可稍后重试，或改用浏览器扩展收录 / 直接复制正文粘贴存入')
     }
     throw new UnsupportedInputError(
       '正文太短，可能是需要登录或完全由脚本渲染的页面。可以把内容复制成文本再导入。',

@@ -9,6 +9,7 @@ import { ItemView } from './components/ItemView.js'
 import { LibraryView, type LibraryMode } from './components/LibraryView.js'
 import { Onboarding } from './components/Onboarding.js'
 import { ThreadsView } from './components/ThreadsView.js'
+import { DeskView, type DeskMode } from './components/DeskView.js'
 import { TodayView } from './components/TodayView.js'
 import { WeeklyView } from './components/WeeklyView.js'
 import { WriteView } from './components/WriteView.js'
@@ -20,7 +21,7 @@ const SettingsView = lazy(async () => {
   return { default: SettingsView }
 })
 
-type Tab = 'today' | 'library' | 'settings'
+type Tab = 'desk' | 'today' | 'library' | 'settings'
 
 type AnswerOrigin = 'today' | 'library' | 'item' | 'threads'
 
@@ -39,12 +40,21 @@ type View =
       autoResearch?: boolean
     }
 
-const TABS: Tab[] = ['today', 'library', 'settings']
+const TABS: Tab[] = ['desk','today', 'library', 'settings']
 
 /** 与 src/core/query/ask.ts 的 compareSources 保持一致。 */
 const COMPARE_QUESTION = '请对比这些资料：共同点、关键分歧、各自结论、哪篇更值得读。'
 
 export function App() {
+  const [deskMode,setDeskMode] = useState<DeskMode>('专题')
+  useEffect(()=>{
+    for (const key of Object.keys(localStorage).filter(key=>key.startsWith('kg.writeDraft:'))) {
+      const value=localStorage.getItem(key)
+      if (value) void window.kg.work('putDraft',{key,value,migrate:true}).then(()=>{
+        if(localStorage.getItem(key)===value)localStorage.removeItem(key)
+      }).catch(()=>{ /* 原始副本保留到下次启动 */ })
+    }
+  },[])
   const [tab, setTab] = useState<Tab>(() => {
     const saved = localStorage.getItem('kg.tab')
     if (saved === 'inbox' || saved === 'threads' || saved === 'create') return 'today'
@@ -181,6 +191,15 @@ export function App() {
     })
   }, [pushView])
 
+  const hasConnection =
+    Boolean(settings?.demoMode) ||
+    (settings?.connections.some((connection) => connection.usable) ?? false)
+
+  const handleLoadStarterPack = useCallback(async () => {
+    await window.kg.loadStarterPack()
+    onChanged()
+  }, [onChanged])
+
   const openNote = useCallback((id: string, edit = false) => {
     resetViews()
     setNoteFocus({ id, edit })
@@ -241,12 +260,15 @@ export function App() {
     openLibrary('list')
     setCapture(v => v + 1)
   }, [openLibrary])
+  const openDesk = useCallback((mode:DeskMode) => {resetViews();setDeskMode(mode);setTab('desk')},[resetViews])
   const home = useCallback(() => { resetViews(); setTab('today') }, [resetViews])
   const commands = [
     { label: '添加资料', key: '⌘N', run: addMaterial },
     { label: '今天', key: '⌘1', run: home },
     { label: '资料库', key: '⌘2', run: () => openLibrary('list') },
     { label: '主题与关系图', key: '⌘3', run: () => openLibrary('topics') },
+    { label: '专题与复习', key:'⌘8', run: ()=>openDesk('专题') },
+    { label: '写作草稿', key:'⌘9', run: ()=>openDesk('草稿') },
     { label: '我的笔记', key: '⌘4', run: openNotes },
     { label: '本周回顾', key: '⌘5', run: () => { if (view?.kind !== 'weekly') openWeekly() } },
     { label: '想法时间线', key: '⌘6', run: () => openLibrary('thoughts') },
@@ -289,6 +311,7 @@ export function App() {
 
   const active = view?.kind === 'weekly' || view?.kind === 'threads'
     ? view.kind
+    : view && tab==='desk' ? 'desk'
     : view ? (view.kind === 'answer' && view.origin === 'today' ? 'today' : 'library')
       : tab === 'library' && libraryMode !== 'list' ? libraryMode : tab
 
@@ -312,7 +335,7 @@ export function App() {
       onDragOver={e => {
         if (!e.dataTransfer.types.includes('Files')) return
         e.preventDefault()
-        if (!showOnboarding && !searchOpen) setDragging(true)
+        if (!showOnboarding && !searchOpen && !document.querySelector('.notes-view .desk-editor')) setDragging(true)
       }}
       onDragLeave={e => { if (!e.relatedTarget) setDragging(false) }}
       onDrop={e => {
@@ -360,12 +383,13 @@ export function App() {
         <nav className="nav" aria-label="工作区">
           {navButton('today', '今天', home)}
           {navButton('library', '资料', () => openLibrary('list'))}
-          {navButton('weekly', '本周', () => { if (view?.kind !== 'weekly') openWeekly() }, true)}
-          <span className="nav-caption">我的知识库</span>
-          {navButton('topics', '主题', () => openLibrary('topics'), true)}
-          {navButton('thoughts', '想法', () => openLibrary('thoughts'), true)}
           {navButton('notes', '笔记', openNotes, true)}
           {navButton('threads', '研究记录', () => { if (view?.kind !== 'threads') openThreads() }, true)}
+          <span className="nav-caption">探索与复盘</span>
+          {navButton('topics', '主题', () => openLibrary('topics'), true)}
+          {navButton('desk', '专题与复习', () => openDesk(deskMode), true)}
+          {navButton('thoughts', '想法', () => openLibrary('thoughts'), true)}
+          {navButton('weekly', '本周', () => { if (view?.kind !== 'weekly') openWeekly() }, true)}
         </nav>
         <div className="sidebar-foot">
           {settings?.demoMode && <div className="badge-demo">演示模式</div>}
@@ -387,7 +411,8 @@ export function App() {
             onOpenNote={(id) => openNote(id, true)}
             onOpenNotes={openNotes}
             onOpenWeekly={openWeekly}
-            onOpenSettings={openSettings}
+            onOpenSettings={() => openSettings('模型与服务')}
+            hasConnection={hasConnection}
             onReplaceItem={(id) => replaceView({ kind: 'item', id })}
             onChanged={onChanged}
           />
@@ -412,6 +437,10 @@ export function App() {
             sourceIds={view.sourceIds}
             initialTopic={view.topic}
             brief={view.brief}
+            hasConnection={hasConnection}
+            onOpenSettings={() => openSettings('模型与服务')}
+            onOpenSource={openItem}
+            onOpenNote={(id) => openNote(id)}
             onBack={closeView}
           />
         ) : view && view.kind === 'answer' ? (
@@ -421,12 +450,16 @@ export function App() {
             compareIds={view.compareIds}
             writeIds={view.writeIds}
             autoResearch={view.autoResearch ?? settings?.autoResearch ?? false}
+            hasConnection={hasConnection}
+            onOpenSettings={() => openSettings('模型与服务')}
+            onOpenSource={openItem}
             onBack={backFromAnswer}
             onFollowUp={ask}
             onOpenNote={(id) => openNote(id)}
           />
         ) : tab === 'today' ? (
           <TodayView
+            onReview={()=>openDesk('复习')}
             refreshKey={refreshKey}
             onAsk={(question, scope) => ask(question, scope, { autoResearch: false })}
             onResearch={research}
@@ -439,12 +472,13 @@ export function App() {
             onOpenLibrary={openLibrary}
             onOpenWeekly={openWeekly}
             onChanged={onChanged}
-            hasConnection={
-              Boolean(settings?.demoMode) ||
-              (settings?.connections.some((connection) => connection.usable) ?? false)
-            }
+            hasConnection={hasConnection}
             onOpenSettings={() => openSettings('模型与服务')}
+            onLoadStarterPack={handleLoadStarterPack}
           />
+        ) : tab === 'desk' ? (
+          <DeskView mode={deskMode} onMode={setDeskMode} onItem={openItem}
+            onAsk={(q,ids)=>ask(q,{sourceIds:ids,includeRelated:false})} onNote={openNote} onWrite={askWrite}/>
         ) : tab === 'library' ? (
           <LibraryView
             onRemoved={setRemoved}
@@ -473,12 +507,13 @@ export function App() {
 
       {showOnboarding && (
         <Onboarding
-          hasConnection={settings?.connections.some((connection) => connection.usable) ?? false}
+          hasConnection={hasConnection}
           onDone={() => {
             setShowOnboarding(false)
             onChanged()
           }}
           onCapture={addMaterial}
+          onLoadStarterPack={async () => { await window.kg.loadStarterPack() }}
           onOpenSettings={() => {
             setShowOnboarding(false)
             openSettings('模型与服务')

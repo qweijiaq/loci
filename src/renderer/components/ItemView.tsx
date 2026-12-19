@@ -1,4 +1,5 @@
-import { useHighlights } from './useHighlights.js'
+import { Feedback } from './Feedback.js'
+import { captureAnchor,useHighlights } from './useHighlights.js'
 import { ReaderDock } from './ReaderDock.js'
 import { useCallback, useEffect, useRef, useState } from 'react'
 
@@ -43,6 +44,7 @@ export function ItemView({
   onOpenNotes,
   onOpenWeekly,
   onOpenSettings,
+  hasConnection = true,
   onReplaceItem,
   onChanged, onRemoved,
 }: {
@@ -51,11 +53,12 @@ export function ItemView({
   startReading?: boolean
   onBack: () => void
   onAsk: (question: string, scope: AskScope) => void
-  onOpenItem?: (id: string) => void
+  onOpenItem?: (id: string, passageId?: string) => void
   onOpenNote?: (id: string) => void
   onOpenNotes?: () => void
   onOpenWeekly?: () => void
   onOpenSettings?: () => void
+  hasConnection?: boolean
   /** 重新整理后换成新记录：替换当前页而不是叠一层，避免返回落到已删除的旧 id */
   onReplaceItem?: (id: string) => void
   onRemoved: (ids: string[]) => void
@@ -343,6 +346,13 @@ export function ItemView({
     }
   }, [activeId])
 
+  const switchViewMode = useCallback((next: 'report' | 'reader' | 'digest') => {
+    setViewMode(next)
+    if (next === 'reader') setPassagesOpen(true)
+    setEditMode(null)
+    setError('')
+  }, [])
+
   // —— 手改：原文 / 导读 / 精读 ——
   const startEdit = useCallback(
     (target?: 'body' | 'report' | 'digest') => {
@@ -604,6 +614,7 @@ export function ItemView({
   }, [currentPassageId, readerMode, detail?.item?.id, originalQuery])
 
   const item = detail?.item ?? null
+  const isSample = item?.uri.startsWith('starter://')
   const digest = item?.digest ?? null
   const status = item?.status ?? 'raw'
   const readingMinutes = digest?.readingMinutes ?? null
@@ -662,6 +673,7 @@ export function ItemView({
         body,
         sourceIds: [activeId],
       })
+      await saveAnchor(noteId,quote)
       setNotePickerOpen(false)
       setSelectedQuote('')
       window.getSelection()?.removeAllRanges()
@@ -691,6 +703,7 @@ export function ItemView({
           .join('\n')}\n\n—— ${item?.title ?? item?.uri ?? ''}`,
         sourceIds: [activeId],
       })
+      await saveAnchor(noteId,value)
       setNotice('已存为摘录，可以在「笔记」里查看', noteId)
     } catch (err) {
       setError(readError(err))
@@ -711,6 +724,7 @@ export function ItemView({
       if (!await window.kg.updateNote(note.id, { body, addSource: activeId })) {
         throw new Error('这条笔记已被删除')
       }
+      await saveAnchor(note.id,selectedQuote)
       setNotePickerOpen(false)
       setSelectedQuote('')
       window.getSelection()?.removeAllRanges()
@@ -780,8 +794,18 @@ export function ItemView({
     setFollowUp('')
   }
 
+  const anchor=useRef<ReturnType<typeof captureAnchor>>(undefined)
+  async function saveAnchor(noteId:string,text:string) {
+    const mark=anchor.current
+    if(mark?.sourceId===activeId&&mark.quote===text){
+      await window.kg.work('anchor',{...mark,noteId})
+      anchor.current=undefined
+    }
+  }
+
   function captureSelection() {
     const text = window.getSelection()?.toString().trim() ?? ''
+    anchor.current=captureAnchor(activeId,text)
     setSelectedQuote(text.length >= 2 ? text : '')
   }
 
@@ -887,6 +911,7 @@ export function ItemView({
           )}
           {item.kind !== 'web' &&
             item.kind !== 'synthesis' &&
+            !isSample &&
             !item.uri.startsWith('paste://') &&
             !item.uri.startsWith('synthesis://') && (
             <button
@@ -1146,10 +1171,12 @@ export function ItemView({
           {item && (
             <>
               <div className="item-eyebrow">
-                <span className="inbox-kind">{KIND_LABELS[item.kind] ?? item.kind}</span>
-                <span className="item-uri" data-tip={item.uri}>
-                  {middleEllipsis(item.uri, 64)}
-                </span>
+                <span className="inbox-kind">{isSample ? '内置示例' : KIND_LABELS[item.kind] ?? item.kind}</span>
+                {!isSample && (
+                  <span className="item-uri" data-tip={item.uri}>
+                    {middleEllipsis(item.uri, 64)}
+                  </span>
+                )}
               </div>
               <h1 className="item-title">{displayTitle(item.title, item.uri, item.titleZh)}</h1>
               {item.titleZh && item.title && (
@@ -1165,6 +1192,8 @@ export function ItemView({
           )}
         </div>
         <div className="item-head-actions">
+          <button className="btn btn-small" onClick={()=>void window.kg.work('pin',activeId)
+            .then(()=>setNotice('已加入复习，可在「专题与复习」的全部观点中查看')).catch(e=>setError(readError(e)))}>加入复习</button>
           {viewMode === 'digest' && (
             <button
               className="btn btn-small"
@@ -1174,14 +1203,16 @@ export function ItemView({
               复制导读
             </button>
           )}
-          <button
-            className="btn btn-small"
-            disabled={retrying}
-            data-tip="保留旧内容，新抽取成功后再替换；失败会自动恢复"
-            onClick={() => void retry()}
-          >
-            {retrying ? '重新排队中…' : '重新整理'}
-          </button>
+          {!isSample && (
+            <button
+              className="btn btn-small"
+              disabled={retrying}
+              data-tip="保留旧内容，新抽取成功后再替换；失败会自动恢复"
+              onClick={() => void retry()}
+            >
+              {retrying ? '重新排队中…' : '重新整理'}
+            </button>
+          )}
           {confirmRemove ? (
             <span className="inline-confirm">
               <span>移到「最近移走」？原文保留 30 天。</span>
@@ -1211,28 +1242,36 @@ export function ItemView({
       </div>
 
       {item && (
+        <>
+        {!hasConnection && (!detail?.report || !item.digest) && (
+          <div className="panel today-model-banner" style={{ marginBottom: 'var(--space-3)' }}>
+            <span>当前未连接 AI 模型：你仍可阅读原文、划词摘录和记笔记；连接模型后可生成导读、精读与翻译。</span>
+            {onOpenSettings && (
+              <button className="btn btn-small btn-primary" onClick={onOpenSettings}>
+                去连接模型
+              </button>
+            )}
+          </div>
+        )}
         <div className="item-view-bar">
           <div className="reader-mode item-view-mode">
             {detail?.report && (
               <button
                 className={viewMode === 'report' ? 'active' : ''}
-                onClick={() => setViewMode('report')}
+                onClick={() => switchViewMode('report')}
               >
                 精读
               </button>
             )}
             <button
               className={viewMode === 'reader' ? 'active' : ''}
-              onClick={() => {
-                setViewMode('reader')
-                setPassagesOpen(true)
-              }}
+              onClick={() => switchViewMode('reader')}
             >
               原文
             </button>
             <button
               className={viewMode === 'digest' ? 'active' : ''}
-              onClick={() => setViewMode('digest')}
+              onClick={() => switchViewMode('digest')}
             >
               要点
             </button>
@@ -1290,6 +1329,7 @@ export function ItemView({
             </div>
           )}
         </div>
+        </>
       )}
 
       {editMode && (
@@ -1363,7 +1403,9 @@ export function ItemView({
 
       {viewMode === 'report' && detail?.report && (
         <article className="report-doc">
-          <h1 className="report-title">{detail.report.title}</h1>
+          {(!item || detail.report.title.trim() !== displayTitle(item.title, item.uri, item.titleZh).trim()) && (
+            <h2 className="report-title">{detail.report.title}</h2>
+          )}
           <p className="report-dek">{detail.report.dek}</p>
           {detail.report.sections.map((section, index) => (
             <section className="report-section" key={`${index}-${section.title.slice(0, 12)}`}>
@@ -1481,30 +1523,20 @@ export function ItemView({
         </div>
       )}
 
-      {notice && (
-        <div
-          className="inbox-notice item-notice"
-          style={
-            noticeNoteId
-              ? { display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: 'var(--space-2)' }
-              : undefined
-          }
-        >
-          <span>{notice}</span>
-          {noticeNoteId && (onOpenNote || onOpenNotes) && (
-            <button
-              type="button"
-              className="btn btn-small btn-ghost"
-              onClick={() => {
-                if (onOpenNote) onOpenNote(noticeNoteId)
-                else onOpenNotes?.()
-              }}
-            >
-              查看笔记 →
-            </button>
-          )}
-        </div>
-      )}
+      <Feedback message={notice}>
+        {noticeNoteId && (onOpenNote || onOpenNotes) && (
+          <button
+            type="button"
+            className="btn btn-small btn-ghost"
+            onClick={() => {
+              if (onOpenNote) onOpenNote(noticeNoteId)
+              else onOpenNotes?.()
+            }}
+          >
+            查看笔记 →
+          </button>
+        )}
+      </Feedback>
 
       {loading && !detail && <div className="panel item-loading">正在打开这一篇…</div>}
 
@@ -1881,7 +1913,23 @@ export function ItemView({
         </>
       )}
 
-      <EvidenceDrawer claim={drawer} onClose={() => setDrawer(null)} />
+      <EvidenceDrawer
+        claim={drawer}
+        onClose={() => setDrawer(null)}
+        onOpenSource={(sid, pid) => {
+          if (sid === activeId && pid) {
+            setOriginalQuery('')
+            setShowRawTranscript(true)
+            switchViewMode('reader')
+            setCurrentPassageId(pid)
+            window.setTimeout(() => {
+              document.querySelector(`[data-passage-id="${pid}"]`)?.scrollIntoView({ behavior: 'smooth', block: 'center' })
+            }, 80)
+          } else if (onOpenItem) {
+            onOpenItem(sid, pid)
+          }
+        }}
+      />
 
       {notePickerOpen && (
         <NotePicker

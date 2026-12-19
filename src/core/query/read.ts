@@ -904,12 +904,29 @@ export function todayOverview(db: Db, offset = 0): TodayOverview {
   const readings = rows.slice(0, 3).map(buildOne)
 
   const seen = new Set(readings.map((reading) => reading.sourceId))
-  const continueReading = queryContinueReading(db, seen)
+  let continueReading = queryContinueReading(db, seen)
     .slice(0, 3)
     .map(buildOne)
 
   const totalSources =
     db.get<{ n: number }>('SELECT COUNT(*) n FROM source WHERE removed_at IS NULL')?.n ?? 0
+
+  // Day 0 兜底：用户刚存入第一篇内容但尚未生成导读（例如未配模型）时，
+  // 也要在「今天」展示刚存下的资料，避免看起来像存完就消失了。
+  if (readings.length === 0 && continueReading.length === 0 && totalSources > 0) {
+    const recentRows = db.all<RankedReadingRow>(
+      `SELECT s.id, s.title, s.title_zh, s.summary, s.summary_zh, s.digest, s.uri,
+              s.fetched_at, s.opened_at, NULL AS origin, NULL AS discovered_at,
+              rs.updated_at AS last_read_at, 0 AS interest_match
+       FROM source s
+       LEFT JOIN reading_state rs ON rs.source_id = s.id
+       WHERE s.removed_at IS NULL
+         AND s.uri NOT LIKE 'retry:%'
+       ORDER BY s.fetched_at DESC
+       LIMIT 3`,
+    )
+    continueReading = recentRows.map(buildOne)
+  }
 
   let encounter: TodayOverview['encounter'] = null
   const old = db.all<{

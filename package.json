@@ -1,9 +1,9 @@
 {
   "name": "loci",
-  "version": "0.2.0",
+  "version": "0.6.0",
   "private": true,
   "type": "module",
-  "description": "Loci（忆所）：收件箱 + 单篇导读 + 跨篇问答",
+  "description": "Loci（忆所）是本地优先的阅读、研究与写作工具",
   "main": "dist/main/index.cjs",
   "scripts": {
     "dev": "npm run build && electron dist/main/index.cjs",
@@ -14,11 +14,12 @@
     "build:renderer": "vite build",
     "start": "electron dist/main/index.cjs",
     "smoke": "rm -rf .tmp/smoke && npm run build:main && KG_HOME=\"$PWD/.tmp/smoke\" electron dist/main/index.cjs --smoke-test",
-    "ui-smoke": "rm -rf .tmp/ui-smoke && npm run build && KG_HOME=\"$PWD/.tmp/ui-smoke\" electron dist/main/index.cjs --ui-smoke",
+    "ui-smoke": "npm run build && node scripts/check-desktop.mjs",
     "typecheck": "tsc -p tsconfig.node.json && tsc -p tsconfig.renderer.json",
     "test": "vitest run",
     "kg": "tsx src/cli.ts",
-    "package:dir": "npm run build && electron-builder --dir"
+    "package:dir": "npm run build && electron-builder --dir",
+    "eval:quality": "vitest run tests/quality.test.ts tests/evidence-quality.test.ts tests/ask-scope.test.ts tests/report-pipeline.test.ts"
   },
   "dependencies": {
     "@ai-sdk/alibaba": "^2.0.83",

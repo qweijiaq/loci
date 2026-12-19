@@ -9,6 +9,7 @@ export function Preview({ item, close, open }: {
   close: () => void
   open: (id: string, passage?: string) => void
 }) {
+  const showUri = !/^(paste|starter):/.test(item.uri)
   const panel = useRef<HTMLDivElement>(null)
   const [detail, setDetail] = useState<ItemDetail>()
   const [error, setError] = useState('')
@@ -39,8 +40,8 @@ export function Preview({ item, close, open }: {
         </div>
         <div className="hint">{KIND_LABELS[item.kind]} · {relativeTime(item.fetchedAt)}</div>
         <h2>{item.titleZh || item.title || item.uri}</h2>
-        {(item.author || !item.uri.startsWith('paste:')) && (
-          <div className="hint">{item.author} {!item.uri.startsWith('paste:') && item.uri}</div>
+        {(item.author || showUri) && (
+          <div className="hint">{item.author} {showUri && item.uri}</div>
         )}
         <p>{item.digest?.tldr || item.summaryZh || item.summary}</p>
         {error ? <div className="error">{error}</div> : !detail ? <Skeleton /> : <>

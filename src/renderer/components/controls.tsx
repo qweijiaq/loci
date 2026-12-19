@@ -169,8 +169,9 @@ export function Select({
             else move(-1)
             return
           }
-          if ((event.key === 'Enter' || event.key === ' ') && open) {
+          if (event.key === 'Enter' || event.key === ' ') {
             event.preventDefault()
+            if (!open) return openMenu()
             const option = options[highlighted]
             if (option) choose(option)
           }

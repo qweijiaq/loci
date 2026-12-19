@@ -12,6 +12,7 @@ const paths = {
   down: 'M6 9l6 6 6-6',
   check: 'M4 12l5 5 11-11',
   file: 'M6 3h8l5 5v13H5V3zM14 3v6h5M9 13h6m-6 4h4',
+  desk: 'M3 4h7l2 3h9v13H3zM7 12h9M7 16h5',
   folder: 'M2 6q0-2 2-2h5l3 3h8q2 0 2 2v9q0 2-2 2H4q-2 0-2-2z',
   paste: 'M9 5H5v16h14V5h-4M9 3h6v4H9zM9 12h6m-6 4h4',
 }

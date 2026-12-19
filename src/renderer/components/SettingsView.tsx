@@ -1,3 +1,4 @@
+import { Meter, LibraryCheck } from './DeskView.js'
 import { useEffect, useMemo, useRef, useState } from 'react'
 
 import type {
@@ -86,7 +87,16 @@ export function SettingsView({
   const [searchKeyConfigured, setSearchKeyConfigured] = useState(false)
   const [backupBusy, setBackupBusy] = useState(false)
   const [restoreBusy, setRestoreBusy] = useState(false)
-  const [confirmRestore, setConfirmRestore] = useState(false)
+  const [restoreInfo,setRestoreInfo]=useState<import('../../shared/desk.js').Work['previewBackup'][1]>(null)
+  const confirmRestore=!!restoreInfo
+  const setConfirmRestore=(_:false)=>setRestoreInfo(null)
+  async function previewRestore(){
+    setRestoreBusy(true)
+    setBackupError('')
+    try {setRestoreInfo(await window.kg.work('previewBackup',null))}
+    catch(e){setBackupError(readError(e))}
+    finally{setRestoreBusy(false)}
+  }
   const [backupNote, setBackupNote] = useState('')
   const [backupError, setBackupError] = useState('')
   const [autoBackupEnabled, setAutoBackupEnabled] = useState(false)
@@ -514,11 +524,12 @@ export function SettingsView({
     setBackupError('')
     setBackupNote('')
     try {
-      const result = await window.kg.restoreLibrary()
+      const result = await window.kg.restoreLibrary(restoreInfo!.token)
       if (result.ok && result.manifest) {
         setBackupNote(`恢复完成：${result.manifest.sources} 篇资料。正在重新加载…`)
         // 资料库已被整体替换，内存里的查询缓存和视图状态都失效了，直接重载整页
         onSaved()
+        for(const key of Object.keys(sessionStorage))if(key.startsWith('kg.edit.'))sessionStorage.removeItem(key)
         setTimeout(() => window.location.reload(), 600)
         return
       }
@@ -644,7 +655,7 @@ export function SettingsView({
       <div className="settings-layout">
         <nav aria-label="设置分类" className="settings-index">
           {['阅读与外观','模型与服务','研究与订阅','导入与导出','资料与存储','隐私与数据','快捷键',
-            '备份与恢复','自动周报', ...(advancedOpen ? ['模型选择','并发','分享与长图'] : []), '关于忆所'].map(label =>
+            '备份与恢复','用量与预算','自动周报', ...(advancedOpen ? ['并发','分享与长图'] : []), '关于忆所'].map(label =>
             <button key={label} aria-current={section === label ? 'page' : undefined}
               onClick={() => { setSection(label); document.querySelector('.main')?.scrollTo(0, 0) }}>{label}</button>)}
         </nav>
@@ -786,7 +797,7 @@ export function SettingsView({
                 <div className="setting-label">浏览器扩展</div>
                 <div className="hint">
                   Chrome 里加载项目下的 <span className="mono">extension/</span> 目录；保持应用运行，
-                  首次使用在扩展里粘贴下面的访问 token
+                  首次使用在扩展里粘贴下面的访问口令
                 </div>
               </div>
               <div className="token-box">
@@ -823,7 +834,7 @@ export function SettingsView({
               <div>
                 <div className="setting-label">允许手机访问</div>
                 <div className="hint">
-                  同一 Wi-Fi 下打开 {captureUrl}，页面会自动带上访问 token
+                  同一 Wi-Fi 下打开 {captureUrl}，页面会自动带上访问口令
                 </div>
               </div>
               <button
@@ -947,13 +958,16 @@ export function SettingsView({
         )}
       </div>
 
-      {advancedOpen && (
-        <>
-      <div className="panel settings-block" hidden={section !== '模型选择'}>
+      <div className="panel settings-block" hidden={section !== '模型与服务'}>
         <h3>模型选择</h3>
         <p>
           只显示可用连接里的模型。同一个模型出现在多个连接里时，会带上连接名区分。
         </p>
+        {connections.length > 0 && options.length === 0 && (
+          <p className="hint" style={{ marginBottom: 'var(--space-2)' }}>
+            当前暂无可选模型：点击上方「刷新模型」拉取列表，或展开连接卡片在「手动添加模型 ID」里直接填写（自定义 OpenAI 兼容服务商推荐手动填写）。
+          </p>
+        )}
 
         <ModelPicker
           title="便宜快模型 · 抽取 / 规范化"
@@ -986,6 +1000,9 @@ export function SettingsView({
           {savedKey === 'models' && <span className="hint">已保存</span>}
         </div>
       </div>
+
+      {advancedOpen && (
+        <>
 
       <div className="panel settings-block" hidden={section !== '并发'}>
         <h3>并发</h3>
@@ -1102,14 +1119,14 @@ export function SettingsView({
 
       <div className="panel settings-block" hidden={section !== '备份与恢复'}>
         <h3>备份与恢复</h3>
-        <p>备份包含数据库和 raw 原文目录；不包含 API Key、主题等本机设置。</p>
+        <p>备份包含资料库和原文，API Key 与外观偏好保留在本机。</p>
         <div className="conn-actions">
           <button className="btn btn-primary btn-small" disabled={backupBusy} onClick={() => void backupLibrary()}>
             {backupBusy ? '打包中…' : '备份整个库'}
           </button>
           {confirmRestore ? (
             <span className="inline-confirm">
-              <span>恢复会替换当前资料库，确定继续？</span>
+              <span>{new Date(restoreInfo!.createdAt).toLocaleString()} · {restoreInfo!.sources} 篇资料 · {restoreInfo!.rawFiles} 个原文件 · {restoreInfo!.notes} 条笔记 · {restoreInfo!.drafts} 篇草稿。替换当前资料库？</span>
               <button
                 className="btn btn-small btn-danger"
                 disabled={restoreBusy}
@@ -1125,11 +1142,12 @@ export function SettingsView({
             <button
               className="btn btn-small btn-danger"
               disabled={restoreBusy}
-              onClick={() => setConfirmRestore(true)}
+              onClick={() => void previewRestore()}
             >
-              从备份恢复
+              {restoreBusy?"正在校验…":"从备份恢复"}
             </button>
           )}
+          <LibraryCheck />
         </div>
         <div className="toggle" style={{ marginTop: 'var(--space-4)' }}>
           <div>
@@ -1661,6 +1679,7 @@ export function SettingsView({
           })}
         </div>
       </div>
+      {section==='用量与预算' && <Meter/>}
       {section === '快捷键' && <section className="panel settings-block">
         <h3>快捷键</h3>
         {Object.entries({'搜索与命令':'⌘ K','添加资料':'⌘ N','今天 / 资料 / 主题 / 笔记':'⌘ 1 – 4',

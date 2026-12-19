@@ -534,6 +534,22 @@ async function runUiSmoke(): Promise<void> {
     const newNoteMerged =
       newNoteEditing && newNoteTitle.length > 0 && newNoteBody.includes('>') && newNoteBody.includes('——')
 
+    // 保存状态必须放在当前笔记内。展开导入区后，输入焦点和列表留白都应保留。
+    document.querySelector('.note-edit .btn-primary')?.click()
+    const noteStatus = await waitFor(() => document.querySelector('.note-saved'))
+    document.querySelector('.notes-toolbar [aria-expanded]')?.click()
+    await waitFor(() => document.activeElement?.matches('.note-import textarea'))
+    const importPanel = document.querySelector('.note-import')
+    const importBottom = importPanel?.getBoundingClientRect().bottom
+    const firstNoteTop = document.querySelector('.note-row')?.getBoundingClientRect().top
+    const savedBounds = noteStatus?.getBoundingClientRect()
+    const headBounds = noteStatus?.closest('.note-row-head')?.getBoundingClientRect()
+    const noteSaveLayout = Boolean(savedBounds && headBounds && savedBounds.height > 0 &&
+      savedBounds.top >= headBounds.top && savedBounds.bottom <= headBounds.bottom &&
+      savedBounds.right <= headBounds.right && savedBounds.left >= headBounds.left &&
+      firstNoteTop - importBottom >= 16 && importPanel?.querySelector('.btn-primary:disabled') &&
+      document.activeElement?.matches('.note-import textarea'))
+
     await openLibraryTab('列表')
     await sleep(400)
     const health = await window.kg.health()
@@ -592,6 +608,17 @@ async function runUiSmoke(): Promise<void> {
     finishButton?.click()
     await sleep(250)
     const writeEditorPreviewBack = Boolean(document.querySelector('.write-markdown'))
+    const saveDraftNote = [...document.querySelectorAll('.write-primary-actions button')].find(
+      (button) => button.textContent?.trim() === '保存为笔记',
+    )
+    saveDraftNote?.click()
+    await waitFor(() => document.querySelector('.write-autosave')?.textContent?.includes('已保存为笔记'))
+    const writeStatus = document.querySelector('.write-autosave')
+    const statusRect = writeStatus?.getBoundingClientRect()
+    const stepsRect = document.querySelector('.write-stage')?.getBoundingClientRect()
+    const actionsRect = document.querySelector('.write-draft-actions')?.getBoundingClientRect()
+    const writeSaveLayout = Boolean(writeStatus?.textContent?.includes('已保存为笔记') &&
+      statusRect.height > 0 && statusRect.top > stepsRect?.bottom && statusRect.bottom < actionsRect?.top)
     localStorage.removeItem('kg.writePreview')
 
     // 主题总览：自动归纳的主题、覆盖度和详情。
@@ -646,9 +673,9 @@ async function runUiSmoke(): Promise<void> {
       : null
     confirmMerge?.click()
     await waitFor(() =>
-      (document.querySelector('.inbox-notice')?.textContent ?? '').includes('并入'),
+      (document.querySelector('.view-feedback')?.textContent ?? '').includes('并入'),
     )
-    const mergeDone = (document.querySelector('.inbox-notice')?.textContent ?? '').includes(
+    const mergeDone = (document.querySelector('.view-feedback')?.textContent ?? '').includes(
       '并入',
     )
     const topicsAfterMerge = document.querySelectorAll('.topic-card').length
@@ -690,6 +717,36 @@ async function runUiSmoke(): Promise<void> {
     const exportMarkdownButton = includesButton(transfers, '导出全部为 Markdown')
     const importButton = includesButton(transfers, '导入已有收藏')
     const similarSourcesButton = includesButton(await showSettings('资料与存储'), '检查相似来源')
+    await showSettings('用量与预算')
+    const budgetVisible=Boolean(await waitFor(()=>includesButton(document.querySelector('.settings-block:not([hidden])'),'保存预算'),2000))
+    const libraryCheck = includesButton(await showSettings('备份与恢复'), '检查资料库')
+    await openLibraryTab('专题与复习')
+    const deskButton = label => [...document.querySelectorAll('.desk button')].find(b=>b.innerText.trim()===label)
+    const draftTabs = document.querySelectorAll('.desk-tabs button').length===3
+    const field = document.querySelector('.desk-editor input')
+    const initialDisabled = !!deskButton('保存专题')?.disabled
+    if(field){
+      field.focus()
+      Object.getOwnPropertyDescriptor(HTMLInputElement.prototype,'value').set.call(field,'研究专题测试')
+      field.dispatchEvent(new Event('input',{bubbles:true}))
+      await sleep(300)
+      deskButton('保存专题')?.click()
+    }
+    const projectSaved=Boolean(await waitFor(()=>document.querySelector('.desk-entry')?.innerText.includes('研究专题测试'),2500))
+    deskButton('复习')?.click()
+    await sleep(300)
+    const picker=document.querySelector('.desk-index [aria-expanded]')
+    picker?.focus()
+    picker?.click()
+    await sleep(200)
+    const reviewOpened=picker?.getAttribute('aria-expanded')==='true'
+    picker?.dispatchEvent(new KeyboardEvent('keydown',{key:'Escape',bubbles:true}))
+    await sleep(150)
+    const reviewClosed=picker?.getAttribute('aria-expanded')==='false'
+    deskButton('草稿')?.click()
+    await sleep(200)
+    const draftsVisible=!!document.querySelector('.desk-index')
+
 
     return {
       rootChildren: document.getElementById('root')?.childElementCount ?? 0,
@@ -742,6 +799,8 @@ async function runUiSmoke(): Promise<void> {
       materialsButton,
       writeEditorSaved,
       writeEditorPreviewBack,
+      noteSaveLayout,
+      writeSaveLayout,
       topicCards,
       topicGraphVisible,
       topicDetail,
@@ -760,6 +819,14 @@ async function runUiSmoke(): Promise<void> {
       exportMarkdownButton,
       importButton,
       autoResearchToggle,
+      budgetVisible,
+      libraryCheck,
+      draftTabs,
+      initialDisabled,
+      projectSaved,
+      reviewOpened,
+      reviewClosed,
+      draftsVisible,
     }
   })()`).catch((error: unknown) => {
     process.stdout.write(
@@ -817,6 +884,8 @@ async function runUiSmoke(): Promise<void> {
     materialsButton: boolean
     writeEditorSaved: boolean
     writeEditorPreviewBack: boolean
+    noteSaveLayout: boolean
+    writeSaveLayout: boolean
     topicCards: number
     topicGraphVisible: boolean
     topicDetail: boolean
@@ -835,6 +904,14 @@ async function runUiSmoke(): Promise<void> {
     exportMarkdownButton: boolean
     importButton: boolean
     autoResearchToggle: boolean
+    budgetVisible: boolean
+    libraryCheck: boolean
+    draftTabs: boolean
+    initialDisabled: boolean
+    projectSaved: boolean
+    reviewOpened: boolean
+    reviewClosed: boolean
+    draftsVisible: boolean
   }
 
   const report = {
@@ -885,6 +962,8 @@ async function runUiSmoke(): Promise<void> {
       state.materialsButton &&
       state.writeEditorSaved &&
       state.writeEditorPreviewBack &&
+      state.noteSaveLayout &&
+      state.writeSaveLayout &&
       state.topicCards > 0 &&
       state.topicGraphVisible &&
       state.topicDetail &&
@@ -902,6 +981,14 @@ async function runUiSmoke(): Promise<void> {
       state.similarSourcesButton &&
       state.exportMarkdownButton &&
       state.importButton &&
+      state.budgetVisible &&
+      state.libraryCheck &&
+      state.draftTabs &&
+      state.initialDisabled &&
+      state.projectSaved &&
+      state.reviewOpened &&
+      state.reviewClosed &&
+      state.draftsVisible &&
       state.autoResearchToggle,
     consoleErrors,
     state,
@@ -1669,7 +1756,7 @@ for layer in encoder_layers:
     height: 900,
     show: false,
     titleBarStyle: 'hiddenInset',
-    backgroundColor: '#f7f4ec',
+    backgroundColor: '#f5f5f3',
     webPreferences: {
       preload: path.join(__dirname, 'preload.cjs'),
       contextIsolation: true,

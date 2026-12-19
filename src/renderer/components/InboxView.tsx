@@ -1,3 +1,4 @@
+import { Feedback } from './Feedback.js'
 import { Preview } from './Preview.js'
 import { Skeleton } from '../workspace.js'
 import { Icon } from './Icon.js'
@@ -73,6 +74,7 @@ export function InboxView({
   const [expanded, setExpanded] = useState(session.expanded || !!capture || totalSources === 0)
   const [pages, setPages] = useState(session.pages)
   const [loading, setLoading] = useState(true)
+  const [totalHits,setTotalHits]=useState(0)
   const [more, setMore] = useState(false)
   const composer = useRef<HTMLDivElement>(null)
   function compose() {
@@ -113,26 +115,17 @@ export function InboxView({
         const origin = filters.origin.trim().toLowerCase()
         const since = filters.days ? Date.now() - Number(filters.days) * 86400000 : 0
         const found: InboxItem[] = []
-        if (trimmed) {
-          const matches = await window.kg.searchInbox(trimmed)
-          found.push(...matches.filter(item =>
-            (status === 'all' || status === item.status) &&
-            (!filters.kind || item.kind === filters.kind) &&
-            (!filters.opened || item.unread === (filters.opened === 'no')) &&
-            item.fetchedAt >= since && (item.uri + ' ' + (item.author || '')).toLowerCase().includes(origin)))
-          if (!cancelled) setMore(false)
-        } else {
-          for (let i = append ? pages - 1 : 0; i < pages; i++) {
-            const batch = await window.kg.inbox({
-              status: status === 'all' ? undefined : status, kind: filters.kind, since, origin,
-              opened: filters.opened === 'yes' || filters.opened === 'no' ? filters.opened : undefined,
-              limit: pageSize + 1, offset: i * pageSize,
-            })
-            if (cancelled) return
-            found.push(...batch.slice(0, pageSize))
-            setMore(batch.length > pageSize)
-            if (batch.length <= pageSize) break
-          }
+        for (let i = append ? pages - 1 : 0; i < pages; i++) {
+          const page = await window.kg.work('search', {
+            query: trimmed, status: status === 'all' ? undefined : status, kind: filters.kind, since, origin,
+            opened: filters.opened === 'yes' || filters.opened === 'no' ? filters.opened : undefined,
+            limit: pageSize, offset: i * pageSize,
+          })
+          if (cancelled) return
+          found.push(...page.items)
+          if(page.items.length || !i) setTotalHits(page.total)
+          setMore(page.total > (i+1)*pageSize)
+          if(page.total <= (i+1)*pageSize) break
         }
         if (cancelled) return
         previous.current = { key: requestKey, pages }
@@ -335,7 +328,7 @@ export function InboxView({
             onClick={() => expanded ? setExpanded(false) : compose()}>{expanded ? '收起输入' : '添加资料'}</button>
           <span className="hint">
             {query.trim() || filtered
-              ? `${visibleItems.length} 条命中`
+              ? `${totalHits} 条命中`
               : status === 'all'
                 ? `共 ${totalSources ?? visibleItems.length} 条`
                 : `已显示 ${visibleItems.length} 条`}
@@ -412,7 +405,7 @@ export function InboxView({
         </div>
 
       </div>
-      {notice && <div role="status" className="inbox-notice">{notice}</div>}
+      <Feedback message={notice} />
       {error && <div className="error">{error}</div>}
       {jobState?.progress && <Progress event={jobState.progress} />}
 
@@ -565,7 +558,7 @@ export function InboxView({
             )
           })}
           </div>
-          {more && !query.trim() && (
+          {more && (
             <div className="inbox-load-more">
               <button className="btn btn-small" disabled={loading} onClick={() => setPages(value => value + 1)}>
                 加载更多（已显示 {items.length} 条）
@@ -748,6 +741,13 @@ function TrashSection({ refreshKey, onRestore }: { refreshKey: number; onRestore
 }
 
 function JobPanel({ state }: { state: IngestJobState | null }) {
+  const [issue,setIssue]=useState('')
+  const [showAll,setShowAll]=useState(false)
+  const [confirmCancel,setConfirmCancel]=useState(false)
+  function control(action:import('../../shared/desk.js').TaskAction,id?:string){
+    setIssue('')
+    void window.kg.work('tasks',{action,id}).catch(e=>setIssue(readError(e)))
+  }
   const [collapsed, setCollapsed] = useState(false)
   const lastRunningId = useRef<string | undefined>(undefined)
 
@@ -760,7 +760,7 @@ function JobPanel({ state }: { state: IngestJobState | null }) {
 
   if (!state) return null
   const hasJobs = state.running || state.pending.length > 0 || state.finished.length > 0
-  if (!hasJobs) return null
+  if (!hasJobs && !state.paused) return null
   const idle = !state.running && state.pending.length === 0
 
   if (collapsed) {
@@ -781,16 +781,47 @@ function JobPanel({ state }: { state: IngestJobState | null }) {
       <div className="job-head">
         <h3>后台任务</h3>
         <span className="hint">
-          {state.running ? '处理中，可以继续存' : '空闲'}
+          {state.paused ? '已暂停后续任务' : state.running ? '处理中，可以继续存' : '空闲'}
           {state.pending.length > 0 ? ` · ${state.pending.length} 个排队` : ''}
         </span>
-        {idle && (
-          <button className="btn btn-small btn-ghost" onClick={() => setCollapsed(true)}>
-            收起
+        <div className="desk-flex job-actions">
+          <button className="btn btn-small" onClick={() => control(state.paused ? 'resume' : 'pause')}>
+            {state.paused ? '继续队列' : '暂停队列'}
           </button>
-        )}
+          {state.finished.some((j) => j.persistent && j.status === 'failed') && (
+            <button className="btn btn-small" onClick={() => control('retryAll')}>
+              重试全部失败项
+            </button>
+          )}
+          {state.pending.some((j) => j.persistent) && (
+            <button
+              className="btn btn-small btn-ghost"
+              onClick={() => {
+                if (confirmCancel) control('cancelPending')
+                setConfirmCancel(!confirmCancel)
+              }}
+            >
+              {confirmCancel ? '确认取消全部待采集资料' : '取消排队'}
+            </button>
+          )}
+          {confirmCancel && (
+            <button className="btn btn-small" onClick={() => setConfirmCancel(false)}>
+              保留
+            </button>
+          )}
+          {state.finished.length > 5 && (
+            <button className="btn btn-small btn-ghost" onClick={() => setShowAll(!showAll)}>
+              {showAll ? '仅最近五项' : '全部记录'}
+            </button>
+          )}
+          {idle && (
+            <button className="btn btn-small btn-ghost" onClick={() => setCollapsed(true)}>
+              收起
+            </button>
+          )}
+        </div>
       </div>
-
+      {issue && <span role="alert">{issue}</span>}
       {state.running && (
         <div className="job-row running">
           <span className="job-dot" />
@@ -803,23 +834,44 @@ function JobPanel({ state }: { state: IngestJobState | null }) {
         <div className="job-row" key={job.id}>
           <span className="job-dot pending" />
           <span className="job-label">{job.label}</span>
-          <span className="job-meta">排队中</span>
+          <span className="job-meta">{job.attempts ? '等待重试' : '排队中'}</span>
+          {job.persistent && (
+            <button className="btn btn-small btn-ghost" onClick={() => control('cancel', job.id)}>
+              取消
+            </button>
+          )}
         </div>
       ))}
 
-      {state.finished.slice(0, 5).map((job) => (
+      {state.finished.slice(0, showAll ? undefined : 5).map((job) => (
         <div className="job-row" key={job.id}>
           <span className={job.status === 'failed' ? 'job-dot failed' : 'job-dot done'} />
           <span className="job-label">{job.label}</span>
           <span className={job.status === 'failed' ? 'job-meta error-text' : 'job-meta'}>
-            {job.status === 'failed' ? job.error ?? '失败' : '完成'}
+            {job.status === 'failed' ? (job.error ?? '失败') : '完成'}
           </span>
-          {job.status === 'failed' && job.quota && (
+          {job.persistent && job.status === 'failed' && (
+            <>
+              <button className="btn btn-small" onClick={() => control('retry', job.id)}>
+                重试
+              </button>
+              <button className="btn btn-small btn-ghost" onClick={() => control('cancel', job.id)}>
+                忽略
+              </button>
+            </>
+          )}
+          {job.status === 'failed' && job.quota ? (
             <span className="job-quota hint">
               {job.quota.message}
               {job.quota.suggestion ? ` · ${job.quota.suggestion}` : ''}
             </span>
-          )}
+          ) : job.status === 'failed' ? (
+            <span className="job-quota hint">
+              {job.error?.startsWith('文件不可用')
+                ? '请检查原文件的位置，再重试。'
+                : '网页抓取失败时，可用扩展收录或粘贴正文。'}
+            </span>
+          ) : null}
         </div>
       ))}
     </div>

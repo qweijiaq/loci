@@ -348,14 +348,24 @@ export async function runResearch(options: ResearchRunOptions): Promise<Research
   const trimmed = ranked.filter((candidate) => (candidate.score ?? 0) >= cutoff)
   ranked = trimmed.length > 0 ? trimmed : ranked.slice(0, 3)
 
+  let selected: ResearchCandidate[]
   if (options.translate) {
-    options.onEvent({ type: 'status', message: '正在给外文候选补中文释义…' })
-    ranked = await options.translate(ranked)
+    options.onEvent({ type: 'status', message: '正在筛选候选并补中文释义…' })
+    const [translatedRanked, picked] = await Promise.all([
+      options.translate(ranked),
+      options.select(ranked),
+    ])
+    ranked = translatedRanked
+    const byId = new Map(ranked.map((item) => [item.id, item]))
+    selected = picked.slice(0, maxAttempts).map((item) => {
+      const enriched = byId.get(item.id)
+      return enriched ? { ...enriched, reason: item.reason || enriched.reason } : item
+    })
+  } else {
+    selected = (await options.select(ranked)).slice(0, maxAttempts)
   }
   options.signal?.throwIfAborted()
   options.onEvent({ type: 'candidates', candidates: ranked.slice(0, 10) })
-
-  const selected = (await options.select(ranked)).slice(0, maxAttempts)
   // 模型可能只挑 3 篇；如果这几篇都被长度/质量门槛拒掉，
   // 用排名靠前的候选补足尝试名额，避免整轮直接空手而归。
   if (
@@ -383,24 +393,31 @@ export async function runResearch(options: ResearchRunOptions): Promise<Research
 
   const added: ResearchAddedSource[] = []
   let failed = 0
-  for (const [index, candidate] of selected.entries()) {
-    options.signal?.throwIfAborted()
-    if (added.length >= maxIngest) break
-    options.onEvent({
-      type: 'ingest',
-      candidate,
-      index: index + 1,
-      total: selected.length,
-    })
-    try {
-      added.push(await options.ingest(candidate))
-    } catch (error) {
-      failed++
-      const message = error instanceof Error ? error.message : String(error)
-      console.warn('[research] ingest failed', candidate.url, message)
-      options.onEvent({ type: 'status', message: `跳过一篇：${message}` })
+  let cursor = 0
+  const workers = Array.from({ length: Math.min(2, selected.length) }, async () => {
+    while (true) {
+      if (options.signal?.aborted || added.length >= maxIngest) return
+      const index = cursor++
+      if (index >= selected.length) return
+      const candidate = selected[index]!
+      options.onEvent({
+        type: 'ingest',
+        candidate,
+        index: index + 1,
+        total: selected.length,
+      })
+      try {
+        const result = await options.ingest(candidate)
+        if (added.length < maxIngest) added.push(result)
+      } catch (error) {
+        failed++
+        const message = error instanceof Error ? error.message : String(error)
+        console.warn('[research] ingest failed', candidate.url, message)
+        options.onEvent({ type: 'status', message: `跳过一篇：${message}` })
+      }
     }
-  }
+  })
+  await Promise.all(workers)
 
   options.signal?.throwIfAborted()
   const result: ResearchRunResult = {

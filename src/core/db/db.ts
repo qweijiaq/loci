@@ -200,20 +200,24 @@ export class Db {
     this.raw.exec(sql)
   }
 
+  private depth=0
+
   tx<T>(fn: () => T): T {
-    this.raw.exec('BEGIN IMMEDIATE')
+    const nested = this.depth > 0
+    this.raw.exec(nested ? 'SAVEPOINT nested_write' : 'BEGIN IMMEDIATE')
     try {
+      this.depth++
       const value = fn()
-      this.raw.exec('COMMIT')
+      this.raw.exec(nested ? 'RELEASE nested_write' : 'COMMIT')
       return value
     } catch (error) {
       try {
-        this.raw.exec('ROLLBACK')
+        this.raw.exec(nested ? 'ROLLBACK TO nested_write; RELEASE nested_write' : 'ROLLBACK')
       } catch {
         /* ignore */
       }
       throw error
-    }
+    } finally { this.depth-- }
   }
 
   close(): void {

@@ -1,4 +1,5 @@
-import { generateObject, generateText } from 'ai'
+import { recordUsage } from '../desk.js'
+import { generateObject, generateText, streamText } from 'ai'
 import type { z } from 'zod'
 
 import type { Db } from '../db/db.js'
@@ -11,6 +12,7 @@ import {
 } from './models.js'
 
 export interface LlmRequest<T> {
+  sourceId?:string
   db: Db
   modelRef: string
   runtime: AiRuntime
@@ -210,6 +212,9 @@ function jsonModeOptions<T>(
   if (provider === 'openai-compatible') return { [name]: responseFormat }
   if (provider === 'opencode-go') return { 'opencode-go': responseFormat }
   if (provider === 'zhipu') return { zhipu: responseFormat }
+  if (provider === 'deepseek' || provider === 'alibaba' || provider === 'moonshotai') {
+    return { [provider]: responseFormat }
+  }
   if (provider === 'alibaba' && /vl/i.test(model)) return { 'alibaba-vl': responseFormat }
   return undefined
 }
@@ -297,6 +302,7 @@ async function textPath<T>(req: LlmRequest<T>, modelRef: string): Promise<T> {
         abortSignal: AbortSignal.timeout(req.timeoutMs ?? MODEL_TIMEOUT_MS),
       }),
     )
+    recordUsage(req.db,modelRef,req.promptVersion,result.usage,req.sourceId)
     if (!result.text.trim()) {
       throw new Error(isTruncated(result) ? 'MODEL_OUTPUT_TRUNCATED' : 'EMPTY_MODEL_OUTPUT')
     }
@@ -336,6 +342,7 @@ async function attempt<T>(req: LlmRequest<T>, modelRef: string): Promise<T> {
         abortSignal: AbortSignal.timeout(req.timeoutMs ?? MODEL_TIMEOUT_MS),
       }),
     )
+    recordUsage(req.db,modelRef,req.promptVersion,result.usage,req.sourceId)
     return result.object as T
   } catch (error) {
     const anyError = error as {
@@ -391,6 +398,7 @@ export async function generateMarkdown(req: {
           abortSignal: AbortSignal.timeout(req.timeoutMs ?? 90_000),
         }),
       )
+      recordUsage(req.db,modelRef,'markdown',result.usage)
       const text = result.text.trim()
       if (!text) {
         throw new Error(
@@ -416,6 +424,67 @@ export async function generateMarkdown(req: {
   throw lastError instanceof Error ? lastError : new Error(String(lastError))
 }
 
+/** 流式生成纯文本（不包 JSON），用于长文写作，降低首字延迟。 */
+export async function streamMarkdown(req: {
+  db: Db
+  runtime: AiRuntime
+  modelRef: string
+  system?: string
+  prompt: string
+  maxOutputTokens?: number
+  timeoutMs?: number
+  reasoning?: 'none' | 'minimal' | 'low' | 'medium' | 'high' | 'provider-default'
+  onDelta?: (delta: string) => void
+  onModelChange?: (from: string, to: string, error: unknown) => void
+}): Promise<string> {
+  const candidates = [req.modelRef, ...textFallbackRefs(req.runtime, req.modelRef)]
+  let lastError: unknown
+
+  for (const [index, modelRef] of candidates.entries()) {
+    let emitted = false
+    try {
+      const model = resolveModel(modelRef, req.runtime)
+      const result = streamText({
+        model,
+        system: req.system,
+        prompt: req.prompt,
+        temperature: 0,
+        maxOutputTokens: req.maxOutputTokens ?? 6000,
+        reasoning: req.reasoning ?? 'none',
+        abortSignal: AbortSignal.timeout(req.timeoutMs ?? 90_000),
+      })
+      let full = ''
+      for await (const chunk of result.textStream) {
+        if (!chunk) continue
+        emitted = true
+        full += chunk
+        req.onDelta?.(chunk)
+      }
+      recordUsage(req.db,modelRef,'write',await Promise.resolve(result.totalUsage).catch(()=>undefined))
+      const text = full.trim()
+      if (!text) {
+        const finishReason = await result.finishReason
+        throw new Error(
+          finishReason === 'length' ? 'MODEL_OUTPUT_TRUNCATED' : 'EMPTY_MODEL_OUTPUT',
+        )
+      }
+      return text
+    } catch (error) {
+      lastError = error
+      const next = candidates[index + 1]
+      const emptyOutput = isEmptyOutput(error)
+      if (emitted || !next || (!isQuotaError(error) && !emptyOutput)) throw error
+      req.onModelChange?.(
+        modelRef,
+        next,
+        emptyOutput ? new Error('模型返回空内容') : error,
+      )
+    }
+  }
+
+  throw lastError instanceof Error ? lastError : new Error(String(lastError))
+}
+
 /** 结构化生成 + 按内容哈希缓存；额度不足时自动切备用模型。 */
 export async function generateJson<T>(req: LlmRequest<T>): Promise<T> {
   const key = sha256([req.modelRef, req.promptVersion, req.system ?? '', req.prompt].join('\u0000'))
@@ -425,7 +494,10 @@ export async function generateJson<T>(req: LlmRequest<T>): Promise<T> {
       'SELECT response FROM llm_cache WHERE cache_key = ?',
       key,
     )
-    if (cached) return JSON.parse(cached.response) as T
+    if (cached) {
+      recordUsage(req.db,req.modelRef,req.promptVersion,undefined,req.sourceId,true)
+      return JSON.parse(cached.response) as T
+    }
   }
 
   const candidates = [req.modelRef, ...textFallbackRefs(req.runtime, req.modelRef)]

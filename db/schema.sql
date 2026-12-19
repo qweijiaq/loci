@@ -745,3 +745,52 @@ CREATE TABLE IF NOT EXISTS thesis (
     CHECK (status IN ('candidate','written','approved','rejected'))
 );
 CREATE INDEX IF NOT EXISTS thesis_status_idx ON thesis (status, updated_at DESC);
+
+-- Local workspace state is part of the library backup.
+CREATE TABLE IF NOT EXISTS capture_task (
+  id TEXT PRIMARY KEY, label TEXT NOT NULL, payload TEXT NOT NULL,
+  state TEXT NOT NULL DEFAULT 'queued', attempts INTEGER NOT NULL DEFAULT 0, error TEXT
+);
+CREATE TABLE IF NOT EXISTS workspace_pref (key TEXT PRIMARY KEY, value TEXT NOT NULL);
+CREATE TABLE IF NOT EXISTS writing_draft (
+  key TEXT PRIMARY KEY, payload TEXT NOT NULL, updated INTEGER NOT NULL
+);
+CREATE TABLE IF NOT EXISTS revision (
+  id INTEGER PRIMARY KEY, kind TEXT NOT NULL, target TEXT NOT NULL, payload TEXT NOT NULL, saved INTEGER NOT NULL
+);
+CREATE INDEX IF NOT EXISTS revision_target ON revision(kind,target,id DESC);
+CREATE TRIGGER IF NOT EXISTS note_history BEFORE UPDATE OF title,body ON note
+WHEN old.title <> new.title OR old.body <> new.body
+BEGIN
+  INSERT INTO revision(kind,target,payload,saved)
+  VALUES('note',old.id,json_object('title',old.title,'body',old.body,'sourceIds',json(old.source_ids)),old.updated_at);
+  DELETE FROM revision WHERE kind='note' AND target=old.id AND id NOT IN
+    (SELECT id FROM revision WHERE kind='note' AND target=old.id ORDER BY id DESC LIMIT 30);
+END;
+CREATE TRIGGER IF NOT EXISTS note_history_delete AFTER DELETE ON note BEGIN
+  DELETE FROM revision WHERE kind='note' AND target=old.id;
+END;
+CREATE TABLE IF NOT EXISTS quote_anchor (
+  note_id TEXT REFERENCES note(id) ON DELETE CASCADE, source_id TEXT NOT NULL,
+  quote TEXT NOT NULL, payload TEXT NOT NULL, PRIMARY KEY(note_id, source_id, quote)
+);
+CREATE TABLE IF NOT EXISTS reflection (
+  source_id TEXT PRIMARY KEY REFERENCES source(id) ON DELETE CASCADE,
+  due INTEGER NOT NULL, level INTEGER NOT NULL DEFAULT 0, confidence INTEGER NOT NULL DEFAULT 2,
+  support TEXT NOT NULL DEFAULT '', opposition TEXT NOT NULL DEFAULT '', reviewed INTEGER NOT NULL DEFAULT 0
+);
+CREATE TABLE IF NOT EXISTS dossier (
+  id TEXT PRIMARY KEY, title TEXT NOT NULL, goal TEXT NOT NULL, conclusion TEXT NOT NULL,
+  disputes TEXT NOT NULL, questions TEXT NOT NULL, ids TEXT NOT NULL, updated INTEGER NOT NULL, archived INTEGER NOT NULL DEFAULT 0
+);
+CREATE TABLE IF NOT EXISTS model_meter (
+  id INTEGER PRIMARY KEY, stamp INTEGER NOT NULL, model TEXT NOT NULL, task TEXT NOT NULL,
+  source_id TEXT, input INTEGER, output INTEGER, hit INTEGER NOT NULL
+);
+CREATE INDEX IF NOT EXISTS meter_stamp ON model_meter(stamp);
+CREATE TABLE IF NOT EXISTS reflection_link (
+  owner_id TEXT NOT NULL REFERENCES reflection(source_id) ON DELETE CASCADE,
+  source_id TEXT NOT NULL REFERENCES source(id) ON DELETE CASCADE,
+  role TEXT NOT NULL CHECK(role IN ('support','opposition')),
+  PRIMARY KEY (owner_id,source_id)
+);

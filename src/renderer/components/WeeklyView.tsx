@@ -101,16 +101,16 @@ export function WeeklyView({
           <div className="panel weekly-hero">
             <div className="weekly-numbers">
               <div className="weekly-number">
-                <b>{weekly.saved}</b>
                 <span><Icon name="library" />新增收藏</span>
+                <b>{weekly.saved}</b>
               </div>
               <div className="weekly-number">
-                <b>{weekly.read}</b>
                 <span><Icon name="read" />完成阅读</span>
+                <b>{weekly.read}</b>
               </div>
               <div className="weekly-number">
-                <b>{weekly.reactions}</b>
                 <span><Icon name="thoughts" />判断与提问</span>
+                <b>{weekly.reactions}</b>
               </div>
             </div>
             <div className="weekly-hero-copy">

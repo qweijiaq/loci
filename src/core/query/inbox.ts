@@ -606,3 +606,70 @@ export function saveReadingState(
     Date.now(),
   )
 }
+
+/** Apply filters before paging. Select the highest-ranked matching passage per source. */
+export function searchPage(db: Db, options: InboxOptions) {
+  const q = options.query?.trim() ?? ''
+  const terms = queryTerms(q).slice(0, 24)
+  const filters = ["s.removed_at IS NULL","s.uri NOT LIKE 'retry:%'"]
+  const args: (string|number)[] = []
+  for (const [column,v] of [['status',options.status],['kind',options.kind]] as const) {
+    if (v) { filters.push(`s.${column}=?`); args.push(v) }
+  }
+  if (options.opened) filters.push(options.opened==='yes'?'s.opened_at IS NOT NULL':'s.opened_at IS NULL')
+  if (options.since) { filters.push('s.fetched_at>=?'); args.push(options.since) }
+  if (options.origin) {
+    filters.push("instr(lower(s.uri || ' ' || coalesce(s.author,'')),lower(?))>0")
+    args.push(options.origin)
+  }
+  if(!q){
+    const total=db.get<{n:number}>('SELECT count(*) n FROM source s WHERE '+filters.join(' AND '),...args)!.n
+    return {items:listInbox(db,options),total}
+  }
+  const match = db.ftsAvailable ? ftsQuery(q) : ''
+  const run = (fts:string,offset=Math.max(0,Math.trunc(options.offset||0))) => {
+    const values = [...args]
+    const meta = "lower(coalesce(title,'')||' '||coalesce(title_zh,'')||' '||coalesce(summary_zh,''))"
+    const hits = [
+      `SELECT id, NULL pid, 0 rank FROM eligible WHERE instr(${meta},lower(?))>0`,
+      `SELECT id, NULL pid, 2 rank FROM eligible WHERE ${terms.map(()=>`instr(${meta},lower(?))>0`).join(' OR ') || '0'}`,
+    ]
+    values.push(q,...terms)
+    if(fts) {
+      hits.push(`SELECT p.source_id,p.id, 1 + rank FROM passage_fts f JOIN passage p ON f.passage_id=p.id
+        JOIN eligible e ON p.source_id=e.id WHERE passage_fts MATCH ?`)
+      values.push(fts)
+    } else if (terms.length) {
+      hits.push(`SELECT p.source_id,p.id,1 FROM passage p JOIN eligible e ON e.id=p.source_id WHERE ${terms.map(()=>'instr(lower(p.text),lower(?))>0').join(' OR ')}`)
+      values.push(...terms)
+    }
+    return db.all<{id:string;pids:string;total:number}>(`WITH eligible AS MATERIALIZED (
+        SELECT s.id,s.fetched_at,s.title,s.title_zh,s.summary_zh FROM source s WHERE ${filters.join(' AND ')}
+      ), hits AS (${hits.join(' UNION ALL ')}), ordered AS (
+        SELECT id,pid,rank,row_number() OVER(PARTITION BY id,pid IS NULL ORDER BY rank,pid) pos FROM hits
+      ), ranked AS (
+        SELECT id,json_group_array(pid ORDER BY pos) FILTER(WHERE pid IS NOT NULL) pids,min(rank) score FROM ordered WHERE pos<=3 GROUP BY id
+      ) SELECT r.id,r.pids,count(*) OVER() total FROM ranked r JOIN eligible e ON e.id=r.id
+        ORDER BY score,e.fetched_at DESC,r.id DESC LIMIT ? OFFSET ?`,
+      ...values,clampLimit(options.limit),offset)
+  }
+  let rows
+  try {
+    rows=run(match || '')
+    if(!rows.length&&match&&(!options.offset||!run(match,0).length))rows=run('')
+  }catch(err){
+    if(!match)throw err
+    rows=run('')
+  }
+  const items=buildItems(db,rows.map(r=>r.id),new Map())
+  const pids=rows.map(row=>JSON.parse(row.pids) as string[])
+  const passages=db.all<{id:string;text:string}>('SELECT id,text FROM passage WHERE id IN (SELECT value FROM json_each(?))',JSON.stringify(pids.flat()))
+  const snippets=new Map(passages.map(p=>[p.id,makeSnippet(p.text,q)]))
+  for(const [index,item] of items.entries()){
+    item.matchKind='keyword'
+    item.matches=pids[index]!.map(passageId=>({passageId,snippet:snippets.get(passageId)??''}))
+    item.matchPassageId=item.matches[0]?.passageId
+    item.snippet=item.matches[0]?.snippet
+  }
+  return {items,total: rows[0]?.total??0}
+}

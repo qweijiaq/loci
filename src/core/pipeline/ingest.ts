@@ -277,20 +277,18 @@ async function ingestDoc(doc: ParsedDoc, uri: string, ctx: IngestContext): Promi
       } catch {
         /* 整理失败退回原始转写 */
       }
-      const transcriptDigest = await buildTranscriptDigest(ctx.db, sourceId, {
-        runtime: ctx.runtime,
-        modelRef: ctx.strongModel,
-      })
-      progress({ stage: 'persist', message: '正在撰写中文精读报告…' })
-      try {
-        await generateReport(ctx.db, sourceId, {
+      progress({ stage: 'persist', message: '正在生成导读与中文精读报告…' })
+      const [transcriptDigest] = await Promise.all([
+        buildTranscriptDigest(ctx.db, sourceId, {
+          runtime: ctx.runtime,
+          modelRef: ctx.strongModel,
+        }),
+        generateReport(ctx.db, sourceId, {
           runtime: ctx.runtime,
           modelRef: ctx.strongModel,
           fastModel: ctx.fastModel,
-        })
-      } catch {
-        /* 报告失败不阻断入库；页面可重试 */
-      }
+        }).catch(() => null),
+      ])
       const boundClaimIds = new Set<string>()
       if (transcriptDigest) {
         for (const item of [
@@ -367,7 +365,7 @@ async function ingestDoc(doc: ParsedDoc, uri: string, ctx: IngestContext): Promi
       let completed = 0
       await mapLimit(
         passages,
-        clampLimit(ctx.concurrency?.extracts, 4, 1, 12),
+        clampLimit(ctx.concurrency?.extracts, 6, 1, 12),
         async (item) => {
           try {
             const result = await extractPassage({
@@ -432,20 +430,19 @@ async function ingestDoc(doc: ParsedDoc, uri: string, ctx: IngestContext): Promi
       }
     }
 
-    if (claimsKept > 0) {
-      progress({ stage: 'persist', message: '正在建立语义索引…' })
-      try {
-        await embedSourceClaims(ctx.db, sourceId, ctx.runtime)
-      } catch {
-        /* 向量失败不影响入库，检索自动退回关键词 */
-      }
-    }
-
     const claimsAfterMerge = claimsKept
 
     let digestGenerated = false
     if (canUseModel) {
-      progress({ stage: 'persist', message: '正在生成导读…' })
+      progress({ stage: 'persist', message: '正在建立索引并生成导读与精读报告…' })
+      const runEmbed = async () => {
+        if (claimsKept <= 0) return
+        try {
+          await embedSourceClaims(ctx.db, sourceId, ctx.runtime)
+        } catch {
+          /* 向量失败不影响入库，检索自动退回关键词 */
+        }
+      }
       const runDigest =
         ctx.digest ??
         ((db: Db, id: string) =>
@@ -459,28 +456,50 @@ async function ingestDoc(doc: ParsedDoc, uri: string, ctx: IngestContext): Promi
               })
             },
           }))
+      const runReport = () =>
+        generateReport(ctx.db, sourceId, {
+          runtime: ctx.runtime,
+          modelRef: ctx.strongModel,
+          fastModel: ctx.fastModel,
+        }).catch(() => null)
+
       let digest: SourceDigest | null = null
-      try {
-        digest = await runDigest(ctx.db, sourceId)
-      } catch {
-        digest = null
-      }
-      if (digest) {
-        digestGenerated = true
-        progress({ stage: 'persist', message: '正在撰写中文精读报告…' })
-        try {
-          await generateReport(ctx.db, sourceId, {
-            runtime: ctx.runtime,
-            modelRef: ctx.strongModel,
-          })
-        } catch {
-          /* 报告失败不阻断；导读仍在 */
+      if (ctx.digest) {
+        const [, digestResult] = await Promise.all([
+          runEmbed(),
+          runDigest(ctx.db, sourceId).catch(() => null),
+        ])
+        digest = digestResult
+        if (digest) {
+          digestGenerated = true
+          await runReport()
+          setStatus(ctx.db, sourceId, 'ready')
+        } else {
+          setStatus(ctx.db, sourceId, 'raw', '导读生成失败')
         }
-        setStatus(ctx.db, sourceId, 'ready')
       } else {
-        setStatus(ctx.db, sourceId, 'raw', '导读生成失败')
+        const [, digestResult] = await Promise.all([
+          runEmbed(),
+          runDigest(ctx.db, sourceId).catch(() => null),
+          runReport(),
+        ])
+        digest = digestResult
+        if (digest) {
+          digestGenerated = true
+          setStatus(ctx.db, sourceId, 'ready')
+        } else {
+          setStatus(ctx.db, sourceId, 'raw', '导读生成失败')
+        }
       }
     } else {
+      if (claimsKept > 0) {
+        progress({ stage: 'persist', message: '正在建立语义索引…' })
+        try {
+          await embedSourceClaims(ctx.db, sourceId, ctx.runtime)
+        } catch {
+          /* 向量失败不影响入库，检索自动退回关键词 */
+        }
+      }
       // 演示模式或没有可用模型：原文已入库，停在「仅原文」，不标失败。
       setStatus(ctx.db, sourceId, 'raw')
     }

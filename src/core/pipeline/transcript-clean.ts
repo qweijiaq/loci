@@ -43,6 +43,24 @@ function chunkTranscript(text: string, size: number): string[] {
   return chunks.filter(Boolean)
 }
 
+async function mapLimitOrdered<T, R>(
+  items: T[],
+  limit: number,
+  fn: (item: T, index: number) => Promise<R>,
+): Promise<R[]> {
+  const results = new Array<R>(items.length)
+  let cursor = 0
+  const workers = Array.from({ length: Math.min(limit, items.length) }, async () => {
+    while (true) {
+      const index = cursor++
+      if (index >= items.length) return
+      results[index] = await fn(items[index]!, index)
+    }
+  })
+  await Promise.all(workers)
+  return results
+}
+
 /**
  * 音视频转写的整理稿：把 ASR 的碎片段缝合成连贯正文，顺手修正明显同音错字与
  * 专有名词（沿用已求证的术语修正）。原始转写永不修改，整理稿是派生阅读视图，
@@ -72,10 +90,10 @@ export async function cleanTranscript(
     db.get<{ title: string | null }>('SELECT title FROM source WHERE id = ?', sourceId)?.title ?? ''
 
   const chunks = chunkTranscript(raw, CLEAN_CHUNK)
-  const cleaned: string[] = []
-  let tail = ''
+  let cleaned: string[] = []
   try {
-    for (const chunk of chunks) {
+    cleaned = await mapLimitOrdered(chunks, 3, async (chunk, index) => {
+      const prevTail = index > 0 ? chunks[index - 1]!.slice(-120) : ''
       const result = (await call({
         db,
         runtime: options.runtime,
@@ -89,7 +107,7 @@ export async function cleanTranscript(
           '特别注意：说话人提到的产品版本号、模型型号（包括你不熟悉或看似未来的名字，如 GPT-6、Opus 5.5）' +
           '一律原样保留，绝不能替换成你以为更合理的当前版本。',
         prompt: `素材标题：${title || '（无）'}
-${tail ? `上一段结尾（用于接顺，不要重复它）：……${tail}` : ''}
+${prevTail ? `上一段结尾（用于接顺，不要重复它）：……${prevTail}` : ''}
 
 整理这段转写，输出连贯正文（保留口语信息，但去掉无意义的语气词碎屑）：
 ${chunk}`,
@@ -97,17 +115,14 @@ ${chunk}`,
         maxOutputTokens: 3000,
         timeoutMs: 120_000,
       })) as z.infer<typeof ChunkSchema>
-      const text = result.text.trim()
-      if (!text) continue
-      cleaned.push(text)
-      tail = text.slice(-60)
-    }
+      return result.text.trim()
+    })
   } catch {
     // 整理失败时保留已有整理稿（若有），不阻断导读/报告
     return null
   }
 
-  const transcriptClean = cleaned.join('\n\n').trim()
+  const transcriptClean = cleaned.filter(Boolean).join('\n\n').trim()
   if (transcriptClean.length < MIN_CHARS) return null
   // 兜底：整理模型可能把已求证的专名又写回错拼（如 Oyo Studio 被改写回 Ori Studio），
   // 对 supported 修正再确定性地压一遍，保证导读/报告读到的名字与原文一致。

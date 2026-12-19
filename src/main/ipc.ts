@@ -1,3 +1,8 @@
+import { agenda, anchors, desk, getDraft, putDraft, revisions, saveAnchor, saveProject, saveReview, setBudget } from '../core/desk.js'
+import { inspectBackup, libraryHealth } from './backup.js'
+import { searchPage } from '../core/query/inbox.js'
+import { manageTasks, resumeTasks, setRestoring } from './runtime.js'
+import type { Work } from '../shared/desk.js'
 import type { InboxOptions } from '../shared/models.js'
 // IPC 通道注册：从 index.ts 拆出；运行时函数来自 runtime.ts，可变单例来自 state/runtime。
 import path from 'node:path'
@@ -17,6 +22,7 @@ import {
   type WebContents,
 } from 'electron'
 import { openDb } from '../core/db/db.js'
+import { loadStarterPack } from '../core/starter-pack.js'
 import {
   findConnection,
   fallbackReason,
@@ -82,7 +88,7 @@ import {
 import { mostRecentWeeklyRun, runWeeklyBrief } from '../core/writing/weekly.js'
 import { buildDocx, buildExportHtml } from './export.js'
 import { buildPdf } from './pdf.js'
-import { exportLibraryMarkdown } from './library-export.js'
+import { exportLibraryMarkdown,importMarkdownNotes } from './library-export.js'
 import { publishReportShare, shareReportLongImage, testQiniu } from './share.js'
 import { buildImportPreview, detectAndParse } from '../core/import/collections.js'
 import {
@@ -613,11 +619,16 @@ export function registerMainIpc(): void {
 
   ipcMain.handle(
     IPC.draftArticle,
-    (_event, sourceIds: string[], outline: import('../shared/models.js').ArticleOutline) => {
+    (event, sourceIds: string[], outline: import('../shared/models.js').ArticleOutline, requestId:string) => {
       const context = modelContext()
       return draftArticle(db, sourceIds, outline, {
         runtime: context.runtime,
         modelRef: context.strongModel,
+        onDelta: (delta) => {
+          if (!event.sender.isDestroyed()) {
+            event.sender.send(IPC.writeEvent, { kind: 'draft', delta, requestId })
+          }
+        },
       })
     },
   )
@@ -665,7 +676,7 @@ export function registerMainIpc(): void {
   ipcMain.handle(
     IPC.rewriteSection,
     (
-      _event,
+      event,
       sourceIds: string[],
       section: import('../shared/models.js').OutlineSection,
       current: string,
@@ -680,6 +691,11 @@ export function registerMainIpc(): void {
         {
           runtime: context.runtime,
           modelRef: context.strongModel,
+          onDelta: (delta) => {
+            if (!event.sender.isDestroyed()) {
+              event.sender.send(IPC.writeEvent, { kind: 'rewrite', delta })
+            }
+          },
         },
         mode,
       )
@@ -808,18 +824,25 @@ export function registerMainIpc(): void {
     )
     setImmediate(() => {
       void (async () => {
-        for (const row of rows) {
-          try {
-            await generateReport(db, row.id, {
-              runtime: context.runtime,
-              modelRef: context.strongModel,
-              fastModel: context.fastModel,
-            })
-          } catch {
-            /* 单篇失败继续下一篇 */
+        let cursor = 0
+        const workers = Array.from({ length: Math.min(2, rows.length) }, async () => {
+          while (true) {
+            const index = cursor++
+            if (index >= rows.length) return
+            const row = rows[index]!
+            try {
+              await generateReport(db, row.id, {
+                runtime: context.runtime,
+                modelRef: context.strongModel,
+                fastModel: context.fastModel,
+              })
+            } catch {
+              /* 单篇失败继续下一篇 */
+            }
+            broadcastDiscovery()
           }
-          broadcastDiscovery()
-        }
+        })
+        await Promise.all(workers)
       })()
     })
     return { started: true, total: rows.length }
@@ -982,7 +1005,8 @@ export function registerMainIpc(): void {
     return { ok: true, path: dir }
   })
 
-  ipcMain.handle(IPC.restoreLibrary, async () => {
+  let preview: {token:string;file:string;digest:string}|undefined
+  async function chooseBackup() {
     const window = BrowserWindow.getFocusedWindow() ?? getMainWindow()
     const selected = window
       ? await dialog.showOpenDialog(window, {
@@ -996,19 +1020,71 @@ export function registerMainIpc(): void {
           filters: [{ name: '备份文件', extensions: ['zip'] }],
         })
     const file = selected.filePaths[0]
-    if (selected.canceled || !file) return { ok: false }
+    if (selected.canceled || !file) return null
+    const {manifest,digest}=await inspectBackup(file)
+    preview={token:ulid(),file,digest}
+    return {...manifest,token:preview.token}
+  }
 
+  ipcMain.handle(IPC.work,async (_event, ...[action,input]:{[K in keyof Work]:[K,Work[K][0]]}[keyof Work])=>{
+    switch(action){
+      case 'desk': return desk(db)
+      case 'agenda': return agenda(db)
+      case 'pin': {
+        db.run('INSERT INTO reflection(source_id,due) VALUES(?,?) ON CONFLICT(source_id) DO UPDATE SET due=excluded.due',input,Date.now())
+        return
+      }
+      case 'suggest': return searchPage(db,{query:input,limit:12}).items.map(s=>({id:s.id,title:s.title||s.uri}))
+      case 'links': {
+        const ids=JSON.stringify(input)
+        const sources=db.all("SELECT id,coalesce(title_zh,title,uri) title,fetched_at stamp FROM source WHERE removed_at IS NULL AND id IN (SELECT value FROM json_each(?)) ORDER BY fetched_at DESC",ids)
+        const notes=db.all("SELECT id,title FROM note WHERE EXISTS (SELECT 1 FROM json_each(source_ids) WHERE value IN (SELECT value FROM json_each(?))) ORDER BY updated_at DESC",ids)
+        return {sources,notes}
+      }
+      case 'review': return saveReview(db,input)
+      case 'dossier': return saveProject(db,input)
+      case 'versions': return revisions(db,input)
+      case 'draft': return getDraft(db,input.key)
+      case 'putDraft': return putDraft(db,input)
+      case 'anchors': return anchors(db,input)
+      case 'anchor': return saveAnchor(db,input)
+      case 'price': return setBudget(db,input)
+      case 'health': return libraryHealth(db)
+      case 'tasks': return manageTasks(input)
+      case 'previewBackup': return chooseBackup()
+      case 'importNotes': return importMarkdownNotes(db,input)
+      case 'search': {
+        const page=searchPage(db,input)
+        if(input.query && page.total<6 && !input.offset && !input.kind && !input.since && !input.status && !input.origin && !input.opened){
+          const more=await searchInboxWithSemantic(input.query)
+          for(const item of more)if(item.matchKind==='semantic'&&!page.items.some(i=>i.id===item.id))page.items.push(item)
+          page.total=page.items.length
+        }
+        return page
+      }
+      default: throw new Error('未知操作')
+    }
+  })
+
+  ipcMain.handle(IPC.restoreLibrary, async (_event,token:string) => {
+    if(!preview || token!==preview.token) throw new Error('请先预览备份')
+    const {file,digest}=preview
+    preview=undefined
+    if(jobSnapshotWithBatch().pending.length||jobSnapshotWithBatch().running) throw new Error('请等待采集完成，或取消排队的任务')
+    setRestoring(true)
     setQueuePaused(true)
     try {
       await waitForJobsIdle()
-      const result = await restoreBackup(db, kgHome(), file)
+      const result = await restoreBackup(db, kgHome(), file,digest,rebindDb)
       rebindDb(result.db)
       recoverStuckSources()
       clearQueueState()
+      resumeTasks()
       broadcastJobs()
       broadcastDiscovery()
       return { ok: true, manifest: result.manifest }
     } finally {
+      setRestoring(false)
       setQueuePaused(false)
       void pumpJobs()
     }
@@ -1269,4 +1345,5 @@ export function registerMainIpc(): void {
   })
 
   ipcMain.handle(IPC.readClipboard, () => electronClipboard.readText())
+  ipcMain.handle(IPC.loadStarterPack, () => loadStarterPack(db))
 }

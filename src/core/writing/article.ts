@@ -1,6 +1,6 @@
 import { z } from 'zod'
 
-import { generateJson, generateMarkdown } from '../ai/llm.js'
+import { generateJson, generateMarkdown, streamMarkdown } from '../ai/llm.js'
 import type { AiRuntime } from '../ai/models.js'
 import type { Db } from '../db/db.js'
 import type {
@@ -42,6 +42,7 @@ export interface WritingOptions {
   template?: ArticleTemplate
   generateJson?: typeof generateJson
   generateMarkdown?: typeof generateMarkdown
+  onDelta?: (delta: string) => void
   onModelChange?: (from: string, to: string, error: unknown) => void
 }
 
@@ -328,7 +329,11 @@ export async function draftArticle(
     )
     .join('\n')
 
-  const runMarkdown = options.generateMarkdown ?? generateMarkdown
+  const runMarkdown =
+    options.onDelta && !options.generateMarkdown
+      ? (req: Parameters<typeof streamMarkdown>[0]) =>
+          streamMarkdown({ ...req, onDelta: options.onDelta })
+      : (options.generateMarkdown ?? generateMarkdown)
   let raw: string
   try {
     raw = await runMarkdown({
@@ -412,7 +417,11 @@ export async function rewriteSection(
   const claims = loadClaims(db, sourceIds, MAX_DRAFT_CLAIMS)
   if (claims.length === 0) throw new Error('选中的资料还没有可用的知识点')
 
-  const runMarkdown = options.generateMarkdown ?? generateMarkdown
+  const runMarkdown =
+    options.onDelta && !options.generateMarkdown
+      ? (req: Parameters<typeof streamMarkdown>[0]) =>
+          streamMarkdown({ ...req, onDelta: options.onDelta })
+      : (options.generateMarkdown ?? generateMarkdown)
   const points = section.points
     .map((point) => `- ${point.text}（依据：${point.claimIds.join(', ')}）`)
     .join('\n')

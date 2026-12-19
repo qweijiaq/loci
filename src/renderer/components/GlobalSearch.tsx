@@ -61,6 +61,7 @@ export function GlobalSearch({
     setThreads([])
     setNote(null)
     setThreadPreview(null)
+    setDrawer(null)
     setFollowUp('')
     setError('')
     const previous = document.activeElement
@@ -403,12 +404,22 @@ export function GlobalSearch({
               <section className="palette-section">
                 <div className="palette-label">资料 · {visibleSources.length}</div>
                 {visibleSources.map((source, index) => (
-                  <button
+                  <div
+                    role="option"
+                    aria-selected={activeIndex === index}
+                    tabIndex={0}
                     className={activeIndex === index ? 'palette-result active' : 'palette-result'}
                     key={source.id}
                     data-index={index}
                     onMouseEnter={() => setActiveIndex(index)}
                     onClick={() => onOpenSource(source.id, source.matchPassageId)}
+                    onKeyDown={(event) => {
+                      if (event.nativeEvent.isComposing || event.target !== event.currentTarget) return
+                      if (event.key === 'Enter' || event.key === ' ') {
+                        event.preventDefault()
+                        onOpenSource(source.id, source.matchPassageId)
+                      }
+                    }}
                   >
                     <span className="palette-result-title">
                       <span className="kind">{KIND_LABELS[source.kind] ?? source.kind}</span>
@@ -431,7 +442,9 @@ export function GlobalSearch({
                               onOpenSource(source.id, match.passageId)
                             }}
                             onKeyDown={(event) => {
-                              if (event.key === 'Enter') {
+                              if (event.nativeEvent.isComposing) return
+                              if (event.key === 'Enter' || event.key === ' ') {
+                                event.preventDefault()
                                 event.stopPropagation()
                                 onOpenSource(source.id, match.passageId)
                               }
@@ -449,7 +462,7 @@ export function GlobalSearch({
                         />
                       </span>
                     )}
-                  </button>
+                  </div>
                 ))}
               </section>
             )}
@@ -512,7 +525,14 @@ export function GlobalSearch({
           <span>Esc 关闭</span>
         </div>
       </div>
-      <EvidenceDrawer claim={drawer} onClose={() => setDrawer(null)} />
+      <EvidenceDrawer
+        claim={drawer}
+        onClose={() => setDrawer(null)}
+        onOpenSource={(sid, pid) => {
+          onOpenSource(sid, pid)
+          onClose()
+        }}
+      />
     </div>
   )
 }

@@ -169,26 +169,26 @@ const MOBILE_PAGE = `<!doctype html>
   <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover" />
   <title>Loci</title>
   <style>
-    :root { color-scheme: light dark; --paper:#f7f4ec; --panel:#fffdf7; --sunk:#efeadf; --ink:#23231f; --ink-2:#5c594f; --ink-3:#8c887b; --line:#e1dacb; --line-2:#cfc6b4; --moss:#3e5c4b; --on-moss:#fffdf7; --danger:#a63a2b; }
+    :root { color-scheme: light dark; --paper:#f5f5f3; --panel:#ffffff; --sunk:#efefec; --ink:#111111; --ink-2:#525252; --ink-3:#737373; --line:#d4d4d0; --line-2:#a3a39e; --moss:#111111; --on-moss:#ffffff; --accent:#d62828; --danger:#d62828; }
     @media (prefers-color-scheme: dark) {
-      :root { --paper:#16160f; --panel:#1d1c15; --sunk:#23221a; --ink:#ede8dc; --ink-2:#a9a495; --ink-3:#7c786c; --line:#302e27; --line-2:#3d3a31; --moss:#a7c4b0; --on-moss:#16160f; --danger:#e09080; }
+      :root { --paper:#111111; --panel:#181818; --sunk:#0c0c0c; --ink:#f5f5f3; --ink-2:#a3a3a3; --ink-3:#737373; --line:#2e2e2e; --line-2:#444444; --moss:#f5f5f3; --on-moss:#111111; --accent:#ef4444; --danger:#ef4444; }
     }
     * { box-sizing: border-box; }
     body { margin: 0; background: var(--paper); color: var(--ink); font: 15px/1.7 -apple-system, BlinkMacSystemFont, "PingFang SC", sans-serif; -webkit-font-smoothing: antialiased; }
     main { max-width: 560px; margin: 0 auto; padding: 32px 18px 64px; }
     .brand { display: flex; align-items: baseline; gap: 8px; margin-bottom: 2px; }
-    h1 { font-family: 'Songti SC', 'Source Han Serif SC', Georgia, serif; font-size: 23px; font-weight: 500; margin: 0; letter-spacing: .01em; }
-    .brand span { color: var(--ink-3); font-size: 11px; letter-spacing: .18em; }
+    h1 { font-family: 'Helvetica Neue', 'Inter', -apple-system, BlinkMacSystemFont, "PingFang SC", sans-serif; font-size: 23px; font-weight: 700; margin: 0; letter-spacing: -.02em; }
+    .brand span { color: var(--accent); font-size: 11px; font-weight: 600; letter-spacing: .18em; }
     p.sub { color: var(--ink-3); margin: 6px 0 26px; font-size: 13px; }
-    section { background: var(--panel); border: 1px solid var(--line); border-radius: 12px; padding: 16px; margin-bottom: 14px; box-shadow: 0 1px 0 rgba(35,35,31,.04); }
+    section { background: var(--panel); border: 1px solid var(--line); border-radius: 2px; padding: 16px; margin-bottom: 14px; }
     label { display: block; font-size: 12px; color: var(--ink-2); margin-bottom: 8px; }
-    input, textarea { width: 100%; background: var(--sunk); border: 1px solid var(--line); color: var(--ink); border-radius: 9px; padding: 11px 12px; font: inherit; outline: none; transition: border-color 120ms ease, box-shadow 120ms ease; }
-    input:focus, textarea:focus { border-color: var(--moss); box-shadow: 0 0 0 3px color-mix(in srgb, var(--moss) 22%, transparent); }
+    input, textarea { width: 100%; background: var(--sunk); border: 1px solid var(--line); color: var(--ink); border-radius: 2px; padding: 11px 12px; font: inherit; outline: none; transition: border-color 120ms ease, box-shadow 120ms ease; }
+    input:focus, textarea:focus { border-color: var(--accent); box-shadow: 0 0 0 2px color-mix(in srgb, var(--accent) 18%, transparent); }
     textarea { min-height: 130px; resize: vertical; }
     ::placeholder { color: var(--ink-3); }
-    button { width: 100%; margin-top: 10px; border: 1px solid var(--moss); border-radius: 9px; background: var(--moss); color: var(--on-moss); padding: 12px; font: inherit; font-weight: 600; cursor: pointer; transition: background 120ms ease; }
+    button { width: 100%; margin-top: 10px; border: 1px solid var(--moss); border-radius: 2px; background: var(--moss); color: var(--on-moss); padding: 12px; font: inherit; font-weight: 600; cursor: pointer; transition: background 120ms ease; }
     button:disabled { opacity: .5; }
-    .status { min-height: 22px; margin-top: 10px; font-size: 12px; color: var(--moss); }
+    .status { min-height: 22px; margin-top: 10px; font-size: 12px; color: var(--ink-2); }
     .status.err { color: var(--danger); }
   </style>
 </head>

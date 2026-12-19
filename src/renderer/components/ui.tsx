@@ -56,9 +56,11 @@ export function Progress({ event }: { event: ProgressEvent }) {
 export function EvidenceDrawer({
   claim,
   onClose,
+  onOpenSource,
 }: {
   claim: ClaimEvidence | null
   onClose: () => void
+  onOpenSource?: (sourceId: string, passageId?: string) => void
 }) {
   const backdropRef = useRef<HTMLDivElement>(null)
   // 只有抽屉打开时才聚焦；内联 ref 每次渲染抢焦点会导致输入无法进行
@@ -89,9 +91,23 @@ export function EvidenceDrawer({
       <div className="drawer" onClick={(event) => event.stopPropagation()}>
         <div className="drawer-head">
           <h3>来源追溯</h3>
-          <button type="button" className="btn btn-small btn-ghost" onClick={onClose}>
-            关闭
-          </button>
+          <div style={{ display: 'flex', alignItems: 'center', gap: 'var(--space-2)' }}>
+            {onOpenSource && claim.sourceId && (
+              <button
+                type="button"
+                className="btn btn-small btn-primary"
+                onClick={() => {
+                  onOpenSource(claim.sourceId, claim.passageId)
+                  onClose()
+                }}
+              >
+                在原文中打开该段 →
+              </button>
+            )}
+            <button type="button" className="btn btn-small btn-ghost" onClick={onClose}>
+              关闭
+            </button>
+          </div>
         </div>
         <dl className="kv-grid drawer-meta">
           <div className="kv-row">
@@ -107,9 +123,9 @@ export function EvidenceDrawer({
             </dd>
           </div>
           <div className="kv-row">
-            <dt>可信度</dt>
+            <dt>可靠度</dt>
             <dd className="tabular">
-              置信度 {claim.confidence.toFixed(2)} · 独立佐证 {claim.corroborationCount}
+              出处可靠度 {Math.round(claim.confidence * 100)}% · {claim.corroborationCount} 篇佐证
             </dd>
           </div>
         </dl>

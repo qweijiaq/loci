@@ -105,37 +105,37 @@ export function buildReportShareHtml(report: ReportDoc, meta: ShareMeta = {}): s
 <meta name="viewport" content="width=device-width, initial-scale=1" />
 <title>${esc(title)}</title>
 <meta name="description" content="${escAttr(report.dek.slice(0, 120))}" />
-<meta name="theme-color" content="#f7f4ec" />
+<meta name="theme-color" content="#f5f5f3" />
 <meta property="og:type" content="article" />
 <meta property="og:title" content="${escAttr(title)}" />
 <meta property="og:description" content="${escAttr(report.dek.slice(0, 120))}" />
 ${ogUrl}${ogImage}
 <style>
   :root {
-    --paper: #f7f4ec;
-    --paper-2: #fffdf7;
-    --ink: #23231f;
-    --ink-2: #5c594f;
-    --ink-3: #8c887b;
-    --line: #e1dacb;
-    --line-2: #cfc6b4;
-    --moss: #3e5c4b;
-    --moss-soft: #dce5dd;
-    --clay: #a2643c;
-    color-scheme: light;
+    --paper: #f5f5f3;
+    --paper-2: #ffffff;
+    --ink: #111111;
+    --ink-2: #525252;
+    --ink-3: #737373;
+    --line: #d4d4d0;
+    --line-2: #a3a39e;
+    --moss: #d62828;
+    --moss-soft: #faeaea;
+    --clay: #1e40af;
+    color-scheme: light dark;
   }
   @media (prefers-color-scheme: dark) {
     :root {
-      --paper: #16160f;
-      --paper-2: #1d1c15;
-      --ink: #ede8dc;
-      --ink-2: #a9a495;
-      --ink-3: #7c786c;
-      --line: #33312a;
-      --line-2: #45423a;
-      --moss: #8fb59d;
-      --moss-soft: #26302a;
-      --clay: #c98d63;
+      --paper: #111111;
+      --paper-2: #181818;
+      --ink: #f5f5f3;
+      --ink-2: #a3a3a3;
+      --ink-3: #737373;
+      --line: #2e2e2e;
+      --line-2: #444444;
+      --moss: #ef4444;
+      --moss-soft: #2a1616;
+      --clay: #60a5fa;
     }
   }
   * { box-sizing: border-box; }
@@ -168,25 +168,26 @@ ${ogUrl}${ogImage}
     width: 22px;
     height: 2px;
     background: var(--moss);
-    border-radius: 2px;
+    border-radius: 0;
   }
   h1.r-title {
-    font-family: 'Songti SC', 'Source Han Serif SC', 'Noto Serif CJK SC', 'STSong', Georgia, serif;
+    font-family: 'Helvetica Neue', 'Inter', -apple-system, BlinkMacSystemFont, 'PingFang SC', 'Hiragino Sans GB', 'Microsoft YaHei', sans-serif;
     font-size: clamp(26px, 4.4vw, 38px);
-    line-height: 1.36;
-    font-weight: 650;
+    line-height: 1.24;
+    font-weight: 700;
     margin: 0 0 22px;
-    letter-spacing: 0.01em;
+    letter-spacing: -0.025em;
   }
   .r-dek {
     font-size: clamp(16px, 1.9vw, 17.5px);
-    line-height: 1.95;
+    line-height: 1.9;
     color: var(--ink);
     margin: 0 0 18px;
     padding: 16px 20px;
+    border: 1px solid var(--line);
     border-left: 3px solid var(--moss);
     background: var(--paper-2);
-    border-radius: 0 10px 10px 0;
+    border-radius: 0;
   }
   .r-source {
     font-size: 13px;
@@ -221,6 +222,8 @@ ${ogUrl}${ogImage}
     flex: none;
     font-family: 'SF Mono', Menlo, monospace;
     font-size: 12px;
+    font-weight: 600;
+    font-variant-numeric: tabular-nums;
     color: var(--moss);
     letter-spacing: 0.08em;
     padding-top: 4px;
@@ -235,8 +238,9 @@ ${ogUrl}${ogImage}
   .r-uncertain {
     margin: 34px 0 0;
     padding: 16px 20px;
-    border: 1px dashed var(--line-2);
-    border-radius: 10px;
+    border: 1px solid var(--line);
+    border-radius: 2px;
+    background: var(--paper-2);
     color: var(--ink-2);
     font-size: 13.5px;
   }
@@ -260,7 +264,7 @@ ${ogUrl}${ogImage}
   }
   .r-brand { display: inline-flex; align-items: center; gap: 7px; letter-spacing: 0.02em; }
   .r-brand b { color: var(--moss); font-weight: 650; }
-  .r-dot { width: 6px; height: 6px; border-radius: 50%; background: var(--moss); display: inline-block; }
+  .r-dot { width: 6px; height: 6px; border-radius: 0; background: var(--moss); display: inline-block; }
   @media print {
     body { background: #fff; }
     .r-wrap { max-width: none; padding: 0; }

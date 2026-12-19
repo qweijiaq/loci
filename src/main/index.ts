@@ -67,6 +67,7 @@ import {
   queueDigest,
   rankResearchCandidates,
   recoverStuckSources,
+  resumeTasks,
   renderPage,
   restartCaptureServer,
   searchResearchCandidates,
@@ -275,7 +276,7 @@ function createWindow(): BrowserWindow {
     minHeight: 640,
     show: false,
     titleBarStyle: 'hiddenInset',
-    backgroundColor: nativeTheme.shouldUseDarkColors ? '#16160f' : '#f7f4ec',
+    backgroundColor: nativeTheme.shouldUseDarkColors ? '#111111' : '#f5f5f3',
     webPreferences: {
       preload: path.join(__dirname, 'preload.cjs'),
       contextIsolation: true,
@@ -428,6 +429,7 @@ app.whenReady().then(async () => {
   setMainWindow(createWindow())
   registerCaptureShortcut()
   recoverStuckSources()
+  resumeTasks()
   purgeExpiredDeleted(db)
   startWeeklyScheduler()
   startBackupScheduler()

@@ -1,3 +1,4 @@
+import { Feedback } from './Feedback.js'
 import { useEffect, useMemo, useRef, useState, type ReactNode } from 'react'
 
 import type {
@@ -297,7 +298,7 @@ export function TopicsView({
         </div>
       </div>
 
-      {notice && <div className="inbox-notice">{notice}</div>}
+      <Feedback message={notice} />
       {error && <div className="error">{error}</div>}
 
       {!selectedId && !graphOpen && visibleMerges.length > 0 && (
@@ -575,7 +576,7 @@ function TopicDetail({
 
   return (
     <div className="topic-detail">
-      {gapNotice && <div className="inbox-notice">{gapNotice}</div>}
+      <Feedback message={gapNotice} />
       <div className="topic-detail-head">
         <div>
           <h2 className="topic-detail-name">{concept.name}</h2>
@@ -607,9 +608,10 @@ function TopicDetail({
           if (filled) {
             return (
               <div className="topic-slot on" key={slot}>
-                <span className="topic-slot-dot" />
                 <div>
-                  <div className="topic-slot-name">{SLOT_LABELS[slot]}</div>
+                  <div className="topic-slot-name">
+                    {SLOT_LABELS[slot]}<span className="topic-slot-dot" />
+                  </div>
                   <div className="topic-slot-hint">已覆盖</div>
                 </div>
               </div>
@@ -623,13 +625,14 @@ function TopicDetail({
               disabled={gapBusy !== null}
               onClick={() => void researchGap(slot)}
             >
-              <span className="topic-slot-dot" />
               <div>
-                <div className="topic-slot-name">{SLOT_LABELS[slot]}</div>
-                <div className="topic-slot-hint">{SLOT_HINTS[slot]}</div>
-                <div className="topic-slot-action-label">
-                  {gapBusy === slot ? '正在找…' : gapBusy ? '等待中…' : '补这块'}
+                <div className="topic-slot-name">
+                  {SLOT_LABELS[slot]}
+                  <span className="topic-slot-action-label">
+                    {gapBusy === slot ? '正在找…' : gapBusy ? '等待中…' : '补这块'}
+                  </span>
                 </div>
+                <div className="topic-slot-hint">{SLOT_HINTS[slot]}</div>
               </div>
             </button>
           )
