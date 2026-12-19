@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useState } from 'react'
-import type { Desk, Dossier, Reflection, Work, Usage, Budget } from '../../shared/desk.js'
+import type { Desk, Dossier, Reflection, Work, Usage, Budget, RepairReport } from '../../shared/desk.js'
 import { readError, relativeTime } from '../lib.js'
 import { TextArea, TextField, Select } from './controls.js'
 import { History } from './History.js'
@@ -795,29 +795,67 @@ function UsageEditor({ data, reload }: { data: Desk; reload: () => Promise<void>
   )
 }
 
-export function LibraryCheck() {
+export function LibraryCheck({ disabled }: { disabled: boolean }) {
   const [result, set] = useState<Work['health'][1]>()
+  const [report, setReport] = useState<RepairReport | null>(null)
   const [busy, wait] = useState(false)
   const [error, fail] = useState('')
+  useEffect(() => {
+    let mounted = true
+    if (!disabled) void window.kg.work('repairStatus', null).then(r => {
+      if (mounted) setReport(r)
+    }).catch(e => fail(readError(e)))
+    return () => { mounted = false }
+  }, [disabled])
+
+  async function check() {
+    wait(true)
+    fail('')
+    set(undefined)
+    try {
+      const health = await window.kg.work('health', null)
+      set(health)
+      setReport(await window.kg.work('repairStatus', null))
+    } catch (e) {
+      fail(readError(e))
+    } finally {
+      wait(false)
+    }
+  }
+
+  const repaired = report?.status === 'repaired'
   return (
-    <div className="desk-flex">
-      <button
-        className="btn btn-small"
-        disabled={busy}
-        onClick={() => {
-          wait(true)
-          fail('')
-          set(undefined)
-          void window.kg
-            .work('health', null)
-            .then(set)
-            .catch((e) => fail(readError(e)))
-            .finally(() => wait(false))
-        }}
-      >
-        {busy ? '检查中…' : '检查资料库'}
-      </button>
-      {error && <span role="alert">{error}</span>}
+    <div className="library-check" aria-busy={busy}>
+      <div className="desk-flex">
+        <button className="btn btn-small" disabled={busy || disabled} onClick={() => void check()}>
+          {busy ? '正在检查与保护资料…' : '检查资料库'}
+        </button>
+        <span className="hint">启动时自动检查。发现异常先备份，只修复能确认无损的部分。</span>
+      </div>
+      {error && <span className="hint hint-warn" role="alert">{error}</span>}
+      {!busy && report && (
+        <div className="desk-flex">
+          {repaired ? (
+            <span className="hint" role="status">
+              已自动备份{report.broken > 0 && `，修复 ${report.broken} 处失效关联`}
+              {report.upgraded && '，升级旧版资料库'}
+              {!report.upgraded && !report.broken && !report.indexes && '，修复全文索引同步规则'}
+              {report.archivedClaims > 0 && `，归档 ${report.archivedClaims} 条失去来源的知识点`}
+              {report.indexes > 0 && `，重建 ${report.indexes} 个全文索引`}。复检通过。
+            </span>
+          ) : (
+            <span className="hint hint-warn" role="alert">
+              {report.backup && '已备份，自动修复已暂停。'}{report.error}
+            </span>
+          )}
+          {report.backup && (
+            <button className="btn btn-ghost btn-small" onClick={() =>
+              void window.kg.work('revealRepair', null).catch(e => fail(readError(e)))}>
+              查看修复前备份
+            </button>
+          )}
+        </div>
+      )}
       {result && (
         <span className="hint" role="status">
           数据库{result.integrity}　缺失原件 {result.missing}　失效关联 {result.broken}　草稿{' '}

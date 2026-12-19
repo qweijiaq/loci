@@ -24,7 +24,7 @@ import {
   isQuotaError,
   pickVisionModel,
 } from '../core/ai/models.js'
-import { deleteSource } from '../core/db/delete-source.js'
+import { removeUnusedRaw } from '../core/db/delete-source.js'
 import { getFeedback, saveFeedback } from '../core/query/feedback.js'
 import { currentJudgment, judgmentHistory, saveJudgment } from '../core/query/judgments.js'
 import { detectContradictions, sourceLinks } from '../core/query/links.js'
@@ -205,7 +205,7 @@ export interface SmokeDeps {
   executeIngest: (
     input: IngestInput,
     onProgress: (event: ProgressEvent) => void,
-    options?: { quickDigest?: boolean; maxPassages?: number },
+    options?: { quickDigest?: boolean; maxPassages?: number; replacementFor?: string },
   ) => Promise<IngestBatchResult>
   modelContext: () => {
     runtime: AiRuntime
@@ -1039,16 +1039,14 @@ async function runCleanZhihuSources(): Promise<void> {
     const batch = await executeIngest(
       { kind: 'text', text: cleaned, title: row.title ?? '知乎文章' },
       () => {},
-      { quickDigest: true, maxPassages: 40 },
+      { quickDigest: true, maxPassages: 40, replacementFor: row.id },
     )
     const receipt = batch.receipts[0]
     if (!receipt) {
       process.stdout.write(`CLEAN_ZHIHU_FAIL ${row.title ?? row.id}\n`)
       continue
     }
-    db.run('UPDATE source SET uri = ? WHERE id = ?', row.uri, receipt.sourceId)
-    deleteSource(db, row.id)
-    await fs.promises.unlink(row.raw_path).catch(() => {})
+    await removeUnusedRaw(db, row.raw_path)
     queueDigest(receipt.sourceId)
     process.stdout.write(
       `CLEAN_ZHIHU_OK ${JSON.stringify({

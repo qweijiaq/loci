@@ -1,5 +1,5 @@
 import { agenda, anchors, desk, getDraft, putDraft, revisions, saveAnchor, saveProject, saveReview, setBudget } from '../core/desk.js'
-import { inspectBackup, libraryHealth } from './backup.js'
+import { inspectBackup, libraryHealth, lastRepair, maintainLibrary, pendingRepair } from './backup.js'
 import { searchPage } from '../core/query/inbox.js'
 import { manageTasks, resumeTasks, setRestoring } from './runtime.js'
 import type { Work } from '../shared/desk.js'
@@ -31,7 +31,7 @@ import {
   isQuotaError,
   pickVisionModel,
 } from '../core/ai/models.js'
-import { deleteSource } from '../core/db/delete-source.js'
+import { removeUnusedRaw } from '../core/db/delete-source.js'
 import { getFeedback, saveFeedback } from '../core/query/feedback.js'
 import {
   currentJudgment,
@@ -253,7 +253,7 @@ import {
 } from './runtime.js'
 import { db, rebindDb } from './state.js'
 
-export function registerMainIpc(): void {
+export function registerMainIpc(startServices: () => void): void {
   ipcMain.handle(IPC.health, () => ({
     ok: true,
     dbPath: dbPath(),
@@ -298,70 +298,11 @@ export function registerMainIpc(): void {
   }
 
   function reingestById(id: string): { jobId: string } {
-    const row = db.get<{
-      uri: string
-      kind: string
-      raw_path: string
-      title: string | null
-      status: string
-      status_error: string | null
-    }>(
-      'SELECT uri, kind, raw_path, title, status, status_error FROM source WHERE id = ?',
-      id,
+    const row = db.get<{ uri: string; kind: string; raw_path: string; title: string | null }>(
+      'SELECT uri,kind,raw_path,title FROM source WHERE id=? AND removed_at IS NULL', id,
     )
     if (!row) throw new Error('这条资源已经不存在了')
-
-    const label = row.title || row.uri
-    const previousStatus = row.status === 'processing' ? 'raw' : row.status
-    // 先不删旧资源：把 URI 挪到 retry:，让新资源可以正常插入。
-    // 成功后再删旧资源；失败则恢复旧资源，避免重新抽取失败就直接丢内容。
-    db.run(
-      `UPDATE source
-       SET status = 'processing',
-           status_error = '重新抽取中',
-           uri = ?,
-           meta = json_set(COALESCE(meta, '{}'), '$.reingestUri', ?)
-       WHERE id = ?`,
-      `retry:${id}`,
-      row.uri,
-      id,
-    )
-
-    return enqueueIngest(inputFromSource(row), label, undefined, {
-      onSuccess: (batch) => {
-        // 重新整理会生成新 id 的记录：把「我的判断」和阅读位置迁过去，再删旧记录
-        const newId = batch.receipts[0]?.sourceId
-        if (newId && newId !== id) {
-          try {
-            db.run('UPDATE reading_state SET source_id = ? WHERE source_id = ?', newId, id)
-            db.run('UPDATE judgment SET source_id = ? WHERE source_id = ?', newId, id)
-          } catch {
-            /* 迁移失败不阻断删除；用户判断最多失去阅读位置 */
-          }
-        }
-        deleteSource(db, id)
-      },
-      onFailure: () => {
-        const failedNew = db.get<{ id: string }>(
-          'SELECT id FROM source WHERE uri = ? AND id <> ? ORDER BY fetched_at DESC LIMIT 1',
-          row.uri,
-          id,
-        )
-        if (failedNew) deleteSource(db, failedNew.id)
-        db.run(
-          `UPDATE source
-           SET uri = ?,
-               status = ?,
-               status_error = ?,
-               meta = json_remove(COALESCE(meta, '{}'), '$.reingestUri')
-           WHERE id = ?`,
-          row.uri,
-          previousStatus,
-          row.status_error,
-          id,
-        )
-      },
-    })
+    return enqueueIngest(inputFromSource(row), row.title || row.uri, id)
   }
 
   ipcMain.handle(IPC.retrySource, (_event, id: string) => reingestById(id))
@@ -1049,7 +990,20 @@ export function registerMainIpc(): void {
       case 'anchors': return anchors(db,input)
       case 'anchor': return saveAnchor(db,input)
       case 'price': return setBudget(db,input)
-      case 'health': return libraryHealth(db)
+      case 'repairStatus':
+        await pendingRepair(db)
+        return lastRepair(db)
+      case 'revealRepair': {
+        const file = lastRepair(db)?.backup
+        if (!file || !fs.existsSync(file)) throw new Error('找不到修复前备份')
+        shell.showItemInFolder(file)
+        return
+      }
+      case 'health': {
+        const report = await maintainLibrary(db, kgHome())
+        if (report.status !== 'blocked') startServices()
+        return libraryHealth(db, report)
+      }
       case 'tasks': return manageTasks(input)
       case 'previewBackup': return chooseBackup()
       case 'importNotes': return importMarkdownNotes(db,input)
@@ -1079,6 +1033,7 @@ export function registerMainIpc(): void {
       rebindDb(result.db)
       recoverStuckSources()
       clearQueueState()
+      startServices()
       resumeTasks()
       broadcastJobs()
       broadcastDiscovery()
@@ -1109,7 +1064,7 @@ export function registerMainIpc(): void {
   })
   ipcMain.handle(IPC.mergeSources, async (_event, intoId: string, fromId: string) => {
     const result = mergeSources(db, intoId, fromId)
-    if (result.rawPath) await fs.promises.unlink(result.rawPath).catch(() => {})
+    await removeUnusedRaw(db, result.rawPath)
     return { moved: result.moved }
   })
   ipcMain.handle(IPC.discoveryOverview, () =>

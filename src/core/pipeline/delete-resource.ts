@@ -1,8 +1,5 @@
-import fs from 'node:fs/promises'
-
 import type { Db } from '../db/db.js'
-import { deleteSourceRows } from '../db/delete-source.js'
-import { kgHome } from '../util/paths.js'
+import { deleteSourceRows, removeUnusedRaw } from '../db/delete-source.js'
 import { recomputeCoverage } from './persist.js'
 
 export interface DeleteResourceOptions {
@@ -74,14 +71,7 @@ export async function deleteResource(
     cleanupOrphanConcepts(db)
   })
 
-  // 受影响的资源没了，原始文件也一起删
-  try {
-    const raw = source.raw_path
-    if (raw && raw.startsWith(kgHome())) await fs.unlink(raw)
-  } catch {
-    /* ignore */
-  }
-
+  await removeUnusedRaw(db, source.raw_path)
   return { ok: true }
 }
 

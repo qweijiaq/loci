@@ -5,7 +5,7 @@ import type { Receipt, SourceDigest, SourceStatus } from '../../shared/models.js
 import type { IngestInput, ProgressEvent } from '../../shared/protocol.js'
 import { fallbackReason, hasUsableConnection, type AiRuntime } from '../ai/models.js'
 import type { Db } from '../db/db.js'
-import { deleteSource } from '../db/delete-source.js'
+import { deleteSource, replaceSource } from '../db/delete-source.js'
 import type { ParsedDoc } from '../ingest/types.js'
 import type { VisualConfig } from '../ingest/media.js'
 import { documentText } from '../ingest/types.js'
@@ -51,6 +51,7 @@ export interface IngestContext {
   strongModel: string
   demoMode: boolean
   onProgress?: (event: ProgressEvent) => void
+  replacementFor?: string
   /** 用隐藏窗口渲染网页（能拿到登录态和 JS 渲染结果） */
   fetchHtml?: (url: string) => Promise<string>
   fetchMedia?: (url: string, referer?: string) => Promise<Buffer>
@@ -84,6 +85,8 @@ export async function ingest(input: IngestInput, ctx: IngestContext): Promise<In
 
   if (resolved.length === 0) throw new Error('没有找到可导入的内容')
 
+  if (ctx.replacementFor && resolved.length !== 1)
+    throw new Error('重新抽取需要唯一的资料来源')
   const docLimit = clampLimit(ctx.concurrency?.docs, 2, 1, 8)
   const outcomes = await mapLimitOrdered(resolved, docLimit, async (item, index) => {
     progress({
@@ -129,13 +132,14 @@ async function ingestDoc(doc: ParsedDoc, uri: string, ctx: IngestContext): Promi
   const contentHash = sha256(text)
   const rawPath = await saveRaw(doc, uri, text, contentHash)
 
-  const existing = ctx.db.get<{ id: string; claims: number }>(
-    `SELECT s.id AS id,
+  const existing = ctx.db.get<{ id: string; uri: string; claims: number; removed_at: number | null }>(
+    `SELECT s.id, s.uri, s.removed_at,
        (SELECT COUNT(*) FROM claim c JOIN passage p ON p.id = c.passage_id WHERE p.source_id = s.id) AS claims
-     FROM source s WHERE s.content_hash = ? AND s.status <> 'processing' LIMIT 1`,
-    contentHash,
+     FROM source s WHERE s.content_hash = ? AND s.status <> 'processing' AND s.uri NOT LIKE 'retry:%'
+     ORDER BY (s.uri = ?) DESC, claims DESC LIMIT 1`,
+    contentHash, uri,
   )
-  if (existing && existing.claims > 0) {
+  if (existing && (existing.claims > 0 || existing.removed_at !== null) && !ctx.replacementFor) {
     return {
       sourceId: existing.id,
       title: doc.title,
@@ -159,9 +163,16 @@ async function ingestDoc(doc: ParsedDoc, uri: string, ctx: IngestContext): Promi
       durationMs: Date.now() - started,
     }
   }
-  if (existing) deleteSource(ctx.db, existing.id)
-
+  // 同内容可能来自不同网址。只有同一来源的重试才替换旧行，写入失败时旧行保持可用。
+  const retry = ctx.replacementFor ?? (existing?.uri === uri ? existing.id : null)
   const sourceId = ulid()
+  const finish = (receipt: Receipt) => {
+    if (retry) {
+      if (!receipt.passages) throw new Error('未能提取原文，已保留原资料')
+      replaceSource(ctx.db, retry, sourceId)
+    }
+    return receipt
+  }
   let extractionRunId: string | null = null
   try {
     ctx.db.run(
@@ -170,7 +181,7 @@ async function ingestDoc(doc: ParsedDoc, uri: string, ctx: IngestContext): Promi
          lang, trust, quality, duration_ms, is_synthesis, derivation_depth, meta, created_at
        ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 0, 0, ?, ?)`,
       sourceId,
-      uri,
+      retry ? `retry:staged:${sourceId}` : uri,
       doc.kind,
       doc.title,
       doc.author ?? null,
@@ -189,7 +200,7 @@ async function ingestDoc(doc: ParsedDoc, uri: string, ctx: IngestContext): Promi
 
     if (doc.quality < 0.4) {
       setStatus(ctx.db, sourceId, 'raw')
-      return {
+      return finish({
         sourceId,
         title: doc.title,
         kind: doc.kind,
@@ -209,7 +220,7 @@ async function ingestDoc(doc: ParsedDoc, uri: string, ctx: IngestContext): Promi
         visionModel,
         errors: ['解析质量过低，已跳过抽取'],
         durationMs: Date.now() - started,
-      }
+      })
     }
 
     const runId = ulid()
@@ -312,7 +323,7 @@ async function ingestDoc(doc: ParsedDoc, uri: string, ctx: IngestContext): Promi
         Date.now(),
         runId,
       )
-      return {
+      return finish({
         sourceId,
         title: doc.title,
         kind: doc.kind,
@@ -338,7 +349,7 @@ async function ingestDoc(doc: ParsedDoc, uri: string, ctx: IngestContext): Promi
         contentWords: contentStats.words,
         durationMs: Date.now() - started,
         errors: [],
-      }
+      })
     }
 
     const mockTerms = ctx.demoMode ? buildMockTerms(text) : []
@@ -511,7 +522,7 @@ async function ingestDoc(doc: ParsedDoc, uri: string, ctx: IngestContext): Promi
       runId,
     )
 
-    return {
+    return finish({
       sourceId,
       title: doc.title,
       kind: doc.kind,
@@ -537,8 +548,12 @@ async function ingestDoc(doc: ParsedDoc, uri: string, ctx: IngestContext): Promi
       contentWords: contentStats.words,
       errors: failures,
       durationMs: Date.now() - started,
-    }
+    })
   } catch (error) {
+    if (retry) {
+      deleteSource(ctx.db, sourceId)
+      throw error
+    }
     const message = error instanceof Error ? error.message : String(error)
     try {
       if (extractionRunId) {

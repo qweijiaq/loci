@@ -98,3 +98,17 @@ describe('soft delete', () => {
     expect(restoreSource(db, 's1')).toBe(false)
   })
 })
+
+it('清退时保留其他资料正在使用的同一份原文', async () => {
+  db.run(`INSERT INTO source (id,uri,kind,fetched_at,content_hash,raw_path,created_at)
+          VALUES('second','paste://second','markdown',1,'hash',?,1)`, raw)
+  softDeleteResource(db, 's1')
+  const remove = vi.spyOn(fs, 'unlink')
+  try {
+    purgeExpiredDeleted(db, Date.now() + 31 * 24 * 3600_000)
+    expect(remove).not.toHaveBeenCalledWith(raw)
+  } finally {
+    remove.mockRestore()
+  }
+  await expect(fs.readFile(raw, 'utf8')).resolves.toContain('正文')
+})

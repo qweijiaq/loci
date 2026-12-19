@@ -6,7 +6,8 @@ import { ingest } from './core/pipeline/ingest.js'
 import { ask } from './core/query/ask.js'
 import { graphStats, listCoverage, listSources } from './core/query/read.js'
 import { listConnectionModels, testConnection } from './main/connectivity.js'
-import { dbPath } from './core/util/paths.js'
+import { maintainLibrary } from './main/backup.js'
+import { dbPath, kgHome } from './core/util/paths.js'
 
 function loadEnv(): void {
   try {
@@ -26,13 +27,20 @@ function loadEnv(): void {
 async function main(): Promise<void> {
   loadEnv()
   const [command, ...rest] = process.argv.slice(2)
-  const db = openDb(dbPath())
+  const db = openDb(dbPath(), { deferUpgrade: true })
   const runtime = runtimeFromEnv()
   const fastModel = process.env.KG_FAST_MODEL?.trim() || 'deepseek:deepseek-flash'
   const strongModel = process.env.KG_STRONG_MODEL?.trim() || 'anthropic:claude-sonnet-5-5'
   const demoMode = process.env.KG_MOCK === '1'
 
   try {
+    if (command === 'ingest' || db.requiresLegacyRebuild()) {
+      const report = await maintainLibrary(db, kgHome())
+      if (report.status === 'blocked') throw new Error(report.error)
+      if (report.backup) console.log('资料库已修复，原始快照', report.backup)
+    } else if (db.needsUpgrade) {
+      db.finishUpgrade(() => {})
+    }
     switch (command) {
       case 'ingest': {
         const target = rest[0]

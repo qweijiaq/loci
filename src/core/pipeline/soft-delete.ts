@@ -1,8 +1,5 @@
-import fs from 'node:fs/promises'
-
 import type { Db } from '../db/db.js'
-import { deleteSourceRows } from '../db/delete-source.js'
-import { kgHome } from '../util/paths.js'
+import { deleteSourceRows, removeUnusedRaw } from '../db/delete-source.js'
 
 export interface DeletedItem {
   id: string
@@ -51,13 +48,7 @@ export function purgeExpiredDeleted(db: Db, now = Date.now()): string[] {
     )
   for (const row of due) {
     db.tx(() => deleteSourceRows(db, row.id))
-    void (async () => {
-      try {
-        if (row.raw_path && row.raw_path.startsWith(kgHome())) await fs.unlink(row.raw_path)
-      } catch {
-        /* 文件已不在 */
-      }
-    })()
+    void removeUnusedRaw(db, row.raw_path)
   }
   return due.map((row) => row.id)
 }

@@ -26,7 +26,7 @@ import {
   isQuotaError,
   pickVisionModel,
 } from '../core/ai/models.js'
-import { deleteSource } from '../core/db/delete-source.js'
+import { deleteSource, removeUnusedRaw } from '../core/db/delete-source.js'
 import { getFeedback, saveFeedback } from '../core/query/feedback.js'
 import { currentJudgment, judgmentHistory, saveJudgment } from '../core/query/judgments.js'
 import { detectContradictions, sourceLinks } from '../core/query/links.js'
@@ -259,7 +259,7 @@ export function persistAnswerThread(
 export async function executeIngest(
   input: IngestInput,
   onProgress: (event: ProgressEvent) => void,
-  options: { quickDigest?: boolean; maxPassages?: number } = {},
+  options: { quickDigest?: boolean; maxPassages?: number; replacementFor?: string } = {},
 ): Promise<IngestBatchResult> {
   const context = modelContext()
   const visionRef = pickVisionModel(context.runtime)
@@ -276,6 +276,7 @@ export async function executeIngest(
       ? (target, sourceId) => Promise.resolve(quickDigest(target, sourceId))
       : undefined,
     maxPassages: options.maxPassages,
+    replacementFor: options.replacementFor,
     concurrency: {
       docs: context.concurrency.docs,
       extracts: context.concurrency.extracts,
@@ -313,10 +314,7 @@ export async function linkSources(batch: IngestBatchResult): Promise<void> {
 
 interface InternalJob extends QueueJob {
   input: IngestInput
-  /** 正式开始前要做的清理 / 重建 */
-  prelude?: () => Promise<void>
-  onSuccess?: (batch: IngestBatchResult) => void | Promise<void>
-  onFailure?: (error: unknown) => void | Promise<void>
+  replacementFor?: string
 }
 
 let runningJob: InternalJob | null = null
@@ -328,9 +326,7 @@ let lastBatch: IngestBatchResult | null = null
 export function publicJob(job: InternalJob): QueueJob {
   const {
     input: _input,
-    prelude: _prelude,
-    onSuccess: _onSuccess,
-    onFailure: _onFailure,
+    replacementFor: _replacementFor,
     batch: _batch,
     ...rest
   } = job
@@ -388,23 +384,17 @@ export function jobLabel(input: IngestInput): string {
 export function enqueueIngest(
   input: IngestInput,
   label = jobLabel(input),
-  prelude?: () => Promise<void>,
-  hooks?: {
-    onSuccess?: (batch: IngestBatchResult) => void | Promise<void>
-    onFailure?: (error: unknown) => void | Promise<void>
-  },
+  replacementFor?: string,
 ): { jobId: string } {
   const job: InternalJob = {
     id: ulid(),
     label,
     status: 'queued',
     input,
-    prelude,
-    onSuccess: hooks?.onSuccess,
-    onFailure: hooks?.onFailure,
+    replacementFor,
   }
   if (restoring) throw new Error('正在恢复资料库，请稍后重试')
-  if (!prelude && !hooks) {
+  if (!replacementFor) {
     storeTask(db,job)
     job.persistent = true
   }
@@ -460,22 +450,19 @@ export async function pumpJobs(): Promise<void> {
   broadcastJobs()
 
   try {
-    if (job.prelude) {
-      currentProgress = { stage: 'persist', message: `准备重新抽取「${job.label}」…` }
-      broadcastJobs()
-      await job.prelude()
-    }
+    if (job.replacementFor && !db.get(
+      "SELECT 1 FROM source WHERE id=? AND removed_at IS NULL AND status<>'processing'", job.replacementFor,
+    )) throw new Error('资料状态已变化，请刷新后重试')
     const batch = await executeIngest(job.input, (event) => {
       job.message = event.message
       emitProgress(event)
       broadcastJobs()
-    })
+    }, { replacementFor: job.replacementFor })
     if(!batch.receipts.length && batch.failures.length) throw new Error(batch.failures[0]!.message)
     job.batch = batch
     job.resultSourceId = batch.receipts[0]?.sourceId
     job.claims = batch.receipts.reduce((total, receipt) => total + receipt.claimsKept, 0)
     job.units = batch.receipts.reduce((total, receipt) => total + (receipt.units ?? 0), 0)
-    await job.onSuccess?.(batch)
     if (job.persistent && batch.failures.length) {
       job.input={kind:'paths', paths:batch.failures.map(f=>f.uri)}
       db.run('UPDATE capture_task SET payload=? WHERE id=?',JSON.stringify(job.input),job.id)
@@ -495,11 +482,6 @@ export async function pumpJobs(): Promise<void> {
       total: 1,
     }
   } catch (error) {
-    try {
-      await job.onFailure?.(error)
-    } catch {
-      /* 回滚失败不能掩盖原始错误 */
-    }
     job.status = 'failed'
     job.error = error instanceof Error ? error.message : String(error)
     if (isQuotaError(error)) {
@@ -1206,6 +1188,8 @@ export async function doRestartCaptureServer(): Promise<void> {
 }
 
 export function recoverStuckSources(): void {
+  // 上次中断的暂存副本从未替换原资料，进入已有的回收流程，原始来源保持可见。
+  db.run(`UPDATE source SET removed_at=? WHERE uri='retry:staged:' || id AND removed_at IS NULL`, Date.now())
   const stuck = db.all<{ id: string; meta: string }>(
     `SELECT id, meta FROM source
      WHERE status = 'processing'
@@ -1447,7 +1431,7 @@ export function withTimeout<T>(promise: Promise<T>, ms: number, message: string)
 export async function rollbackIngestedSource(sourceId: string): Promise<void> {
   const raw = sourceRawPath(db, sourceId)
   deleteSource(db, sourceId)
-  if (raw) await fs.promises.unlink(raw).catch(() => {})
+  await removeUnusedRaw(db, raw)
 }
 
 export async function ingestResearchCandidate(

@@ -106,11 +106,8 @@ import { buildPdf } from './pdf.js'
 import { exportLibraryMarkdown } from './library-export.js'
 import { buildImportPreview, detectAndParse } from '../core/import/collections.js'
 import {
-  createBackup,
-  createScheduledBackup,
-  defaultBackupDir,
-  pruneBackups,
-  restoreBackup,
+  maintainLibrary,
+  pendingRepair,
 } from './backup.js'
 import { embedMissingClaims } from '../core/pipeline/embeddings.js'
 import { embedQuery, embedTexts, pickEmbeddingProvider } from '../core/ai/embeddings.js'
@@ -301,7 +298,41 @@ function createWindow(): BrowserWindow {
 
 
 app.whenReady().then(async () => {
-  registerMainIpc()
+  // 先处理已有库中的异常。队列、清退和后台整理都不能抢在快照之前写入。
+  const command = process.argv.some(arg =>
+    ['--ingest', '--report', '--digest', '--clean-zhihu-sources', '--screenshot', '--smoke-test'].includes(arg)
+    || arg.endsWith('-smoke'))
+  let started = false
+  function startServices() {
+    if (started) return
+    started = true
+    registerCaptureShortcut()
+    recoverStuckSources()
+    resumeTasks()
+    purgeExpiredDeleted(db)
+    startWeeklyScheduler()
+    startBackupScheduler()
+    startTranslationScheduler()
+    void embedMissingClaims(db, getRuntime()).catch(() => {})
+    void restartCaptureServer()
+    void startLegacyUpgrade()
+    void startExtractiveRepair()
+  }
+  registerMainIpc(startServices)
+  const opening = maintainLibrary(db, kgHome())
+  // 大库首次快照可能耗时数秒。此时先展示进度，等事务结束后再进入工作区。
+  const showProgress = setTimeout(() => {
+    if (!command && !quitPrepared) setMainWindow(createWindow())
+  }, 500)
+  const maintenance = await opening
+  clearTimeout(showProgress)
+  if (quitPrepared) return
+  const blocked = maintenance.status === 'blocked'
+  if (blocked && command) {
+    console.error(maintenance.error)
+    app.exit(1)
+    return
+  }
 
   // 一次性入库（在 Electron 内运行，具备 FTS5）：npx electron dist/main/index.cjs --ingest '<url>'
   const ingestFlag = process.argv.indexOf('--ingest')
@@ -426,18 +457,8 @@ app.whenReady().then(async () => {
   )
     return
 
-  setMainWindow(createWindow())
-  registerCaptureShortcut()
-  recoverStuckSources()
-  resumeTasks()
-  purgeExpiredDeleted(db)
-  startWeeklyScheduler()
-  startBackupScheduler()
-  startTranslationScheduler()
-  void embedMissingClaims(db, getRuntime()).catch(() => {})
-  void restartCaptureServer()
-  void startLegacyUpgrade()
-  void startExtractiveRepair()
+  if (!getMainWindow()) setMainWindow(createWindow())
+  if (!blocked) startServices()
 
   app.on('activate', () => {
     if (BrowserWindow.getAllWindows().length === 0) setMainWindow(createWindow())
@@ -466,6 +487,7 @@ app.on('before-quit', (event) => {
   }
   const finish = async () => {
     await waitForJobsIdle(15_000)
+    await pendingRepair(db)
     try {
       await getCaptureServer()?.close()
     } catch {

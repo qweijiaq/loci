@@ -325,7 +325,6 @@ export function loadStarterPack(db: Db): StarterPackResult {
       }
 
       const fetchedAt = now - (STARTER_SOURCES.length - i) * 3_600_000
-      const fullText = src.passages.map((p) => p.text).join('\n\n')
       db.run(
         `INSERT INTO source (
            id, uri, kind, title, author, summary, fetched_at, content_hash, raw_path,
@@ -376,29 +375,9 @@ export function loadStarterPack(db: Db): StarterPackResult {
           end,
           fetchedAt,
         )
-        if (db.ftsAvailable) {
-          try {
-            db.run('INSERT INTO passage_fts (passage_id, text) VALUES (?, ?)', p.id, p.text)
-          } catch {
-            /* ignore duplicate */
-          }
-        }
       }
 
-      if (db.ftsAvailable) {
-        try {
-          db.run(
-            'INSERT INTO source_fts (source_id, title, summary, raw_text) VALUES (?, ?, ?, ?)',
-            src.id,
-            src.title,
-            src.summary,
-            fullText,
-          )
-        } catch {
-          /* ignore */
-        }
-      }
-
+      // 片段与知识点的全文索引统一由数据库触发器维护。
       for (const claim of src.claims) {
         const pText = src.passages.find((p) => p.id === claim.passageId)?.text ?? ''
         const qStart = Math.max(0, pText.indexOf(claim.quote))
@@ -420,13 +399,6 @@ export function loadStarterPack(db: Db): StarterPackResult {
           `starter-fp-${claim.id}`,
           fetchedAt,
         )
-        if (db.ftsAvailable) {
-          try {
-            db.run('INSERT INTO claim_fts (claim_id, text, quote) VALUES (?, ?, ?)', claim.id, claim.text, claim.quote)
-          } catch {
-            /* ignore */
-          }
-        }
         for (let mIdx = 0; mIdx < claim.concepts.length; mIdx += 1) {
           const c = claim.concepts[mIdx]!
           db.run(

@@ -6,7 +6,7 @@ export let db: Db = undefined as unknown as Db
 
 /** 必须在 loadDotEnv 之后、任何其他模块使用前调用一次。 */
 export function initDb(): void {
-  db = openDb(dbPath())
+  db = openDb(dbPath(), { deferUpgrade: true })
 }
 
 export function rebindDb(next: Db): void {

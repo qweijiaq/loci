@@ -1126,7 +1126,7 @@ export function SettingsView({
           </button>
           {confirmRestore ? (
             <span className="inline-confirm">
-              <span>{new Date(restoreInfo!.createdAt).toLocaleString()} · {restoreInfo!.sources} 篇资料 · {restoreInfo!.rawFiles} 个原文件 · {restoreInfo!.notes} 条笔记 · {restoreInfo!.drafts} 篇草稿。替换当前资料库？</span>
+              <span>{new Date(restoreInfo!.createdAt).toLocaleString()} · {restoreInfo!.sources} 篇资料 · {restoreInfo!.rawFiles} 个原文件 · {restoreInfo!.notes} 条笔记 · {restoreInfo!.drafts} 篇草稿。{restoreInfo!.needsRepair && '检测到异常，将先备份并在副本中修复，复检通过后才替换。'}替换当前资料库？</span>
               <button
                 className="btn btn-small btn-danger"
                 disabled={restoreBusy}
@@ -1147,8 +1147,8 @@ export function SettingsView({
               {restoreBusy?"正在校验…":"从备份恢复"}
             </button>
           )}
-          <LibraryCheck />
         </div>
+        <LibraryCheck disabled={backupBusy || restoreBusy || confirmRestore} />
         <div className="toggle" style={{ marginTop: 'var(--space-4)' }}>
           <div>
             <div className="setting-label">自动备份</div>

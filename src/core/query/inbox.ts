@@ -595,15 +595,20 @@ export function saveReadingState(
 ): void {
   db.run(
     `INSERT INTO reading_state (source_id, passage_id, mode, updated_at)
-     VALUES (?, ?, ?, ?)
+     SELECT id, ?, ?, ? FROM source s
+     WHERE s.id = ? AND (? IS NULL OR EXISTS (
+       SELECT 1 FROM passage WHERE id = ? AND source_id = s.id
+     ))
      ON CONFLICT(source_id) DO UPDATE SET
        passage_id = excluded.passage_id,
        mode = excluded.mode,
        updated_at = excluded.updated_at`,
-    sourceId,
     passageId,
     mode,
     Date.now(),
+    sourceId,
+    passageId,
+    passageId,
   )
 }
 

@@ -1,5 +1,6 @@
 import { lazy, Suspense, useCallback, useEffect, useState } from 'react'
 
+import type { RepairReport } from '../shared/desk.js'
 import type { AskScope } from '../shared/models.js'
 import type { PublicSettings } from '../shared/protocol.js'
 import { AnswerView } from './components/AnswerView.js'
@@ -45,7 +46,7 @@ const TABS: Tab[] = ['desk','today', 'library', 'settings']
 /** 与 src/core/query/ask.ts 的 compareSources 保持一致。 */
 const COMPARE_QUESTION = '请对比这些资料：共同点、关键分歧、各自结论、哪篇更值得读。'
 
-export function App() {
+export function App({ initialRepair }: { initialRepair: RepairReport | null }) {
   const [deskMode,setDeskMode] = useState<DeskMode>('专题')
   useEffect(()=>{
     for (const key of Object.keys(localStorage).filter(key=>key.startsWith('kg.writeDraft:'))) {
@@ -233,8 +234,12 @@ export function App() {
     pushView({ kind: 'weekly' })
   }, [pushView])
 
+  const [notice, setNotice] = useState(
+    !initialRepair ? '' : initialRepair.status === 'blocked' ? '资料库待检查' : '资料库已修复',
+  )
   const [preference, setPreference] = useState('')
   const openSettings = useCallback((section?: unknown) => {
+    if (section === '备份与恢复') setNotice('')
     setPreference(typeof section === 'string' ? section : '')
     resetViews()
     setTab('settings')
@@ -393,6 +398,11 @@ export function App() {
         </nav>
         <div className="sidebar-foot">
           {settings?.demoMode && <div className="badge-demo">演示模式</div>}
+          {notice && (
+            <button className="btn btn-ghost btn-small" onClick={() => openSettings('备份与恢复')}>
+              {notice}
+            </button>
+          )}
           {navButton('settings', '设置', openSettings)}
         </div>
       </aside>

@@ -1,5 +1,6 @@
 import type { SimilarSourcePair, SourceSummary } from '../../shared/models.js'
 import { cosine } from '../ai/embeddings.js'
+import { moveSourceLinks } from '../db/source-links.js'
 import type { Db } from '../db/db.js'
 import { tokenize } from '../util/tokenize.js'
 import { mapSource, SOURCE_SELECT, type SourceRow } from './read.js'
@@ -101,12 +102,7 @@ export function mergeSources(db: Db, intoId: string, fromId: string): MergeSourc
       )
     })
 
-    db.run(
-      'UPDATE discovery_candidate SET source_id = ? WHERE source_id = ?',
-      intoId,
-      fromId,
-    )
-    db.run('UPDATE qa_thread SET source_id = ? WHERE source_id = ?', intoId, fromId)
+    moveSourceLinks(db, fromId, intoId)
     db.run(
       'UPDATE OR IGNORE reading_state SET source_id = ? WHERE source_id = ?',
       intoId,
@@ -127,25 +123,6 @@ export function mergeSources(db: Db, intoId: string, fromId: string): MergeSourc
       fromId,
     )
     db.run('DELETE FROM corroboration WHERE source_id = ?', fromId)
-
-    const notes = db.all<{ id: string; source_ids: string }>(
-      'SELECT id, source_ids FROM note WHERE source_ids LIKE ?',
-      `%${fromId}%`,
-    )
-    for (const note of notes) {
-      try {
-        const parsed = JSON.parse(note.source_ids) as unknown
-        if (!Array.isArray(parsed)) continue
-        const next = Array.from(
-          new Set(parsed.filter((item): item is string => typeof item === 'string').map(
-            (id) => (id === fromId ? intoId : id),
-          )),
-        )
-        db.run('UPDATE note SET source_ids = ? WHERE id = ?', JSON.stringify(next), note.id)
-      } catch {
-        /* ignore malformed note */
-      }
-    }
 
     db.run('DELETE FROM source WHERE id = ?', fromId)
     return { moved: passages.length, rawPath: from.raw_path ?? undefined }

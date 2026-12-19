@@ -54,6 +54,16 @@ export type Desk = {
   budget: Budget
 }
 export type TaskAction = 'pause' | 'resume' | 'retry' | 'cancel' | 'retryAll' | 'cancelPending'
+export interface RepairReport {
+  status: 'healthy' | 'repaired' | 'blocked'
+  broken: number
+  archivedClaims: number
+  upgraded?: boolean
+  indexes: number
+  backup?: string
+  error?: string
+}
+
 export interface Work {
   desk: [null, Desk]
   agenda: [null, Pick<Desk, 'month' | 'budget'> & { count: number }]
@@ -71,6 +81,8 @@ export interface Work {
   anchor: [Anchor, void]
   anchors: [string, Anchor[]]
   price: [Budget, void]
+  repairStatus: [null, RepairReport | null]
+  revealRepair: [null, void]
   health: [null, { integrity: string; missing: number; broken: number; drafts: number; tasks: number }]
   tasks: [{ action: TaskAction; id?: string }, void]
   search: [InboxOptions, { items: import('./models.js').InboxItem[]; total: number }]
@@ -83,6 +95,7 @@ export interface Work {
       createdAt: number
       drafts: number
       notes: number
+      needsRepair?: boolean
       token: string
     } | null,
   ]

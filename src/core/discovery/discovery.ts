@@ -515,7 +515,7 @@ export function markDiscoveryCandidate(
   sourceId?: string,
 ): void {
   db.run(
-    'UPDATE discovery_candidate SET status = ?, source_id = ? WHERE id = ?',
+    'UPDATE discovery_candidate SET status = ?, source_id = (SELECT id FROM source WHERE id = ?) WHERE id = ?',
     status,
     sourceId ?? null,
     id,

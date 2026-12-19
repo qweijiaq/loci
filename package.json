@@ -1,6 +1,6 @@
 {
   "name": "loci",
-  "version": "0.6.0",
+  "version": "0.6.1",
   "private": true,
   "type": "module",
   "description": "Loci（忆所）是本地优先的阅读、研究与写作工具",
@@ -63,5 +63,10 @@
     "typescript": "^5.7.0",
     "vite": "^8.3.6",
     "vitest": "^5.1.0"
+  },
+  "overrides": {
+    "exceljs": {
+      "unzipper": "0.12.5"
+    }
   }
 }

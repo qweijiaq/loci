@@ -8434,8 +8434,24 @@ button.journal-entry { cursor: pointer; }
 .settings-block .setting-label + .hint { margin-top: var(--space-1); }
 .settings-block .discovery-search-actions { margin: var(--space-2) 0 var(--space-3); }
 .settings-block .hint-warn { margin-top: var(--space-2); }
-.settings-block .conn-actions .desk-flex { flex-wrap: wrap; }
-.settings-block .conn-actions .desk-flex:has([role]) { flex-basis: 100%; }
+.library-opening {
+  display: grid;
+  place-content: center;
+  gap: var(--space-3);
+  min-height: 100vh;
+  color: var(--ink-3);
+  font-size: var(--text-sm);
+  text-align: center;
+}
+.library-opening strong { color: var(--ink); font-size: var(--text-lg); }
+.library-check {
+  display: grid;
+  gap: var(--space-2);
+  margin-block: var(--space-6);
+  overflow-wrap: anywhere;
+}
+.library-check .desk-flex { flex-wrap: wrap; }
+.library-check .hint { line-height: 1.7; }
 .settings-block .model-row .model-controls { gap: var(--space-3); }
 .settings-block .model-row .ui-select-trigger { background: var(--sunk); }
 

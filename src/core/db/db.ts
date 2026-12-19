@@ -17,32 +17,55 @@ export function bindValue(value: unknown): SqlValue {
   return JSON.stringify(value)
 }
 
+type OpenOptions = { fts?: boolean; deferIndexes?: boolean; deferUpgrade?: boolean }
+
 export class Db {
+  private upgradePending = false
   readonly raw: DatabaseSync
   readonly ftsAvailable: boolean
 
-  constructor(file: string, options: { fts?: boolean } = {}) {
+  constructor(file: string, options: OpenOptions = {}) {
     this.raw = new DatabaseSync(file)
     this.raw.exec('PRAGMA journal_mode = WAL;')
     this.raw.exec('PRAGMA foreign_keys = ON;')
-    this.raw.exec('PRAGMA synchronous = NORMAL;')
+    this.raw.exec('PRAGMA synchronous = NORMAL; PRAGMA trusted_schema = ON;')
     this.raw.exec('PRAGMA busy_timeout = 5000;')
-    this.prepareDerivedTables()
-    this.applySchema()
-    this.migrate()
+    this.requireForeignKeys()
+    const existing = this.get("SELECT 1 FROM sqlite_master WHERE type='table' AND name='source'")
     this.ftsAvailable = this.probeFts()
-    if (this.ftsAvailable && options.fts !== false) this.applyFtsSchema()
+    this.upgradePending = true
+    // 已有资料库由主进程先检查，旧表及触发器在快照完成前不作改动。
+    if (existing && options.deferUpgrade) return
+    this.finishUpgrade(() => {
+      if (this.ftsAvailable && options.fts !== false && !(existing && options.deferIndexes))
+        this.applyFtsSchema()
+    })
   }
 
-  /** 派生表结构变化时先删掉重建，避免旧列挡住新索引。 */
-  private prepareDerivedTables(): void {
-    const unitColumns = this.all<{ name: string }>('PRAGMA table_info(knowledge_unit)').map(
-      (row) => row.name,
-    )
-    if (unitColumns.length > 0 && !unitColumns.includes('topic_id')) {
-      this.raw.exec('DROP TABLE IF EXISTS knowledge_unit_claim;')
-      this.raw.exec('DROP TABLE IF EXISTS knowledge_unit;')
-    }
+  requiresLegacyRebuild(): boolean {
+    if (!this.upgradePending) return false
+    const columns = this.all<{ name: string }>('PRAGMA table_info(knowledge_unit)')
+    return columns.length > 0 && !columns.some(column => column.name === 'topic_id')
+  }
+
+  /** 旧表结构与修复共用事务。失败后保持待升级状态，允许在设置中重试。 */
+  finishUpgrade<T>(fn: () => T, beforeUpgrade?: () => void): T {
+    const result = this.tx(() => {
+      beforeUpgrade?.()
+      if (this.upgradePending) {
+        if (this.requiresLegacyRebuild())
+          this.raw.exec('DROP TABLE IF EXISTS knowledge_unit_claim; DROP TABLE IF EXISTS knowledge_unit;')
+        this.applySchema()
+        this.migrate()
+      }
+      return fn()
+    })
+    this.upgradePending = false
+    return result
+  }
+
+  get needsUpgrade(): boolean {
+    return this.upgradePending
   }
 
   private applySchema(): void {
@@ -50,6 +73,8 @@ export class Db {
     if (!file) throw new Error('找不到 db/schema.sql')
     const sql = fs
       .readFileSync(file, 'utf8')
+      // 连接级 PRAGMA 已在打开时设置，不能在迁移事务中切换日志模式。
+      .replace(/^PRAGMA (?:journal_mode|foreign_keys|synchronous|trusted_schema) .*$/gm, '')
       .replace(/CREATE UNIQUE INDEX(?!\s+IF NOT EXISTS)/g, 'CREATE UNIQUE INDEX IF NOT EXISTS')
       .replace(/CREATE INDEX(?!\s+IF NOT EXISTS)/g, 'CREATE INDEX IF NOT EXISTS')
       .replace(/CREATE TABLE(?!\s+IF NOT EXISTS)/g, 'CREATE TABLE IF NOT EXISTS')
@@ -157,20 +182,19 @@ export class Db {
     add('report_error', 'TEXT')
   }
 
-  private applyFtsSchema(): void {
-    const file = findSchemaFile('schema-fts.sql')
-    if (!file) return
-    try {
-      this.raw.exec(fs.readFileSync(file, 'utf8'))
-    } catch {
-      // 已存在或当前构建不支持 FTS5：静默降级到 LIKE 检索
-    }
+  applyFtsSchema(): void {
+    this.raw.exec(ftsSchema())
+  }
+
+  requireForeignKeys(): void {
+    if (this.get('PRAGMA foreign_keys')?.foreign_keys !== 1)
+      throw new Error('外键保护未开启，已停止写入')
   }
 
   private probeFts(): boolean {
     try {
-      this.raw.exec('CREATE VIRTUAL TABLE IF NOT EXISTS __fts_probe USING fts5(x);')
-      this.raw.exec('DROP TABLE IF EXISTS __fts_probe;')
+      this.raw.exec('CREATE VIRTUAL TABLE IF NOT EXISTS temp.__fts_probe USING fts5(x);')
+      this.raw.exec('DROP TABLE IF EXISTS temp.__fts_probe;')
       return true
     } catch {
       return false
@@ -203,6 +227,7 @@ export class Db {
   private depth=0
 
   tx<T>(fn: () => T): T {
+    if (!this.depth) this.requireForeignKeys()
     const nested = this.depth > 0
     this.raw.exec(nested ? 'SAVEPOINT nested_write' : 'BEGIN IMMEDIATE')
     try {
@@ -225,7 +250,13 @@ export class Db {
   }
 }
 
-export function openDb(file: string): Db {
+export function ftsSchema(): string {
+  const file = findSchemaFile('schema-fts.sql')
+  if (!file) throw new Error('找不到 db/schema-fts.sql')
+  return fs.readFileSync(file, 'utf8')
+}
+
+export function openDb(file: string, options?: OpenOptions): Db {
   fs.mkdirSync(path.dirname(file), { recursive: true })
-  return new Db(file)
+  return new Db(file, options)
 }

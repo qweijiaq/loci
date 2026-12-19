@@ -116,6 +116,54 @@ describe('ingest status transitions', () => {
     expect(result.receipts[0]?.digest).toBe(false)
   })
 
+  it('其他网址的无知识点资料不能被同内容导入删除', async () => {
+    const input = { kind: 'text' as const, text: PASSAGE_TEXT }
+    const first = await ingest(input, context(db!))
+    const oldId = first.receipts[0]!.sourceId
+    db!.run("UPDATE source SET uri='https://example.org/old' WHERE id=?", oldId)
+    db!.run("INSERT INTO judgment(id,source_id,text,written_at) VALUES('j',?,'保留',1)", oldId)
+    await ingest(input, context(db!))
+    expect(db!.get("SELECT source_id FROM judgment WHERE id='j'")?.source_id).toBe(oldId)
+  })
+
+  it('同一份原文再次导入时，迁移已有判断并保留可用的阅读位置', async () => {
+    const input = { kind: 'text' as const, text: PASSAGE_TEXT }
+    const first = await ingest(input, context(db!))
+    const oldId = first.receipts[0]!.sourceId
+    db!.run("INSERT INTO judgment(id,source_id,text,written_at) VALUES('j',?,'保留',1)", oldId)
+    db!.run("INSERT INTO reading_state SELECT source_id,id,'zh',1 FROM passage WHERE source_id=? LIMIT 1", oldId)
+    const next = (await ingest(input, context(db!))).receipts[0]!.sourceId
+    expect(db!.get("SELECT source_id FROM judgment WHERE id='j'")?.source_id).toBe(next)
+    expect(db!.get('SELECT r.source_id FROM reading_state r JOIN passage p ON p.id=r.passage_id')?.source_id).toBe(next)
+    expect(db!.all('PRAGMA foreign_key_check')).toEqual([])
+  })
+
+  it('显式重新整理以原编号为准，新数据提交前旧链接可读，保留手工修改', async () => {
+    const input = { kind: 'text' as const, text: PASSAGE_TEXT }
+    const id = (await ingest(input, context(db!))).receipts[0]!.sourceId
+    db!.run(`UPDATE source SET uri='https://example.org/old',body_override='手改正文',
+      body_edited_at=2,digest='手改导读',digest_edited_at=3,report='手改报告',report_edited_at=4 WHERE id=?`, id)
+    const result = await ingest(input, context(db!, {replacementFor:id}))
+    const next = result.receipts[0]!.sourceId
+    expect(db!.get('SELECT uri,body_override,digest,report FROM source WHERE id=?', next)).toEqual({
+      uri:'https://example.org/old',body_override:'手改正文',digest:'手改导读',report:'手改报告'
+    })
+    expect(db!.get('SELECT 1 FROM source WHERE id=?', id)).toBeUndefined()
+    expect(db!.all('PRAGMA foreign_key_check')).toEqual([])
+  })
+
+  it('重新整理失败不隐藏旧资料、不清除同网址的另一个版本', async () => {
+    const input = { kind:'text' as const, text:PASSAGE_TEXT }
+    const id = (await ingest(input, context(db!))).receipts[0]!.sourceId
+    db!.exec(`INSERT INTO source(id,uri,kind,fetched_at,content_hash,raw_path,created_at)
+      VALUES('other','paste://inline','text',1,'other','',1);
+      CREATE TRIGGER refuse BEFORE DELETE ON source WHEN old.id='${id}'
+      BEGIN SELECT RAISE(ABORT,'停止替换'); END`)
+    await expect(ingest(input, context(db!, {replacementFor:id}))).rejects.toThrow('停止替换')
+    expect(db!.all("SELECT id FROM source WHERE uri='paste://inline'")).toHaveLength(2)
+    expect(db!.get("SELECT 1 FROM source WHERE uri LIKE 'retry:%'")).toBeUndefined()
+  })
+
   it('creates a new source instead of treating a processing source as a duplicate', async () => {
     extractMode.mode = 'fake'
     const first = await ingest(
