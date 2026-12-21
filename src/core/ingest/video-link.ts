@@ -257,8 +257,13 @@ async function parseBilibili(url: string, options: VideoLinkOptions): Promise<Pa
     : await plainDownload(audioUrl, 'https://www.bilibili.com')
 
   const temp = path.join(await fs.mkdtemp(path.join(os.tmpdir(), 'kg-bili-')), 'audio.m4a')
-  await fs.writeFile(temp, buffer)
-  const media = await parseMedia(temp, options.asr)
+  let media: ParsedDoc
+  try {
+    await fs.writeFile(temp, buffer)
+    media = await parseMedia(temp, options.asr)
+  } finally {
+    await fs.rm(path.dirname(temp), { recursive: true, force: true }).catch(() => {})
+  }
 
   return {
     ...media,

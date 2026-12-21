@@ -320,6 +320,9 @@ async function runUiSmoke(): Promise<void> {
     },
   })
 
+  // 必须实际启动，单纯检查 ffmpeg 文件存在无法发现打包路径错误。
+  const { checkFfmpeg } = await import('../core/ingest/media.js')
+  await checkFfmpeg()
   const consoleErrors: string[] = []
   window.webContents.on('console-message', (...args: unknown[]) => {
     const level = args.find((arg) => typeof arg === 'number')

@@ -286,13 +286,23 @@ function formatTime(seconds: number): string {
   return `${m}:${String(s).padStart(2, '0')}`
 }
 
+// Electron 可以读取 asar 内的虚拟文件，但 spawn 必须使用磁盘上的可执行文件。
+export function ffmpegExecutable(candidate: string): string {
+  return candidate.replace(/([\\/])app\.asar(?=[\\/]node_modules[\\/]ffmpeg-static[\\/])/, '$1app.asar.unpacked')
+}
+
+export async function checkFfmpeg(): Promise<void> {
+  await runFfmpeg(await resolveFfmpeg(), ['-version'])
+}
+
 async function resolveFfmpeg(): Promise<string> {
   try {
     const loaded = (await import('ffmpeg-static')) as unknown as { default?: string } | string
     const candidate = typeof loaded === 'string' ? loaded : loaded.default
     if (candidate && typeof candidate === 'string') {
-      await fs.access(candidate)
-      return candidate
+      const executable = ffmpegExecutable(candidate)
+      await fs.access(executable, fs.constants.X_OK)
+      return executable
     }
   } catch {
     /* fall through */
