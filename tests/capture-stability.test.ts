@@ -162,14 +162,15 @@ it('uses the desktop transport for YouTube subtitles and title, without sharing 
   expect(outside).not.toHaveBeenCalled()
 })
 
-it.each(['视频信息', '字幕列表', '字幕文件', '音轨信息', '音轨下载'])('preserves a Bilibili 412 at %s without retrying or billing', async stage => {
+it.each(['视频页面', '视频信息', '字幕列表', '字幕文件', '音轨信息', '音轨下载'])('preserves a Bilibili 412 at %s without retrying or billing', async stage => {
   const metadata = {code:0, data:{pages:[{cid:42}]}}
   const audio = {code:0,data:{dash:{audio:[{baseUrl:'https://example.com/a',backupUrl:['https://example.com/b']}]}}}
   const desktop = vi.fn(async (input: unknown) => {
     const url = String(input)
-    const current = url.includes('/view?') ? '视频信息' : url.includes('/v2?') ? '字幕列表' :
+    const current = url.includes('/video/') ? '视频页面' : url.includes('/view?') ? '视频信息' : url.includes('/v2?') ? '字幕列表' :
       url.includes('/playurl?') ? '音轨信息' : '字幕文件'
     if (current === stage) return new Response(null,{status:412})
+    if (current === '视频页面') return new Response('<script>window.__INITIAL_STATE__={"videoData":{"bvid":"BV1Sqmdz3EAH","title":"其他视频","pages":[{"cid":1}]}}</script>')
     if (current === '视频信息') return Response.json(metadata)
     if (current === '音轨信息') return Response.json(audio)
     return Response.json({data:{subtitle:{subtitles:stage==='字幕文件'?[{subtitle_url:'https://example.com/sub'}]:[]}}})
@@ -194,4 +195,30 @@ it('uses the official alternate audio URL on incomplete downloads and keeps the 
   const media = vi.fn(async (url:string) => { throw Error(url.endsWith('/a')?'net::ERR_CONTENT_LENGTH_MISMATCH':'backup reached') })
   await expect(parseVideoUrl('https://www.bilibili.com/video/BV1VxU8zmEXE/', {fetchVideo:desktop,fetchMedia:media,asr:{apiKey:'test'}})).rejects.toThrow('backup reached')
   expect(media.mock.calls.map(([url])=>url)).toEqual(['https://example.com/a','https://example.com/b'])
+})
+
+it('reads the selected part from the public Bilibili page without depending on the view endpoint', async () => {
+  const data = { bvid: 'BV1Sqmdz3EAH', title: '公开课', pages: [{ cid: 123 }, { cid: 44528175770 }] }
+  const calls: string[] = []
+  const desktop = async (input: unknown) => {
+    const url = String(input)
+    calls.push(url)
+    if (url.includes('/view?')) return new Response(null, { status: 412 })
+    if (url.includes('/video/')) return new Response('<script>window.__INITIAL_STATE__=' +
+      JSON.stringify({ videoData: data }) + ';(function(){throw Error()})()</script>')
+    if (url.includes('cid=44528175770')) return Response.json({ data: { subtitle: { subtitles: [{ subtitle_url: '//example.com/sub' }] } } })
+    return Response.json({ body: [{ from: 0, to: 5, content: '第二节' }] })
+  }
+  const doc = await parseVideoUrl('https://www.bilibili.com/video/BV1Sqmdz3EAH/?trackid=private&p=2', { fetchVideo: desktop })
+  expect(doc.title).toBe('公开课')
+  expect(doc.blocks[0]?.text).toBe('第二节')
+  expect(calls).toEqual(['https://www.bilibili.com/video/BV1Sqmdz3EAH/?p=2',
+    'https://api.bilibili.com/x/player/v2?bvid=BV1Sqmdz3EAH&cid=44528175770', 'https://example.com/sub'])
+})
+
+it('stops before subtitle or audio requests when the public video page requires verification', async () => {
+  const desktop = vi.fn(async () => new Response('<title>验证码_哔哩哔哩</title>'))
+  await expect(parseVideoUrl('https://www.bilibili.com/video/BV1Sqmdz3EAH/', { fetchVideo: desktop }))
+    .rejects.toThrow('B 站视频页面请求被拒绝（验证码）')
+  expect(desktop).toHaveBeenCalledTimes(1)
 })

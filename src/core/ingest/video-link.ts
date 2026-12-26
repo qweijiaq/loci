@@ -226,13 +226,38 @@ function checkBiliCode(code: number | undefined, stage: string) {
   if (code === -412 || code === -352) throw new BiliRefusal(stage, `接口码 ${code}`)
 }
 
-async function parseBilibili(url: string, options: VideoLinkOptions): Promise<ParsedDoc> {
-  const request = options.fetchVideo ?? fetch
-  const finalUrl = /(^|\.)b23\.tv$/i.test(new URL(url).hostname) ? await followRedirect(url, request) : url
-  const bvid = /BV[0-9A-Za-z]{10}/.exec(finalUrl)?.[0]
-  if (!bvid) throw new UnsupportedInputError('没有从链接里识别出 B 站视频 ID（BV 号）')
+interface BiliVideo {
+  title?: string
+  desc?: string
+  pubdate?: number
+  owner?: { name?: string }
+  pages?: Array<{ cid?: number; part?: string }>
+}
 
-  const headers = { 'user-agent': UA, referer: 'https://www.bilibili.com' }
+// 只解析公开页面的 JSON，不执行页面脚本，也不向页面转发分享跟踪参数。
+async function readBiliPage(request: typeof fetch, bvid: string, part: number): Promise<BiliVideo | undefined> {
+  const url = 'https://www.bilibili.com/video/' + bvid + '/' + (part === 1 ? '' : '?p=' + part)
+  try {
+    const response = await request(url, { signal: AbortSignal.timeout(12_000) })
+    if (response.status === 412) throw new BiliRefusal('视频页面')
+    if (!response.ok) return
+    const html = await response.text()
+    if (/<title[^>]*>\s*验证码/.test(html)) throw new BiliRefusal('视频页面', '验证码')
+    const raw = /<script\b[^>]*>\s*window\.__INITIAL_STATE__\s*=\s*(\{[\s\S]*?\})\s*(?:;\s*\(function|;?\s*<\/script>)/i.exec(html)?.[1]
+    if (!raw) return
+    const video = JSON.parse(raw)?.videoData
+    if (video?.bvid !== bvid || typeof video.title !== 'string' || !video.title.trim() ||
+        !Array.isArray(video.pages) || !Number.isSafeInteger(video.pages[part - 1]?.cid) ||
+        video.pages[part - 1].cid <= 0) return
+    return video
+  } catch (error) {
+    if (error instanceof BiliRefusal) throw error
+    // 页面结构变动或加载超时，交给原视频信息接口。
+    return
+  }
+}
+
+async function readBiliView(request: typeof fetch, bvid: string, headers: Record<string, string>): Promise<BiliVideo> {
   const viewResponse = await request(
     `https://api.bilibili.com/x/web-interface/view?bvid=${bvid}`,
     { headers, signal: AbortSignal.timeout(15_000) },
@@ -242,21 +267,27 @@ async function parseBilibili(url: string, options: VideoLinkOptions): Promise<Pa
   const view = (await viewResponse.json()) as {
     code: number
     message?: string
-    data?: {
-      title?: string
-      desc?: string
-      pubdate?: number
-      owner?: { name?: string }
-      pages?: Array<{ cid?: number; part?: string }>
-    }
+    data?: BiliVideo
   }
   checkBiliCode(view.code, '视频信息')
   if (view.code !== 0 || !view.data) {
     throw new UnsupportedInputError(`B 站接口返回错误：${view.message ?? view.code}`)
   }
 
-  const data = view.data
+  return view.data
+}
+
+async function parseBilibili(url: string, options: VideoLinkOptions): Promise<ParsedDoc> {
+  const request = options.fetchVideo ?? fetch
+  const finalUrl = /(^|\.)b23\.tv$/i.test(new URL(url).hostname) ? await followRedirect(url, request) : url
+  const bvid = /BV[0-9A-Za-z]{10}/.exec(finalUrl)?.[0]
+  if (!bvid) throw new UnsupportedInputError('没有从链接里识别出 B 站视频 ID（BV 号）')
+
+  const headers = { 'user-agent': UA, referer: 'https://www.bilibili.com' }
   const part = Number(new URL(finalUrl).searchParams.get('p') || '1')
+  if (!Number.isSafeInteger(part) || part < 1) throw new UnsupportedInputError('未找到所选 B 站分 P，请核对链接')
+  const page = options.fetchVideo && await readBiliPage(request, bvid, part)
+  const data = page ?? await readBiliView(request, bvid, headers)
   const cid = data.pages?.[part - 1]?.cid
   if (part !== 1 && !cid) throw new UnsupportedInputError('未找到所选 B 站分 P，请核对链接')
   const meta = {
