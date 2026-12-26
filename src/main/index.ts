@@ -461,7 +461,16 @@ app.whenReady().then(async () => {
   if (!blocked) startServices()
 
   app.on('activate', () => {
-    if (BrowserWindow.getAllWindows().length === 0) setMainWindow(createWindow())
+    if (quitPrepared) return
+    // 后台采集也会创建隐藏窗口，不能用窗口总数判断主窗口是否存在。
+    const main = getMainWindow()
+    if (!main || main.isDestroyed()) {
+      setMainWindow(createWindow())
+      return
+    }
+    if (main.isMinimized()) main.restore()
+    main.show()
+    main.focus()
   })
 })
 
@@ -469,16 +478,16 @@ app.on('window-all-closed', () => {
   if (process.platform !== 'darwin') app.quit()
 })
 
-app.on('will-quit', () => {
-  globalShortcut.unregisterAll()
-})
-
+// before-quit 后窗口仍可以取消关闭。仅在全部窗口同意退出后停止服务，
+// 最后在不可取消的 quit 事件中同步释放连接，避免唤起窗口时拿到已关闭的库。
 let quitPrepared = false
-app.on('before-quit', (event) => {
-  if (quitPrepared) return
-  // 先拦住退出：停队列 → 等在跑的任务收尾 → 关服务器 → 关库
+let drained = false
+app.on('will-quit', (event) => {
+  if (drained) return
   event.preventDefault()
+  if (quitPrepared) return
   quitPrepared = true
+  globalShortcut.unregisterAll()
   markShuttingDown()
   setQueuePaused(true)
   for (const timer of backgroundTimers) {
@@ -493,11 +502,13 @@ app.on('before-quit', (event) => {
     } catch {
       /* ignore */
     }
-    try {
-      db.close()
-    } catch {
-      /* ignore */
-    }
   }
-  void finish().finally(() => app.quit())
+  void finish().catch(error => console.error('[shutdown]', error)).finally(() => {
+    drained = true
+    setImmediate(() => app.quit())
+  })
+})
+
+app.on('quit', () => {
+  if (db.raw.isOpen) db.close()
 })

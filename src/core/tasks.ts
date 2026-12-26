@@ -57,6 +57,7 @@ export function readTasks(db: Db): SavedTask[] {
     })
 }
 export function failureKind(message: string) {
+  if (/HTTP\s*412\b|接口码 -(412|352)\b/i.test(message)) return '平台拒绝请求'
   if (/ENOSPC|disk full|磁盘空间/i.test(message)) return '磁盘空间不足，请清理空间后重试'
   if (/ENOTDIR|缺少 ffmpeg|ffmpeg 处理失败/i.test(message)) return '音视频解码失败，请检查文件或重新安装应用'
   if (/ERR_BLOCKED_BY_CLIENT|媒体下载失败.*403/i.test(message)) return '下载被拦截，请重新复制分享链接或导入本地文件'

@@ -1,6 +1,6 @@
 {
   "name": "loci",
-  "version": "0.6.3",
+  "version": "0.6.4",
   "private": true,
   "type": "module",
   "description": "Loci（忆所）是本地优先的阅读、研究与写作工具",

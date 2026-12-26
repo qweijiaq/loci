@@ -216,16 +216,28 @@ async function parseYouTube(url: string, request: typeof fetch = fetch): Promise
 
 // ---------------------------------------------------------------- Bilibili
 
+class BiliRefusal extends UnsupportedInputError {
+  constructor(stage: string, code = 'HTTP 412') {
+    super(`B 站${stage}请求被拒绝（${code}）。请稍后再试，或导入本地视频、音频或字幕。`)
+  }
+}
+
+function checkBiliCode(code: number | undefined, stage: string) {
+  if (code === -412 || code === -352) throw new BiliRefusal(stage, `接口码 ${code}`)
+}
+
 async function parseBilibili(url: string, options: VideoLinkOptions): Promise<ParsedDoc> {
-  const finalUrl = /b23\.tv/i.test(url) ? await followRedirect(url) : url
+  const request = options.fetchVideo ?? fetch
+  const finalUrl = /(^|\.)b23\.tv$/i.test(new URL(url).hostname) ? await followRedirect(url, request) : url
   const bvid = /BV[0-9A-Za-z]{10}/.exec(finalUrl)?.[0]
   if (!bvid) throw new UnsupportedInputError('没有从链接里识别出 B 站视频 ID（BV 号）')
 
   const headers = { 'user-agent': UA, referer: 'https://www.bilibili.com' }
-  const viewResponse = await fetch(
+  const viewResponse = await request(
     `https://api.bilibili.com/x/web-interface/view?bvid=${bvid}`,
     { headers, signal: AbortSignal.timeout(15_000) },
   )
+  if (viewResponse.status === 412) throw new BiliRefusal('视频信息')
   if (!viewResponse.ok) throw new UnsupportedInputError(`B 站接口失败：HTTP ${viewResponse.status}`)
   const view = (await viewResponse.json()) as {
     code: number
@@ -238,6 +250,7 @@ async function parseBilibili(url: string, options: VideoLinkOptions): Promise<Pa
       pages?: Array<{ cid?: number; part?: string }>
     }
   }
+  checkBiliCode(view.code, '视频信息')
   if (view.code !== 0 || !view.data) {
     throw new UnsupportedInputError(`B 站接口返回错误：${view.message ?? view.code}`)
   }
@@ -255,7 +268,10 @@ async function parseBilibili(url: string, options: VideoLinkOptions): Promise<Pa
 
   // 先试公开字幕（有的话最划算：准、免费、带时间戳）
   if (cid) {
-    const subtitles = await fetchBilibiliSubtitles(bvid, cid, headers).catch(() => null)
+    const subtitles = await fetchBilibiliSubtitles(bvid, cid, headers, request).catch(error => {
+      if (error instanceof BiliRefusal) throw error
+      return null
+    })
     if (subtitles && subtitles.length > 0) {
       return {
         kind: 'video',
@@ -280,9 +296,19 @@ async function parseBilibili(url: string, options: VideoLinkOptions): Promise<Pa
   if (!cid) throw new UnsupportedInputError('B 站接口没有返回分 P 信息')
 
   const download = async () => {
-    const audioUrl = await fetchBilibiliAudio(bvid, cid, headers)
-    if (!audioUrl) throw new UnsupportedInputError('没有拿到可下载的音轨（可能需要登录或该视频受限）')
-    return (options.fetchMedia ?? plainDownload)(audioUrl, 'https://www.bilibili.com/')
+    const urls = await fetchBilibiliAudio(bvid, cid, headers, request)
+    for (const [index, audioUrl] of urls.entries()) {
+      try {
+        return await (options.fetchMedia ?? plainDownload)(audioUrl, 'https://www.bilibili.com/')
+      } catch (error) {
+        const message = error instanceof Error ? error.message : String(error)
+        if (/HTTP\s*412\b/i.test(message)) throw new BiliRefusal('音轨下载')
+        // 只对传输中断使用同一音轨的官方备用地址，平台拒绝、授权错误不换线重试。
+        if (index + 1 >= urls.length || !/ERR_(CONTENT_LENGTH_MISMATCH|CONNECTION_RESET|TIMED_OUT|CONNECTION_CLOSED|INCOMPLETE_CHUNKED_ENCODING)|ECONNRESET|fetch failed|timed? ?out|超时|HTTP 50[234]/i.test(message)) throw error
+        options.asr?.checkpoint?.progress?.('音轨下载中断，正在尝试备用地址…')
+      }
+    }
+    throw new UnsupportedInputError('没有拿到可下载的音轨（可能需要登录或该视频受限）')
   }
   const info = {
     audioOnly: true, bvid, cid, title: data.title ?? bvid, author: data.owner?.name,
@@ -304,23 +330,28 @@ async function fetchBilibiliSubtitles(
   bvid: string,
   cid: number,
   headers: Record<string, string>,
+  request: typeof fetch,
 ): Promise<Cue[] | null> {
-  const response = await fetch(
+  const response = await request(
     `https://api.bilibili.com/x/player/v2?bvid=${bvid}&cid=${cid}`,
     { headers, signal: AbortSignal.timeout(12_000) },
   )
+  if (response.status === 412) throw new BiliRefusal('字幕列表')
   if (!response.ok) return null
   const json = (await response.json()) as {
+    code?: number
     data?: { subtitle?: { subtitles?: Array<{ subtitle_url?: string }> } }
   }
+  checkBiliCode(json.code, '字幕列表')
   const list = json.data?.subtitle?.subtitles ?? []
   for (const item of list) {
     let subtitleUrl = item.subtitle_url
     if (!subtitleUrl) continue
     if (subtitleUrl.startsWith('//')) subtitleUrl = `https:${subtitleUrl}`
-    const body = await fetch(subtitleUrl, { headers, signal: AbortSignal.timeout(12_000) }).catch(
+    const body = await request(subtitleUrl, { headers, signal: AbortSignal.timeout(12_000) }).catch(
       () => null,
     )
+    if (body?.status === 412) throw new BiliRefusal('字幕文件')
     if (!body?.ok) continue
     const jsonBody = (await body.json()) as { body?: Array<{ from?: number; to?: number; content?: string }> }
     const cues = (jsonBody.body ?? [])
@@ -335,26 +366,33 @@ async function fetchBilibiliAudio(
   bvid: string,
   cid: number,
   headers: Record<string, string>,
-): Promise<string | null> {
+  request: typeof fetch,
+): Promise<string[]> {
   const url = `https://api.bilibili.com/x/player/playurl?bvid=${bvid}&cid=${cid}&qn=16&fnval=16&fourk=0`
-  const response = await fetch(url, { headers, signal: AbortSignal.timeout(15_000) })
+  const response = await request(url, { headers, signal: AbortSignal.timeout(15_000) })
+  if (response.status === 412) throw new BiliRefusal('音轨信息')
   if (!response.ok) throw new UnsupportedInputError(`B 站音轨请求失败 HTTP ${response.status}`)
   const json = (await response.json()) as {
-    data?: { dash?: { audio?: Array<{ baseUrl?: string; base_url?: string; bandwidth?: number }> } }
+    code?: number
+    data?: { dash?: { audio?: Array<{ baseUrl?: string; base_url?: string; backupUrl?: string[]; backup_url?: string[]; bandwidth?: number }> } }
   }
+  checkBiliCode(json.code, '音轨信息')
   const audio = (json.data?.dash?.audio ?? []).slice().sort(
     (a, b) => (a.bandwidth ?? 0) - (b.bandwidth ?? 0),
   )
   const first = audio[0]
-  return first?.baseUrl ?? first?.base_url ?? null
+  const backups = first?.backupUrl ?? first?.backup_url
+  const urls = [first?.baseUrl ?? first?.base_url, ...(Array.isArray(backups) ? backups : [])]
+  return [...new Set(urls.filter((url): url is string => typeof url === 'string' && /^https?:\/\//i.test(url)))].slice(0, 3)
 }
 
-async function followRedirect(url: string): Promise<string> {
-  const response = await fetch(url, {
+async function followRedirect(url: string, request: typeof fetch = fetch): Promise<string> {
+  const response = await request(url, {
     redirect: 'follow',
     headers: { 'user-agent': UA },
     signal: AbortSignal.timeout(15_000),
   })
+  if (response.status === 412 && /(^|\.)b23\.tv$/i.test(new URL(url).hostname)) throw new BiliRefusal('短链接')
   if (!response.ok) throw new UnsupportedInputError(`短链接访问失败 HTTP ${response.status}`)
   const target = new URL(response.url || url)
   const expected = new URL(url).hostname.endsWith('b23.tv') ? 'bilibili.com' : 'xiaohongshu.com'

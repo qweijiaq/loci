@@ -161,3 +161,37 @@ it('uses the desktop transport for YouTube subtitles and title, without sharing 
   expect(JSON.stringify(desktop.mock.calls)).not.toContain('private')
   expect(outside).not.toHaveBeenCalled()
 })
+
+it.each(['视频信息', '字幕列表', '字幕文件', '音轨信息', '音轨下载'])('preserves a Bilibili 412 at %s without retrying or billing', async stage => {
+  const metadata = {code:0, data:{pages:[{cid:42}]}}
+  const audio = {code:0,data:{dash:{audio:[{baseUrl:'https://example.com/a',backupUrl:['https://example.com/b']}]}}}
+  const desktop = vi.fn(async (input: unknown) => {
+    const url = String(input)
+    const current = url.includes('/view?') ? '视频信息' : url.includes('/v2?') ? '字幕列表' :
+      url.includes('/playurl?') ? '音轨信息' : '字幕文件'
+    if (current === stage) return new Response(null,{status:412})
+    if (current === '视频信息') return Response.json(metadata)
+    if (current === '音轨信息') return Response.json(audio)
+    return Response.json({data:{subtitle:{subtitles:stage==='字幕文件'?[{subtitle_url:'https://example.com/sub'}]:[]}}})
+  })
+  const media = vi.fn(async () => { throw new Error('媒体下载失败：HTTP 412') })
+  vi.stubGlobal('fetch', desktop)
+  await expect(parseVideoUrl('https://www.bilibili.com/video/BV1VxU8zmEXE/', {
+    fetchVideo:desktop, fetchMedia:media, asr:{apiKey:'test'},
+  })).rejects.toThrow(new RegExp(stage+'.*HTTP 412'))
+  expect(media).toHaveBeenCalledTimes(stage==='音轨下载'?1:0)
+  expect(failureKind('B 站'+stage+' HTTP 412')).toBe('平台拒绝请求')
+})
+
+it('uses the official alternate audio URL on incomplete downloads and keeps the desktop session', async () => {
+  const desktop = vi.fn(async (input: unknown) => {
+    const url=String(input)
+    if(url.includes('/view?'))return Response.json({code:0,data:{pages:[{cid:42}]}})
+    if(url.includes('/v2?'))return Response.json({code:0,data:{}})
+    return Response.json({code:0,data:{dash:{audio:[{base_url:'https://example.com/a',backup_url:['https://example.com/a','https://example.com/b']}]}}})
+  })
+  vi.stubGlobal('fetch',vi.fn(async()=>{throw Error('wrong session')}))
+  const media = vi.fn(async (url:string) => { throw Error(url.endsWith('/a')?'net::ERR_CONTENT_LENGTH_MISMATCH':'backup reached') })
+  await expect(parseVideoUrl('https://www.bilibili.com/video/BV1VxU8zmEXE/', {fetchVideo:desktop,fetchMedia:media,asr:{apiKey:'test'}})).rejects.toThrow('backup reached')
+  expect(media.mock.calls.map(([url])=>url)).toEqual(['https://example.com/a','https://example.com/b'])
+})

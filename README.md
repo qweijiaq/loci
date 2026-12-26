@@ -2,13 +2,13 @@
 
 Loci 是一款本地优先的桌面阅读与研究工具。把文章、论文和笔记放进同一个资料库，围绕问题整理资料，写作时从引用跳回原文，过一段时间再回看自己的判断。
 
-[下载 v0.6.3 · Apple Silicon Mac](https://github.com/qweijiaq/loci/releases/download/v0.6.3/Loci-0.6.3-arm64-mac.zip)　[版本说明与校验值](https://github.com/qweijiaq/loci/releases/tag/v0.6.3)　[从源码运行](#快速开始)　[数据与隐私](#数据与隐私)
+[下载 v0.6.4 · Apple Silicon Mac](https://github.com/qweijiaq/loci/releases/download/v0.6.4/Loci-0.6.4-arm64-mac.zip)　[版本说明与校验值](https://github.com/qweijiaq/loci/releases/tag/v0.6.4)　[从源码运行](#快速开始)　[数据与隐私](#数据与隐私)
 
 ![今天的阅读推荐与关联资料，使用内置示例](docs/images/today.png)
 
 ## 安装与升级
 
-下载 `Loci-0.6.3-arm64-mac.zip`，解压后把 `Loci.app` 拖到「应用程序」。这个包适用于 Apple Silicon Mac，采用本地临时签名，未经 Apple Developer ID 签名或公证。macOS 可能提示无法验证开发者。
+下载 `Loci-0.6.4-arm64-mac.zip`，解压后把 `Loci.app` 拖到「应用程序」。这个包适用于 Apple Silicon Mac，采用本地临时签名，未经 Apple Developer ID 签名或公证。macOS 可能提示无法验证开发者。
 
 **从旧版升级**　先在旧版「设置 → 备份与恢复」备份资料库，退出旧版后再替换应用。首次打开新版时，Loci 会尝试把原用户配置中的写作草稿迁入资料库。请先在原电脑上检查「专题与复习 → 草稿」，确认后再做一份新备份用于换机。备份不含 API Key 等本机设置。
 
@@ -20,6 +20,12 @@ Loci 是一款本地优先的桌面阅读与研究工具。把文章、论文和
 4. 要用自己的资料生成导读、翻译、跨篇回答或写作建议，在「设置 → 模型与服务」添加连接，测试成功后选择模型。
 
 按 `⌘N` 可随时粘贴链接、文字或导入文件。按 `⌘K` 搜索已有内容，输入 `>` 查找操作。
+
+## v0.6.4 更新
+
+- 修复退出中断后重新唤起窗口可能报 `database is not open` 的问题。关闭窗口不会提前关闭资料库，后台有隐藏窗口时也能重新打开主窗口。
+- B 站视频信息、字幕和音轨请求统一使用桌面网络会话。音轨传输中断时，尝试同一音轨的官方备用地址。收到 HTTP 412 时标明出错环节并停止自动重试，不会因此误启动付费转写。平台持续拒绝时可稍后再试或导入本地文件。
+- 修复鼠标移到精读段落时工具栏偶尔不出现的问题。
 
 ## v0.6.3 更新
 

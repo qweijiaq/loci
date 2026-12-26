@@ -1072,6 +1072,10 @@ export function ItemView({
                   key={passage.id}
                   data-passage-id={passage.id}
                   onPointerEnter={event => showPassageTools(event.currentTarget)}
+                  onPointerMove={event => {
+                    // 滚动或切页后，段落可能已在鼠标下，首次移动不一定有 pointerenter。
+                    if (!event.currentTarget.hasAttribute('data-tools')) showPassageTools(event.currentTarget)
+                  }}
                   onFocus={event => showPassageTools(event.currentTarget)}
                   onClick={() => setCurrentPassageId(passage.id)}
                   onKeyDown={(event) => {

@@ -899,7 +899,7 @@ function JobPanel({ state }: { state: IngestJobState | null }) {
               {job.quota.message}
               {job.quota.suggestion ? ` · ${job.quota.suggestion}` : ''}
             </span>
-          ) : job.status === 'failed' ? (
+          ) : job.status === 'failed' && !job.error?.startsWith('平台拒绝请求') ? (
             <span className="job-quota hint">
               {job.error?.startsWith('文件不可用')
                 ? '请检查原文件的位置，再重试。'
