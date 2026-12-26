@@ -121,6 +121,25 @@ describe('transcript-level digest (M1)', () => {
     expect(usesTranscriptPipeline('web')).toBe(false)
   })
 
+  it.each(['unmatched', 'edited', 'removed'])('rolls back incomplete transcript results (%s)', async reason => {
+    seedMedia('late', [{ text:'第一段内容是如何反复练习。',startMs:0 }])
+    const run = async () => {
+      if (reason === 'edited') db.run("UPDATE source SET body_override='手改后的内容' WHERE id='late'")
+      if (reason === 'removed') db.run("UPDATE source SET removed_at=12 WHERE id='late'")
+      return {
+        tldr:'练习要点', facts:[], opinions:[{ text:'观点',quote:'第一段内容是如何反复练习' }],
+        learnings:[{ text:'练习',quote: reason==='unmatched' ? '原文里不存在的这段话' : '第一段内容是如何反复练习' }],
+        limitations:[], worthReading:'summary_only', readingMinutes:2, suggestedQuestions:[],
+      }
+    }
+    const result = await buildTranscriptDigest(db, 'late', {
+      runtime:{ connections:[] }, modelRef:'mock:strong', generateJson:run as never,
+    })
+    expect(result).toBeNull()
+    expect(db.all("SELECT id FROM extraction_run WHERE source_id='late' AND stage='transcript'")).toEqual([])
+    expect(db.all("SELECT id FROM claim WHERE text IN ('观点','练习')")).toEqual([])
+  })
+
   it('builds digest + verbatim-anchored claims from one full-transcript call', async () => {
     seedMedia('d1', [
       { text: '传没行么的核心是并行处理整个序列。', startMs: 0 },

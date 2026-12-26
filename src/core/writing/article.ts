@@ -105,12 +105,18 @@ const AuditSchema = z.object({
 function loadClaims(db: Db, sourceIds: string[], limit: number): ArticleClaim[] {
   if (sourceIds.length === 0) return []
   const placeholders = sourceIds.map(() => '?').join(',')
+  // 草稿可以重新打开。来源已移走时保留手稿，不能悄悄用过期或不完整的材料另写一篇。
+  const active = db.get<{ n: number }>(
+    `SELECT COUNT(*) n FROM source WHERE id IN (${placeholders}) AND removed_at IS NULL`,
+    ...sourceIds,
+  )
+  if (active?.n !== new Set(sourceIds).size) throw new Error('部分资料已移走或不存在，请先恢复资料或重新选择')
   return db.all<ArticleClaim>(
     `SELECT c.id, c.text, c.quote, c.kind, c.salience,
             s.id AS sourceId, s.title AS sourceTitle
      FROM claim c
      JOIN passage p ON p.id = c.passage_id
-     JOIN source s ON s.id = p.source_id
+     JOIN source s ON s.id = p.source_id AND s.removed_at IS NULL
      WHERE p.source_id IN (${placeholders})
        AND c.superseded_by IS NULL
      ORDER BY c.salience DESC, c.created_at ASC
@@ -124,7 +130,7 @@ function loadDigests(db: Db, sourceIds: string[]): SourceDigestRow[] {
   if (sourceIds.length === 0) return []
   const placeholders = sourceIds.map(() => '?').join(',')
   return db.all<SourceDigestRow>(
-    `SELECT id, title, digest FROM source WHERE id IN (${placeholders})`,
+    `SELECT id, title, digest FROM source WHERE id IN (${placeholders}) AND removed_at IS NULL`,
     ...sourceIds,
   )
 }
@@ -282,7 +288,7 @@ ${compact ? '8. 输出尽量短，避免 JSON 过长被截断。' : ''}
       onModelChange: options.onModelChange,
     })
   } catch {
-    return fallbackOutline(claims, digests, topic)
+    return { ...fallbackOutline(claims, digests, topic), fallback: true }
   }
 
   const sections: OutlineSection[] = []
@@ -316,7 +322,7 @@ export async function draftArticle(
   sourceIds: string[],
   outline: ArticleOutline,
   options: WritingOptions,
-): Promise<{ markdown: string; claims: ReturnType<typeof loadEvidence> }> {
+): Promise<{ markdown: string; claims: ReturnType<typeof loadEvidence>; fallback?: boolean }> {
   const claims = loadClaims(db, sourceIds, MAX_DRAFT_CLAIMS)
   if (claims.length === 0) throw new Error('选中的资料还没有可用的知识点')
 
@@ -367,6 +373,7 @@ ${claimList(claims)}
     })
   } catch {
     return {
+      fallback: true,
       markdown: fallbackDraft(outline, claims),
       claims: loadEvidence(db, claims.map((claim) => claim.id)),
     }
@@ -376,6 +383,7 @@ ${claimList(claims)}
   const markdown = raw.replace(/\[claim:([A-Za-z0-9_-]+)\]/g, (whole, id: string) =>
     allowed.has(id) ? whole : '',
   )
+  if (!markdown.trim()) throw new Error('模型没有返回可用正文，原稿已保留')
   return { markdown, claims: loadEvidence(db, claims.map((claim) => claim.id)) }
 }
 
@@ -388,7 +396,7 @@ function fallbackDraft(outline: ArticleOutline, claims: ArticleClaim[]): string 
   const lines = [
     `# ${outline.title}`,
     '',
-    '> 模型没有完成这篇正文，以下先按已确认的大纲列出要点；可以直接编辑，或稍后重新生成。',
+    '> 模型未完成正文。以下按大纲列出要点，可直接编辑或稍后重新生成。',
     '',
   ]
   if (outline.thesis) {
@@ -458,9 +466,7 @@ ${claimList(claims)}
       onModelChange: options.onModelChange,
     })
   } catch {
-    raw = section.points
-      .map((point) => `${point.text}${point.claimIds.map((id) => ` [claim:${id}]`).join('')}`)
-      .join('\n\n')
+    throw new Error('改写未完成，已保留原文。请检查模型连接或缩短内容后重试。')
   }
 
   const allowed = new Set(claims.map((claim) => claim.id))
@@ -471,6 +477,7 @@ ${claimList(claims)}
     )
     .trim()
 
+  if (!markdown) throw new Error('改写结果为空，已保留原文。请重试。')
   return {
     markdown,
     claims: loadEvidence(db, claims.map((claim) => claim.id)),
@@ -526,7 +533,7 @@ ${markdown}
       .filter((item) => valid.has(item.afterSection) && item.text.length > 0)
       .slice(0, 6)
   } catch {
-    return []
+    throw new Error('未能获取过渡句建议，请检查模型连接后重试')
   }
 }
 
@@ -587,7 +594,7 @@ ${markdown}
       })
       .slice(0, 10)
   } catch {
-    return []
+    throw new Error('未能获取小标题建议，请检查模型连接后重试')
   }
 }
 
@@ -641,7 +648,7 @@ ${claimList(claims)}
 
     return { summary: result.summary.trim() || '审稿完成。', issues }
   } catch {
-    return localAudit(markdown, claims)
+    return { ...localAudit(markdown, claims), fallback: true }
   }
 }
 
@@ -681,8 +688,8 @@ function localAudit(markdown: string, claims: ArticleClaim[]): ArticleAudit {
   return {
     summary:
       issues.length === 0
-        ? '本地检查没有发现明显的无依据段落。'
-        : `本地检查发现 ${issues.length} 处可能缺少依据的段落；模型审稿未完成，建议人工复核。`,
+        ? '模型审稿未完成。本地检查没有发现明显缺少依据的段落。'
+        : `本地检查发现 ${issues.length} 处可能缺少依据的段落。模型审稿未完成，建议人工复核。`,
     issues,
   }
 }

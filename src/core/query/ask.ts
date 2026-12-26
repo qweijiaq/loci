@@ -9,7 +9,7 @@ import type {
   NoteSummary,
 } from '../../shared/models.js'
 import { cosine, embedQuery, fromBlob } from '../ai/embeddings.js'
-import { generateJson } from '../ai/llm.js'
+import { checkTextFinish, generateJson } from '../ai/llm.js'
 import {
   findConnection,
   isConnectionUsable,
@@ -155,8 +155,8 @@ function sourceFilter(
 ): { sql: string; params: string[] } {
   const clauses: string[] = []
   const params: string[] = []
-  // 系统发散文章（synthesis）可以被搜到、被读，但不充当其他问题的证据
-  clauses.push('p.source_id NOT IN (SELECT id FROM source WHERE is_synthesis = 1)')
+  // 回收站原文仅保留供恢复，派生文章可阅读但不能作为回答依据。先过滤再限量。
+  clauses.push('p.source_id NOT IN (SELECT id FROM source WHERE removed_at IS NOT NULL OR is_synthesis = 1)')
   if (ids.length > 0) {
     clauses.push(`p.source_id IN (${ids.map(() => '?').join(',')})`)
     params.push(...ids)
@@ -253,7 +253,7 @@ export async function ask(
   if (!useModel) {
     const body = evidence.slice(0, 8).map(extractiveLine).join('\n')
     return {
-      answer: `当前为演示 / 无模型模式，直接列出检索到的原文证据：\n\n${body}`,
+      answer: `本次未调用模型，以下是从资料中检索到的要点。\n\n${body}`,
       mode: 'extractive',
       sufficient: evidenceRelevance(ranked),
       missing: evidenceRelevance(ranked) ? '' : '检索到的内容和问题相关度不高，建议换个说法或补充资料。',
@@ -318,7 +318,7 @@ export async function ask(
       console.error('[ask] retry answer attempt failed', retryError instanceof Error ? retryError.message : retryError)
       const body = evidence.slice(0, 8).map(extractiveLine).join('\n')
       return {
-        answer: `模型调用失败，以下是检索到的原文证据：\n\n${body}`,
+        answer: `模型调用失败，以下是从资料中检索到的要点。\n\n${body}`,
         mode: 'extractive',
         sufficient: evidenceRelevance(ranked),
         missing: evidenceRelevance(ranked) ? '' : '检索到的内容和问题相关度不高，建议换个说法或补充资料。',
@@ -332,7 +332,7 @@ export async function ask(
   if (!result.answer.trim()) {
     const body = evidence.slice(0, 8).map(extractiveLine).join('\n')
     return {
-      answer: `模型没有返回可用答案，以下是检索到的原文证据：\n\n${body}`,
+      answer: `模型没有返回可用答案，以下是从资料中检索到的要点。\n\n${body}`,
       mode: 'extractive',
       sufficient: evidenceRelevance(ranked),
       missing: evidenceRelevance(ranked) ? '' : '检索到的内容和问题相关度不高，建议换个说法或补充资料。',
@@ -344,13 +344,13 @@ export async function ask(
 
   const allowed = new Set(usedEvidence.map((item) => item.claimId))
   const answer = sanitizeCitations(result.answer, allowed)
-  const notesOnly = notes.length > 0 && !CLAIM_CITATION.test(answer)
+  const cited = CLAIM_CITATION.test(answer)
 
   return {
     answer,
     mode: 'model',
-    sufficient: notesOnly ? false : result.sufficient,
-    missing: notesOnly ? NOTE_MISSING : result.missing,
+    sufficient: cited && result.sufficient,
+    missing: cited ? result.missing : notes.length ? NOTE_MISSING : '回答没有有效引用，建议核对原文。',
     claims: evidence,
     elapsedMs: Date.now() - started,
     scopeSources,
@@ -459,10 +459,10 @@ export function retrieve(
         `SELECT c.id
          FROM claim c
          JOIN passage p ON p.id = c.passage_id
-         WHERE c.superseded_by IS NULL AND p.source_id = ?
+         WHERE c.superseded_by IS NULL AND p.source_id = ?${filter.sql}
          ORDER BY c.salience DESC, c.created_at ASC
          LIMIT 3`,
-        sourceId,
+        sourceId, ...filter.params,
       )
       for (const row of rows) scores.set(row.id, (scores.get(row.id) ?? 0) + 10)
     }
@@ -495,11 +495,10 @@ export function retrieve(
       `SELECT c.id
        FROM claim c
        JOIN passage p ON p.id = c.passage_id
-       JOIN source s ON s.id = p.source_id AND s.removed_at IS NULL AND s.is_synthesis = 0
-       WHERE c.superseded_by IS NULL AND s.fetched_at >= ?
+       WHERE c.superseded_by IS NULL${filter.sql}
        ORDER BY c.salience DESC, c.created_at ASC
        LIMIT 20`,
-      Date.now() - scope.sinceDays * 24 * 60 * 60 * 1000,
+      ...filter.params,
     )
     for (const row of rows) scores.set(row.id, (scores.get(row.id) ?? 0) + 10)
   }
@@ -537,6 +536,7 @@ export type StreamEvent =
   | { type: 'delta'; text: string }
   | {
       type: 'done'
+      origin: import('../../shared/evidence.js').AnswerOrigin
       answer: string
       sufficient: boolean
       missing: string
@@ -572,6 +572,7 @@ export async function streamAnswer(
       const answer = noteOnlyAnswer(notes, started)
       onEvent({
         type: 'done',
+        origin: 'notes',
         answer: answer.answer,
         sufficient: false,
         missing: NOTE_MISSING,
@@ -581,8 +582,9 @@ export async function streamAnswer(
     }
     onEvent({
       type: 'done',
+      origin: 'empty',
       answer: scope?.sinceDays
-        ? `最近 ${scope.sinceDays} 天没有新增内容。`
+        ? `最近 ${scope.sinceDays} 天新增的资料里，没有找到与问题相关的内容。`
         : '已存资料里还没有找到和这个问题相关的内容。',
       sufficient: false,
       missing: scope?.sinceDays
@@ -607,9 +609,10 @@ export async function streamAnswer(
       parts.length <= 2 ? parts.join('') : `${parts.slice(0, 2).join('')}\n\n${parts.slice(2).join('')}`
     onEvent({
       type: 'done',
-      answer: `${body}\n\n> 以上内容直接摘自原文，还没有经过模型组织。`,
+      origin: 'evidence',
+      answer: body,
       sufficient,
-      missing: sufficient ? '' : '只有一个来源支持，建议补充更多资料。',
+      missing: sufficient ? '' : '现有资料与问题的关联较弱，建议换个说法或补充资料。',
       elapsedMs: Date.now() - started,
     })
     return
@@ -622,7 +625,8 @@ export async function streamAnswer(
   const candidates = [ctx.strongModel, ...textFallbackRefs(ctx.runtime, ctx.strongModel)]
 
   let text = ''
-  let usedRef = candidates[0] ?? ctx.strongModel
+  let usedRef: string | undefined
+  let interrupted = false
   let lastError: unknown
 
   for (const [index, ref] of candidates.entries()) {
@@ -645,6 +649,7 @@ export async function streamAnswer(
       }
       recordUsage(ctx.db,ref,'ask',await Promise.resolve(result.totalUsage).catch(()=>undefined))
       if (text.trim()) {
+        checkTextFinish(await result.finishReason)
         usedRef = ref
         lastError = undefined
         break
@@ -664,6 +669,7 @@ export async function streamAnswer(
       if (fallback.text.trim()) {
         text = fallback.text
         onEvent({ type: 'delta', text })
+        checkTextFinish(fallback.finishReason)
         usedRef = ref
         lastError = undefined
         break
@@ -673,6 +679,7 @@ export async function streamAnswer(
       lastError = error
       // 已经吐了一部分就别重试，避免答案重复；但要告诉用户答案不完整
       if (text.trim()) {
+        interrupted = true
         onEvent({ type: 'notice', message: '生成在中途被打断，答案可能不完整' })
         usedRef = ref
         lastError = undefined
@@ -689,22 +696,22 @@ export async function streamAnswer(
 
   if (!text.trim() && lastError) {
     const body = evidence.slice(0, 8).map(extractiveLine).join('\n\n')
-    text = `模型调用失败，以下是检索到的原文证据：\n\n${body}`
+    text = `模型调用失败，以下是从资料中检索到的要点。\n\n${body}`
     onEvent({ type: 'delta', text })
   }
 
   const answer = sanitizeCitations(text, allowed)
-  const notesOnly = notes.length > 0 && !CLAIM_CITATION.test(answer)
+  const cited = CLAIM_CITATION.test(answer)
 
   onEvent({
     type: 'done',
+    origin: interrupted ? 'interrupted' : !usedRef ? 'fallback' : 'model',
     answer,
-    sufficient: notesOnly ? false : sufficient,
-    missing: notesOnly
-      ? NOTE_MISSING
-      : sufficient
-        ? ''
-        : '只有一个来源支持，建议补充更多资料。',
+    sufficient: Boolean(usedRef) && !interrupted && cited && sufficient,
+    missing: interrupted ? '生成中途停止，建议重试。'
+      : !usedRef ? '仅列出已检索到的要点，可检查模型连接后重试。'
+      : !cited ? notes.length ? NOTE_MISSING : '回答没有有效引用，建议核对原文。'
+      : sufficient ? '' : '现有资料与问题的关联较弱，建议换个说法或补充资料。',
     elapsedMs: Date.now() - started,
     model: usedRef,
   })
@@ -754,7 +761,7 @@ export function loadEvidence(db: Db, claimIds: string[]): ClaimEvidence[] {
             (SELECT COUNT(*) FROM corroboration cb WHERE cb.claim_id = c.id) AS corroboration_count
      FROM claim c
      JOIN passage p ON p.id = c.passage_id
-     JOIN source s ON s.id = p.source_id
+     JOIN source s ON s.id = p.source_id AND s.removed_at IS NULL
      WHERE c.id IN (${placeholders}) AND c.superseded_by IS NULL`,
     ...claimIds,
   )

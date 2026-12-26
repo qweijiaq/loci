@@ -56,14 +56,18 @@ function useLinks(ids: string[]) {
 // Keep edits when opening a source and returning to the same window.
 function useEdits<T>(key: string, base: T) {
   const [record, setRecord] = useState<T>(
-    () => JSON.parse(sessionStorage.getItem(key) ?? 'null') ?? base,
+    () => {
+      try { return JSON.parse(sessionStorage.getItem(key) ?? 'null') ?? base }
+      catch { return base }
+    },
   )
   const [message, tell] = useState(() => (sessionStorage.getItem(key) ? '有未保存的修改' : ''))
   function change(value: Partial<T>) {
     const next = { ...record, ...value }
     setRecord(next)
     tell('有未保存的修改')
-    sessionStorage.setItem(key, JSON.stringify(next))
+    try { sessionStorage.setItem(key, JSON.stringify(next)) }
+    catch { tell('无法暂存修改，请先保存再离开') }
   }
   function saved() {
     sessionStorage.removeItem(key)
@@ -117,7 +121,7 @@ function ProjectEditor({
   const eligible = options.filter((r) => !p.ids.includes(r.id)).slice(0, query ? 10 : 3)
   const ids = sources.map((s) => s.id)
   return (
-    <section className="desk-editor">
+    <section className="desk-editor" aria-busy={busy} inert={busy}>
       <div className="desk-row">
         <h2>{base.id ? '编辑专题' : '新建专题'}</h2>
         <span role="status" className="hint">{message}</span>
@@ -386,7 +390,7 @@ function ReflectionEditor({
     }
   }
   return (
-    <section className="desk-editor">
+    <section className="desk-editor" aria-busy={busy} inert={busy}>
       <div className="desk-row">
         <h2>{r.title}</h2>
         <button className="btn" onClick={() => onItem(r.sourceId)}>
@@ -797,6 +801,7 @@ function UsageEditor({ data, reload }: { data: Desk; reload: () => Promise<void>
 
 export function LibraryCheck({ disabled }: { disabled: boolean }) {
   const [result, set] = useState<Work['health'][1]>()
+  const [diagnostics, setDiagnostics] = useState<string[]>([])
   const [report, setReport] = useState<RepairReport | null>(null)
   const [busy, wait] = useState(false)
   const [error, fail] = useState('')
@@ -813,8 +818,10 @@ export function LibraryCheck({ disabled }: { disabled: boolean }) {
     fail('')
     set(undefined)
     try {
+      setDiagnostics([])
       const health = await window.kg.work('health', null)
       set(health)
+      setDiagnostics(await window.kg.work('diagnostics', null))
       setReport(await window.kg.work('repairStatus', null))
     } catch (e) {
       fail(readError(e))
@@ -830,7 +837,7 @@ export function LibraryCheck({ disabled }: { disabled: boolean }) {
         <button className="btn btn-small" disabled={busy || disabled} onClick={() => void check()}>
           {busy ? '正在检查与保护资料…' : '检查资料库'}
         </button>
-        <span className="hint">启动时自动检查。发现异常先备份，只修复能确认无损的部分。</span>
+        <span className="hint">启动时自动检查，修复前先备份。手动检查还会核对解码器、模型配置和失败任务。</span>
       </div>
       {error && <span className="hint hint-warn" role="alert">{error}</span>}
       {!busy && report && (
@@ -860,6 +867,7 @@ export function LibraryCheck({ disabled }: { disabled: boolean }) {
         <span className="hint" role="status">
           数据库{result.integrity}　缺失原件 {result.missing}　失效关联 {result.broken}　草稿{' '}
           {result.drafts}　未完成任务 {result.tasks}
+          {diagnostics.map(item => <span key={item} style={{display: 'block'}}>{item}</span>)}
         </span>
       )}
     </div>

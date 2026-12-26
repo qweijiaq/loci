@@ -61,6 +61,8 @@ export function judgmentHistory(db: Db, sourceId: string): Judgment[] {
 export function saveJudgment(db: Db, sourceId: string, text: string): Judgment | null {
   const trimmed = text.trim()
   return db.tx(() => {
+    if (!db.get('SELECT 1 FROM source WHERE id=? AND removed_at IS NULL', sourceId))
+      throw new Error('资料已移走或不存在，想法未保存')
     const live = currentJudgment(db, sourceId)
     if (!trimmed) {
       if (live) db.run('UPDATE judgment SET cleared_at = ? WHERE id = ?', Date.now(), live.id)

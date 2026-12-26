@@ -13,6 +13,7 @@
     "src/shared/**/*.ts",
     "src/types/**/*.d.ts",
     "src/cli.ts",
+    "scripts/interaction-smoke.ts",
     "tests/**/*.ts"
   ]
 }

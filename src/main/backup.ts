@@ -347,16 +347,29 @@ export async function restoreBackup(
   zipPath: string,
   expectedDigest?: string,
   onRollback?: (db: Db) => void,
-): Promise<{ db: Db; manifest: BackupManifest }> {
+  drafts: Record<string, string> = {},
+): Promise<{ db: Db; manifest: BackupManifest; draftArchive?: string }> {
   if (active.has(current)) throw new Error('正在检查资料库，请稍后再恢复')
   const { zip, manifest, bytes, digest } = await inspectBackup(zipPath)
   if (expectedDigest && digest !== expectedDigest) throw new Error('备份已变更，请重新预览')
+  const entries = Object.entries(drafts)
   const stage = await fs.mkdtemp(path.join(home, '.restore-'))
   const stageDb = path.join(stage, 'kg.db')
   const raw = path.join(home, 'raw')
   const file = path.join(home, 'kg.db')
   const suffix = '.bak-' + randomUUID()
+  const draftArchive = entries.length ? file + suffix + '.drafts.json' : undefined
   try {
+    // Local edits belong to the outgoing library. Keep them alongside its backup, never in the restored DB.
+    if (draftArchive) {
+      const snapshots = entries.map(([key, value]) => {
+        if (!/^kg\.(?:edit\.(?:note|source)\.|writeDraft:)/.test(key) || typeof value !== 'string')
+          throw new Error('待保留的编辑内容无效，未替换资料库')
+        try { return { key, content: JSON.parse(value) } }
+        catch { return { key, content: value } }
+      })
+      await fs.writeFile(path.join(stage, 'drafts.json'), JSON.stringify(snapshots, null, 2), { mode: 0o600, flag: 'wx', flush: true })
+    }
     await fs.writeFile(stageDb, bytes)
     await fs.mkdir(path.join(stage, 'raw'))
     for (const [name, entry] of Object.entries(zip.files)) {
@@ -394,11 +407,12 @@ export async function restoreBackup(
     try {
       for (const name of [file, file + '-wal', file + '-shm', raw])
         if (fsSync.existsSync(name)) move(name, name + suffix)
+      if (draftArchive) move(path.join(stage, 'drafts.json'), draftArchive)
       move(stageDb, file)
       move(path.join(stage, 'raw'), raw)
       const db = openDb(file, { deferIndexes: true })
       if (report.status === 'repaired') reports.set(db, report)
-      return { db, manifest }
+      return { db, manifest, draftArchive }
     } catch (error) {
       for (const revert of undo) revert()
       if (onRollback) onRollback(openDb(file, { deferIndexes: true }))

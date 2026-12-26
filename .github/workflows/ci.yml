@@ -19,3 +19,7 @@ jobs:
       - run: npm test
       - run: npm run ui-smoke
         timeout-minutes: 5
+      - run: node scripts/check-interactions.mjs
+        timeout-minutes: 6
+      - run: npm run recovery-smoke
+        timeout-minutes: 4

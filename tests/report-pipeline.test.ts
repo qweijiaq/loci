@@ -199,81 +199,145 @@ describe('generateReport', () => {
   })
 })
 
-describe('扩写轮 expand@v1', () => {
-  const thinWrite = {
-    ...WRITE_REPLY,
-    sections: [{ title: '一致性哈希的迁移原理', paragraphs: ['键和节点映射到哈希环。', '扩容只影响相邻区间。'] }],
-  }
-  const fatParagraph = (tag: string) =>
-    `${tag}：作者展开论证时说，一致性哈希环上每个节点负责一段区间，新节点插入只接管邻区，` +
-    `理论上受影响的键只占总量的一小部分，远小于取模分片接近全部的重新映射；配合虚拟节点可以让负载更均匀，` +
-    `每个物理节点在环上放置几十到几百个点，把区间切得足够细。但虚拟节点过多会增加元数据体积与查找开销，` +
-    `需要在均匀度和成本之间权衡。他还提醒，缓存雪崩的根因往往不是算法选择而是变更流程，` +
-    `灰度发布、连接预热与回源限流这些工程细节比选型本身更影响稳定性，需要结合访问模式逐条判断。`
+describe('精读 v2', () => {
+  const options = { runtime: { connections: [] }, modelRef: 'm:strong' }
+  const start = '先问共同的假设是什么，再观察客户是否在收到报价之前就已经停止回复，最后核对原始资料。'
+  const draft = { title: '验证', dek: '先检验假设。', sections: [
+    { title: '一', paragraphs: ['假设是价格太贵。'] },
+    { title: '二', paragraphs: ['假设是价格太贵。\n\n报价前就不回复了。'] },
+  ], closing: ['报价前就不回复了。'] }
 
-  it('单薄章节被扩写采用，报告变厚', async () => {
-    const db = seed('x1', ['一致性哈希把节点和键都映射到同一个哈希环上，扩容时只迁移相邻区间的数据，配合虚拟节点可以进一步平衡各节点的负载，避免热点集中。'])
-    const calls: string[] = []
-    const fake = async (req: LlmRequest<unknown>) => {
-      calls.push(String(req.promptVersion))
-      const v = String(req.promptVersion)
-      if (v.startsWith('key@')) return { entities: ['一致性哈希'], viewpoints: ['灰度比选型重要'] }
-      if (v.startsWith('write@')) return thinWrite
-      if (v.startsWith('expand@')) return { paragraphs: [fatParagraph('一'), fatParagraph('二'), fatParagraph('三')] }
-      if (v.startsWith('viewcheck@')) return { missing: [] }
-      if (v.startsWith('condense@')) return { text: '概述。' }
-      throw new Error(`unexpected ${v}`)
-    }
-    const doc = await generateReport(db, 'x1', {
-      runtime: {} as never,
-      modelRef: 'mock:m',
-      generateJson: fake as never,
-    })
-    expect(calls.some((v) => v.startsWith('expand@'))).toBe(true)
-    expect(doc!.sections[0]!.paragraphs.length).toBe(3)
-    expect(doc!.sections[0]!.paragraphs.join('').length).toBeGreaterThan(550)
+  it('证据只分配一次，未分配的材料保留，短节无需扩写', async () => {
+    const db = seed('a', [start, '最后保留选择理由。'])
+    const steps: string[] = []
+    let prompt = ''
+    const result = await generateReport(db, 'a', { ...options, generateJson: async req => {
+      steps.push(req.promptVersion)
+      if (req.promptVersion === 'key@v2') return { sections: [
+        { title: '一', refs: [1] }, { title: '二', refs: [1, 99] },
+      ] }
+      if (req.promptVersion === 'write@v2') { prompt = req.prompt; return draft }
+      return { missing: [] }
+    } })
+    expect(steps).toEqual(['key@v2', 'write@v2', 'viewcheck@v2'])
+    expect(prompt.split(start)).toHaveLength(2)
+    expect(prompt).toContain('最后保留选择理由')
+    expect(result?.sections[1]?.paragraphs).toEqual(['报价前就不回复了。'])
+    expect(result?.closing).toEqual([])
     db.close()
   })
 
-  it('没有变厚 1.2 倍就不采用', async () => {
-    const db = seed('x2', ['一致性哈希把节点和键都映射到同一个哈希环上，扩容时只有新节点相邻区间的数据需要迁移，其余节点的归属保持不变，因此对在线服务的冲击很小。'])
-    const fake = async (req: LlmRequest<unknown>) => {
-      const v = String(req.promptVersion)
-      if (v.startsWith('key@')) return { entities: [], viewpoints: [] }
-      if (v.startsWith('write@')) return thinWrite
-      if (v.startsWith('expand@')) return { paragraphs: ['还是原来那么薄。', '没有新增内容。'] }
-      if (v.startsWith('viewcheck@')) return { missing: [] }
-      if (v.startsWith('condense@')) return { text: '概述。' }
-      throw new Error(`unexpected ${v}`)
-    }
-    const doc = await generateReport(db, 'x2', {
-      runtime: {} as never,
-      modelRef: 'mock:m',
-      generateJson: fake as never,
-    })
-    expect(doc!.sections[0]!.paragraphs.join('')).toBe(thinWrite.sections[0]!.paragraphs.join(''))
+  it.each([true, false])('语义去重复核，修订丢失原观点时回退 (%s)', async losesPoint => {
+    const db = seed('b', [start])
+    let checks = 0
+    const report = await generateReport(db, 'b', { ...options, generateJson: async req => {
+      if (req.promptVersion === 'key@v2') return { viewpoints: ['报价之前'] }
+      if (req.promptVersion === 'write@v2') return draft
+      if (req.promptVersion === 'repair@v2') return { ...draft, title: '修订', sections: losesPoint ? draft.sections.slice(0, 1) : draft.sections }
+      if (++checks === 1) return { missing: [], duplicates: ['复述'], errors: [{ source: '共同的假设', issue: '假设未经验证' }] }
+      return { missing: losesPoint ? [1] : [] }
+    } })
+    expect(checks).toBe(2)
+    expect(report?.title).toBe(losesPoint ? '验证' : '修订')
+    expect(report?.coverage.missingViewpoints).toEqual([])
     db.close()
   })
 
-  it('skipExpand 时不调用扩写', async () => {
-    const db = seed('x3', ['一致性哈希把节点和键都映射到同一个哈希环上，扩容时只有相邻区间的数据需要迁移，虚拟节点数量决定了负载均匀程度和元数据开销之间的平衡。'])
-    const calls: string[] = []
-    const fake = async (req: LlmRequest<unknown>) => {
-      calls.push(String(req.promptVersion))
-      const v = String(req.promptVersion)
-      if (v.startsWith('key@')) return { entities: [], viewpoints: [] }
-      if (v.startsWith('write@')) return thinWrite
-      if (v.startsWith('viewcheck@')) return { missing: [] }
-      if (v.startsWith('condense@')) return { text: '概述。' }
-      throw new Error(`unexpected ${v}`)
-    }
-    await generateReport(db, 'x3', {
-      runtime: {} as never,
-      modelRef: 'mock:m',
-      skipExpand: true,
-      generateJson: fake as never,
-    })
-    expect(calls.some((v) => v.startsWith('expand@'))).toBe(false)
+  it('手改内容取代转写，生成期间的新编辑也不会被覆盖', async () => {
+    const db = seed('c', ['旧的口述资料'])
+    db.run("UPDATE source SET body_override=?, transcript_clean='旧的整理稿'", start)
+    const prompts: string[] = []
+    const report = await generateReport(db, 'c', { ...options, generateJson: async req => {
+      prompts.push(req.prompt)
+      if (req.promptVersion === 'write@v2') db.run("UPDATE source SET report='新的手改稿'")
+      return fakeReplies()(req)
+    } })
+    expect(prompts.join('')).not.toContain('旧的')
+    expect(prompts[0]).toContain(start)
+    expect(report).toBeNull()
+    expect(db.get('SELECT report FROM source')).toMatchObject({ report: '新的手改稿' })
+    db.close()
+  })
+
+  it('超长材料末尾的反例也进入撰写和核对', async () => {
+    const db = seed('d', ['材料。'.repeat(60000) + '末尾反例'])
+    const prompts: string[] = []
+    await generateReport(db, 'd', { ...options, generateJson: async req => {
+      if (req.promptVersion === 'condense@v2') {
+        return { text: '摘要。'.repeat(320) + (req.prompt.includes('末尾反例') ? '末尾反例' : '') }
+      }
+      prompts.push(req.prompt)
+      return fakeReplies()(req)
+    } })
+    expect(prompts).toHaveLength(3)
+    expect(prompts.every(p => p.includes('末尾反例'))).toBe(true)
+    db.close()
+  })
+
+  it('编号材料按原文划分，模型合并主题时仍保留末尾补充', async () => {
+    const db = seed('e', ['背景。', '第一，检查假设。', start, '第二，记录反馈。', '记下为什么选择这次修改。'])
+    let prompt = ''
+    const result = await generateReport(db, 'e', { ...options, generateJson: async req => {
+      if (req.promptVersion === 'key@v2') return { sections: [{ title: '合并方案', refs: [1, 2] }] }
+      if (req.promptVersion === 'write@v2') { prompt = req.prompt; return draft }
+      return { missing: [] }
+    } })
+    expect(result?.sections).toHaveLength(2)
+    expect(prompt).not.toContain('合并方案')
+    expect(prompt).toContain('第一，检查假设')
+    expect(prompt).toContain('第二，记录反馈')
+    expect(prompt).toContain('记下为什么选择这次修改')
+    db.close()
+  })
+
+  it('复核接口异常不覆盖首稿，仍提示尚未覆盖的观点', async () => {
+    const db = seed('f', [start])
+    let checks = 0
+    const report = await generateReport(db, 'f', { ...options, generateJson: async req => {
+      if (req.promptVersion === 'key@v2') return { viewpoints: ['验证原始资料'] }
+      if (req.promptVersion === 'write@v2') return draft
+      if (req.promptVersion === 'repair@v2') return { ...draft, title: '未核验' }
+      if (++checks > 1) throw Error('timeout')
+      return { missing: [1] }
+    } })
+    expect(report?.title).toBe('验证')
+    expect(report?.coverage.missingViewpoints).toEqual(['验证原始资料'])
+    db.close()
+  })
+
+  it('口述长句照搬触发修订，完整引语除外', async () => {
+    const db = seed('g', ['原始转写片段'])
+    const copied = '各位先看一下这个结果然后我还想让大家先看一下这个例子'.repeat(3)
+    const quote = '请再核对一次实际发生的时间与先前预测的时间'.repeat(4)
+    db.run('UPDATE source SET transcript_clean=?', copied + '。' + quote)
+    let repairs = 0
+    const report = await generateReport(db, 'g', { ...options, generateJson: async req => {
+      if (req.promptVersion === 'key@v2') return { viewpoints: ['核对时间'] }
+      if (req.promptVersion === 'write@v2') return { ...draft, sections: [{ title: '例子', paragraphs: [copied] }] }
+      if (req.promptVersion === 'repair@v2') {
+        repairs++
+        return { ...draft, sections: [{ title: '核验', paragraphs: ['“' + quote + '”'] }] }
+      }
+      return { missing: [] }
+    } })
+    expect(repairs).toBe(1)
+    expect(report?.sections[0]?.title).toBe('核验')
+    db.close()
+  })
+
+  it('其他章节提及验证不能抵消本节丢失的限定', async () => {
+    const db = seed('h', ['第一，设定目标。', '将速度提高一倍，具体能否实现还需要去验证。', '第二，验证前提。', start])
+    const report = await generateReport(db, 'h', { ...options, generateJson: async req => {
+      const sections = [
+        { title: '目标', paragraphs: [req.promptVersion === 'repair@v2' ? '提速一倍还需实测。' : '一定能提速一倍。'] },
+        { title: '前提', paragraphs: [req.promptVersion === 'repair@v2' ? '不应采纳的改写。' : '验证前提。'] },
+      ]
+      if (req.promptVersion === 'key@v2') return { viewpoints: ['提速'] }
+      if (req.promptVersion === 'viewcheck@v2') return { missing: [] }
+      return { ...draft, sections }
+    } })
+    expect(report?.sections[0]?.paragraphs[0]).toContain('需实测')
+    expect(report?.sections[1]?.paragraphs).toEqual(['验证前提。'])
     db.close()
   })
 })

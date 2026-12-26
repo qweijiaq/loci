@@ -1,4 +1,5 @@
-import { useEffect, useRef, useState } from 'react'
+import { useLayoutEffect, useState } from 'react'
+import { useModalFocus } from './useModalFocus.js'
 import { createPortal } from 'react-dom'
 import type { InboxItem, ItemDetail } from '../../shared/models.js'
 import { KIND_LABELS, relativeTime, readError } from '../lib.js'
@@ -10,14 +11,12 @@ export function Preview({ item, close, open }: {
   open: (id: string, passage?: string) => void
 }) {
   const showUri = !/^(paste|starter):/.test(item.uri)
-  const panel = useRef<HTMLDivElement>(null)
+  const panel = useModalFocus(true)
   const [detail, setDetail] = useState<ItemDetail>()
   const [error, setError] = useState('')
-  useEffect(() => {
-    const previous = document.activeElement
+  useLayoutEffect(() => {
     const app = document.querySelector<HTMLElement>('.app')!
     app.inert = true
-    panel.current?.querySelector('button')?.focus()
     let live = true
     void window.kg.itemDetail(item.id, true).then(value => {
       if (live) setDetail(value)
@@ -25,7 +24,6 @@ export function Preview({ item, close, open }: {
     return () => {
       live = false
       app.inert = false
-      if (previous instanceof HTMLElement) previous.focus({ preventScroll: true })
     }
   }, [item.id])
   return createPortal(

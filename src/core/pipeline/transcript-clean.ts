@@ -71,7 +71,9 @@ export async function cleanTranscript(
   sourceId: string,
   options: TranscriptCleanOptions,
 ): Promise<string | null> {
-  const meta = db.get<{ meta: string | null }>('SELECT meta FROM source WHERE id = ?', sourceId)
+  const meta = db.get<{ meta: string | null; transcript_clean: string | null; body_override: string | null }>(
+    'SELECT meta, transcript_clean, body_override FROM source WHERE id=? AND removed_at IS NULL', sourceId)
+  if (!meta) return null
   let sourceTag = ''
   try {
     sourceTag = String((JSON.parse(meta?.meta ?? '{}') as { source?: unknown }).source ?? '')
@@ -128,9 +130,10 @@ ${chunk}`,
   // 对 supported 修正再确定性地压一遍，保证导读/报告读到的名字与原文一致。
   const finalText = applyCorrections(transcriptClean, transcriptCorrections(db, sourceId)).text
   if (finalText.length < MIN_CHARS) return null
-  db.run('UPDATE source SET transcript_clean = ?, transcript_clean_at = ? WHERE id = ?',
-    finalText, Date.now(), sourceId)
-  return finalText
+  const result = db.run(`UPDATE source SET transcript_clean=?, transcript_clean_at=?
+    WHERE id=? AND removed_at IS NULL AND transcript_clean IS ? AND body_override IS ?`,
+    finalText, Date.now(), sourceId, meta.transcript_clean, meta.body_override)
+  return result.changes ? finalText : null
 }
 
 /** 读取整理稿，供导读/报告优先使用；无整理稿时回退原文拼接。 */

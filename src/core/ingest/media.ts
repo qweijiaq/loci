@@ -1,3 +1,4 @@
+import type { CaptureCheckpoint } from './checkpoint.js'
 import { spawn } from 'node:child_process'
 import fs from 'node:fs/promises'
 import os from 'node:os'
@@ -66,6 +67,7 @@ export function splitTranscriptWithTime(
 }
 
 export interface AsrConfig {
+  checkpoint?: CaptureCheckpoint
   apiKey: string
   baseUrl?: string
   model?: string
@@ -93,7 +95,7 @@ export async function parseMedia(
 
   if (!asr?.apiKey) {
     throw new UnsupportedInputError(
-      '音视频需要语音转写。请在「设置 → API 连接」里添加一个阿里云百炼连接（或设置 ALIBABA_API_KEY）。',
+      '音视频需要语音转写。请在「设置 → 模型与服务」里添加一个阿里云百炼连接（或设置 ALIBABA_API_KEY）。',
     )
   }
 
@@ -112,7 +114,6 @@ export async function parseMedia(
 
     const audioBlocks: Block[] = []
     const secondsTotal = durationMs / 1000
-    let failedChunks = 0
     for (let start = 0; start < secondsTotal; start += CHUNK_SECONDS) {
       const end = Math.min(start + CHUNK_SECONDS, secondsTotal)
       const slice = buffer.subarray(
@@ -120,17 +121,18 @@ export async function parseMedia(
         wav.dataOffset + end * SAMPLE_RATE * 2,
       )
       const chunk = buildWav(slice, SAMPLE_RATE)
-      // 单块转写失败不该毁掉整篇：记录失败，继续其余分块
-      let text = ''
+      const step = Math.floor(start / CHUNK_SECONDS) + 1
+      const total = Math.ceil(secondsTotal / CHUNK_SECONDS)
+      asr.checkpoint?.progress?.(`正在转写第 ${step} / ${total} 段…`)
+      let text: string
       try {
-        text = await transcribe(chunk, asr)
+        const run = () => transcribe(chunk, asr)
+        text = asr.checkpoint
+          ? await asr.checkpoint.transcribe(asr.model ?? 'qwen3-asr-flash', chunk, run)
+          : await run()
       } catch (error) {
-        failedChunks++
-        if (failedChunks === 1) {
-          // 保留首个原因，供全部失败时报准确错误
-          throw error
-        }
-        continue
+        const reason = error instanceof Error ? error.message : String(error)
+        throw new UnsupportedInputError(`转写第 ${step} / ${total} 段失败，${reason}`)
       }
       if (!text.trim()) continue
       for (const cue of splitTranscriptWithTime(

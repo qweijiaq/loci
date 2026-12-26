@@ -1,3 +1,4 @@
+import { jobStatus, jobResult, useJobs } from '../activity.js'
 import { Feedback } from './Feedback.js'
 import { Preview } from './Preview.js'
 import { Skeleton } from '../workspace.js'
@@ -14,6 +15,7 @@ import {
   STATUS_LABELS,
   fullDateTime,
   middleEllipsis,
+  sourceLabel,
   readError,
   relativeTime,
 } from '../lib.js'
@@ -74,7 +76,10 @@ export function InboxView({
   const [expanded, setExpanded] = useState(session.expanded || !!capture || totalSources === 0)
   const [pages, setPages] = useState(session.pages)
   const [loading, setLoading] = useState(true)
-  const [totalHits,setTotalHits]=useState(0)
+  const [totalHits, setTotalHits] = useState<number | null>(null)
+  const [loadError, setLoadError] = useState('')
+  const removeTrigger = useRef<HTMLButtonElement>(null)
+  const cancelRemoval = useRef<HTMLButtonElement>(null)
   const [more, setMore] = useState(false)
   const composer = useRef<HTMLDivElement>(null)
   function compose() {
@@ -90,7 +95,8 @@ export function InboxView({
   }, [filters, status, query, selected, draft, expanded, pages, layout])
   const [confirmDeleteSelected, setConfirmDeleteSelected] = useState(false)
   const [deletingSelected, setDeletingSelected] = useState(false)
-  const [jobState, setJobState] = useState<IngestJobState | null>(null)
+  const jobState = useJobs()
+  const [recentJob, setRecentJob] = useState('')
   const [ingesting, setIngesting] = useState(false)
   const [error, setError] = useState('')
   const [notice, setNotice] = useState('')
@@ -109,6 +115,7 @@ export function InboxView({
     const trimmed = query.trim()
     const append = requestKey === previous.current.key && pages === previous.current.pages + 1
     setLoading(true)
+    setLoadError('')
     setConfirmDeleteSelected(false)
     const timer = setTimeout(async () => {
       try {
@@ -123,16 +130,15 @@ export function InboxView({
           })
           if (cancelled) return
           found.push(...page.items)
-          if(page.items.length || !i) setTotalHits(page.total)
+          setTotalHits(page.total)
           setMore(page.total > (i+1)*pageSize)
           if(page.total <= (i+1)*pageSize) break
         }
         if (cancelled) return
         previous.current = { key: requestKey, pages }
         setItems(old => append ? [...new Map([...old, ...found].map(i => [i.id, i])).values()] : found)
-        setError('')
       } catch (err) {
-        if (!cancelled) setError(readError(err))
+        if (!cancelled) setLoadError(readError(err))
       } finally {
         if (!cancelled) setLoading(false)
       }
@@ -141,23 +147,24 @@ export function InboxView({
   }, [requestKey, query, status, filters, pages])
 
   useEffect(() => {
-    const off = window.kg.onJobs((state) => {
-      setJobState(state)
-      const latest = state.finished[0]?.id ?? ''
-      if (latest && latest !== lastFinishedId.current) {
-        lastFinishedId.current = latest
-        setLoadTick((value) => value + 1)
+    const latest = jobState?.finished[0]
+    if (latest) {
+      const stamp = latest.id + ':' + latest.finishedAt
+      if (stamp !== lastFinishedId.current) {
+        lastFinishedId.current = stamp
+        setLoadTick(value => value + 1)
       }
-    })
-    void window.kg
-      .jobState()
-      .then((state) => {
-        lastFinishedId.current = state.finished[0]?.id ?? ''
-        setJobState(state)
-      })
-      .catch(() => {})
-    return off
-  }, [])
+    }
+    if (!recentJob) return
+    const job = jobStatus(recentJob, jobState)
+    if (job === 'cancelled') {
+      setNotice('已取消排队')
+      setRecentJob('')
+    } else if (job?.status === 'done' || job?.status === 'failed') {
+      setNotice(job.status === 'done' ? jobResult(job) : '')
+      setRecentJob('')
+    } else if (job?.status === 'running') setNotice('')
+  }, [jobState, recentJob])
 
   useEffect(() => {
     if (loading) return
@@ -168,13 +175,15 @@ export function InboxView({
     })
   }, [items, loading])
 
-  async function runIngest(input: IngestInput, message: string): Promise<boolean> {
+  async function runIngest(input: IngestInput): Promise<boolean> {
+    if (ingesting) return false
     setError('')
     setNotice('')
     setIngesting(true)
     try {
-      await window.kg.ingest(input)
-      setNotice(message)
+      const { jobId } = await window.kg.ingest(input)
+      setRecentJob(jobId)
+      setNotice('已加入采集队列')
       setExpanded(false)
       return true
     } catch (err) {
@@ -191,9 +200,8 @@ export function InboxView({
     const url = /^https?:\/\/\S+$/i.test(value)
     const ok = await runIngest(
       url ? { kind: 'url', url: value } : { kind: 'text', text: value },
-      url ? '已收好，正在抓正文' : '已收好，正在整理',
     )
-    if (ok) setDraft('')
+    if (ok) setDraft(current => current === draft ? '' : current)
   }
 
   function askDraft() {
@@ -203,14 +211,17 @@ export function InboxView({
     onAsk(value)
   }
 
-  async function pickFiles() {
-    const paths = await window.kg.pickFiles()
-    if (paths.length > 0) await runIngest({ kind: 'paths', paths }, '已收好，正在整理')
-  }
-
-  async function pickFolder() {
-    const folder = await window.kg.pickFolder()
-    if (folder) await runIngest({ kind: 'folder', path: folder }, '已收好，正在整理')
+  async function pick(folder = false) {
+    setError('')
+    try {
+      if (folder) {
+        const path = await window.kg.pickFolder()
+        if (path) await runIngest({ kind: 'folder', path })
+      } else {
+        const paths = await window.kg.pickFiles()
+        if (paths.length) await runIngest({ kind: 'paths', paths })
+      }
+    } catch (err) { setError(readError(err)) }
   }
 
   async function pasteClipboard() {
@@ -247,21 +258,38 @@ export function InboxView({
       setError('无法读取文件路径，请改用「选择文件」')
       return
     }
-    void runIngest({ kind: 'paths', paths }, '已收好，正在整理')
+    if (paths.length !== files.length) {
+      setError('部分文件的路径无法读取，请重新选择文件后导入')
+      return
+    }
+    void runIngest({ kind: 'paths', paths })
   }
 
   async function retry(id: string) {
     setError('')
     setNotice('')
     try {
-      await window.kg.retrySource(id)
+      const { jobId } = await window.kg.retrySource(id)
+      setRecentJob(jobId)
       setNotice('已重新加入处理队列')
     } catch (err) {
       setError(readError(err))
     }
   }
 
+  useEffect(() => {
+    if (confirmDeleteSelected) cancelRemoval.current?.focus({ preventScroll: true })
+  }, [confirmDeleteSelected])
+
+  function cancelDeleteSelected() {
+    if (deletingSelected) return
+    setConfirmDeleteSelected(false)
+    requestAnimationFrame(() => removeTrigger.current?.focus({ preventScroll: true }))
+  }
+
   function toggleSelected(id: string) {
+    if (deletingSelected) return
+    setConfirmDeleteSelected(false)
     setSelected((current) => {
       const next = new Set(current)
       if (next.has(id)) next.delete(id)
@@ -271,27 +299,24 @@ export function InboxView({
   }
 
   async function deleteSelected() {
+    if (!confirmDeleteSelected || !selectedCount || deletingSelected || loading || loadError) return
     setDeletingSelected(true)
     setError('')
-    try {
-      const removed: string[] = []
+    const failed = new Set<string>()
+    const removed: string[] = []
+    for (const { id } of visibleItems.filter(item => selected.has(item.id))) {
       try {
-        for (const {id} of visibleItems.filter(i => selected.has(i.id))) {
-          if (!(await window.kg.deleteResource(id)).ok) throw new Error('无法移走该资料')
-          removed.push(id)
-        }
-      } finally {
-        if (removed.length) onRemoved(removed)
-        setLoadTick(v => v + 1)
-      }
-      setSelected(new Set())
-      setConfirmDeleteSelected(false)
-      onChanged?.()
-    } catch (err) {
-      setError(readError(err))
-    } finally {
-      setDeletingSelected(false)
+        if ((await window.kg.deleteResource(id)).ok) removed.push(id)
+        else failed.add(id)
+      } catch { failed.add(id) }
     }
+    if (removed.length) onRemoved(removed)
+    if (failed.size) setError(`已移走 ${removed.length} 条，${failed.size} 条未移走，请检查资料状态后重试`)
+    setSelected(failed)
+    setConfirmDeleteSelected(false)
+    setDeletingSelected(false)
+    setLoadTick(value => value + 1)
+    onChanged?.()
   }
 
   async function compareSelected() {
@@ -327,11 +352,9 @@ export function InboxView({
           <button className="btn btn-small btn-primary" aria-expanded={expanded}
             onClick={() => expanded ? setExpanded(false) : compose()}>{expanded ? '收起输入' : '添加资料'}</button>
           <span className="hint">
-            {query.trim() || filtered
-              ? `${totalHits} 条命中`
-              : status === 'all'
-                ? `共 ${totalSources ?? visibleItems.length} 条`
-                : `已显示 ${visibleItems.length} 条`}
+            {loadError ? '列表未更新' : loading ? '查询中…' : query.trim() || filtered
+              ? `${totalHits ?? visibleItems.length} 条命中`
+              : `共 ${totalHits ?? totalSources ?? visibleItems.length} 条`}
           </span>
         </div>
       </div>
@@ -361,6 +384,7 @@ export function InboxView({
 
         <TextArea
           className="inbox-input"
+          disabled={ingesting}
           value={draft}
           onChange={setDraft}
           placeholder="粘贴链接，或在这里写下正文…"
@@ -382,7 +406,7 @@ export function InboxView({
             disabled={!draft.trim() || ingesting}
             onClick={() => void saveDraft()}
           >
-            {ingesting ? '存入中…' : isUrl ? '抓取并存下' : '存下'}
+            {ingesting ? '提交中…' : isUrl ? '抓取并存下' : '存下'}
           </button>
           {!isUrl && (
             <button className="btn btn-small btn-ghost" disabled={!draft.trim()} onClick={askDraft}>
@@ -390,13 +414,13 @@ export function InboxView({
             </button>
           )}
           <span className="inbox-divider" />
-          <button className="btn btn-small btn-ghost" onClick={() => void pickFiles()}>
+          <button className="btn btn-small btn-ghost" disabled={ingesting} onClick={() => void pick()}>
             <Icon name="file" />选择文件
           </button>
-          <button className="btn btn-small btn-ghost" onClick={() => void pickFolder()}>
+          <button className="btn btn-small btn-ghost" disabled={ingesting} onClick={() => void pick(true)}>
             <Icon name="folder" />选择文件夹
           </button>
-          <button className="btn btn-small btn-ghost" onClick={() => void pasteClipboard()}>
+          <button className="btn btn-small btn-ghost" disabled={ingesting} onClick={() => void pasteClipboard()}>
             <Icon name="paste" />从剪贴板
           </button>
           <span className="hint inbox-shortcut">
@@ -406,7 +430,10 @@ export function InboxView({
 
       </div>
       <Feedback message={notice} />
-      {error && <div className="error">{error}</div>}
+      {error && <div className="error" role="alert">{error}</div>}
+      {loadError && <div className="error" role="alert">{loadError}
+        <button className="btn btn-small" onClick={() => setLoadTick(value => value + 1)}>重新加载</button>
+      </div>}
       {jobState?.progress && <Progress event={jobState.progress} />}
 
       <JobPanel state={jobState} />
@@ -498,6 +525,7 @@ export function InboxView({
                   className={checked ? 'inbox-check on' : 'inbox-check'}
                   aria-label={checked ? '取消选择' : '选择'}
                   aria-checked={checked}
+                  disabled={deletingSelected}
                   role="checkbox"
                   onClick={(event) => {
                     event.stopPropagation()
@@ -511,7 +539,7 @@ export function InboxView({
                   <div className="inbox-row-top">
                     <span className="inbox-kind">{KIND_LABELS[item.kind] ?? item.kind}</span>
                     <span className="inbox-row-title">
-                      <span data-tip={item.titleZh ? item.title ?? undefined : !item.title ? item.uri : undefined}>
+                      <span data-tip={item.titleZh ? item.title ?? undefined : !item.title ? sourceLabel(item.uri) : undefined}>
                         <Highlight text={displayTitle(item)} query={query} />
                       </span>
                     </span>
@@ -569,63 +597,43 @@ export function InboxView({
       )}
 
       {selectedCount >= 1 && (
-        <div className="compare-bar">
-          <span className="compare-count">已选 {selectedCount} 条</span>
-          {!confirmDeleteSelected && <button className="btn btn-small btn-ghost" disabled={selectedCount === items.length}
-            onClick={() => setSelected(new Set(items.map(i => i.id)))}>全选当前列表</button>}
-          <button
-            className="btn btn-small"
-            disabled={selectedCount < 2}
-            data-tip={selectedCount < 2 ? '至少选 2 篇才能写成文章' : undefined}
-            onClick={() => {
-              const ids = visibleItems.filter((item) => selected.has(item.id)).map((item) => item.id)
-              if (ids.length >= 2) onAskWrite(ids)
-            }}
-          >
-            写成文章
-          </button>
-          <button
-            className="btn btn-small btn-primary"
-            disabled={selectedCount < 2}
-            data-tip={selectedCount < 2 ? '至少选 2 篇才能对比' : undefined}
-            onClick={() => void compareSelected()}
-          >
-            对比
-          </button>
-          {confirmDeleteSelected ? (
-            <span className="inline-confirm">
-              <span>把选中的 {selectedCount} 条从脉络里移走？原文会保留 30 天。</span>
-              <button
-                className="btn btn-small btn-danger"
-                disabled={deletingSelected}
-                onClick={() => void deleteSelected()}
-              >
-                {deletingSelected ? '移走中…' : '先移走'}
-              </button>
-              <button
-                className="btn btn-small"
-                onClick={() => setConfirmDeleteSelected(false)}
-              >
-                取消
-              </button>
-            </span>
+        <div className="compare-bar" role="group" aria-label={confirmDeleteSelected ? '确认移走' : '批量操作'}
+          data-confirming={confirmDeleteSelected || deletingSelected}
+          onKeyDown={event => {
+            if (event.key === 'Escape' && confirmDeleteSelected) {
+              event.stopPropagation()
+              cancelDeleteSelected()
+            }
+          }}>
+          {confirmDeleteSelected || deletingSelected ? (
+            <>
+              <span className="compare-count" role="status">移走选中的 {selectedCount} 条资料？30 天内可恢复。</span>
+              <button className="btn btn-small btn-danger" disabled={deletingSelected || loading || !!loadError}
+                onClick={() => void deleteSelected()}>{deletingSelected ? '移走中…' : '先移走'}</button>
+              <button ref={cancelRemoval} className="btn btn-small" disabled={deletingSelected}
+                onClick={cancelDeleteSelected}>取消</button>
+            </>
           ) : (
-            <button
-              className="btn btn-small btn-ghost"
-              onClick={() => setConfirmDeleteSelected(true)}
-            >
-              移走
-            </button>
+            <>
+              <span className="compare-count" role="status">已选 {selectedCount} 条</span>
+              <button className="btn btn-small btn-ghost" disabled={selectedCount === items.length || loading || !!loadError}
+                onClick={() => setSelected(new Set(items.map(i => i.id)))}>全选当前列表</button>
+              <button className="btn btn-small"
+                disabled={selectedCount < 2 || loading || !!loadError}
+                data-tip={selectedCount < 2 ? '至少选 2 篇才能写成文章' : undefined}
+                onClick={() => {
+                  const ids = visibleItems.filter(item => selected.has(item.id)).map(item => item.id)
+                  if (ids.length >= 2) onAskWrite(ids)
+                }}>写成文章</button>
+              <button className="btn btn-small btn-primary"
+                disabled={selectedCount < 2 || loading || !!loadError}
+                data-tip={selectedCount < 2 ? '至少选 2 篇才能对比' : undefined}
+                onClick={() => void compareSelected()}>对比</button>
+              <button ref={removeTrigger} className="btn btn-small btn-ghost" disabled={loading || !!loadError}
+                onClick={() => setConfirmDeleteSelected(true)}>移走</button>
+              <button className="btn btn-small btn-ghost" onClick={() => setSelected(new Set())}>取消</button>
+            </>
           )}
-          <button
-            className="btn btn-small btn-ghost"
-            onClick={() => {
-              setSelected(new Set())
-              setConfirmDeleteSelected(false)
-            }}
-          >
-            取消
-          </button>
         </div>
       )}
 
@@ -650,13 +658,14 @@ function TrashSection({ refreshKey, onRestore }: { refreshKey: number; onRestore
   const [error, setError] = useState('')
 
   useEffect(() => {
-    void window.kg
-      .deletedList()
-      .then(setItems)
-      .catch(() => {})
+    let current = true
+    void window.kg.deletedList()
+      .then(list => { if (current) setItems(list) })
+      .catch(err => { if (current) setError(readError(err)) })
+    return () => { current = false }
   }, [refreshKey])
 
-  if (items.length === 0) return null
+  if (!items.length && !error) return null
 
   async function refresh() {
     setItems(await window.kg.deletedList())
@@ -666,7 +675,8 @@ function TrashSection({ refreshKey, onRestore }: { refreshKey: number; onRestore
     setBusy(true)
     setError('')
     try {
-      await window.kg.restoreDeleted(id)
+      const { ok } = await window.kg.restoreDeleted(id)
+      if (!ok) setError('该资料已不在最近移走中，请检查资料库')
       await refresh()
       onRestore()
     } catch (err) {
@@ -680,7 +690,8 @@ function TrashSection({ refreshKey, onRestore }: { refreshKey: number; onRestore
     setBusy(true)
     setError('')
     try {
-      await window.kg.purgeDeleted(id)
+      const { ok } = await window.kg.purgeDeleted(id)
+      if (!ok) setError('该资料已恢复或不存在，未执行删除')
       await refresh()
       setConfirmPurgeId(null)
     } catch (err) {
@@ -692,13 +703,15 @@ function TrashSection({ refreshKey, onRestore }: { refreshKey: number; onRestore
 
   return (
     <div className="panel trash-panel">
-      <button className="trash-head" onClick={() => setOpen((v) => !v)}>
+      {error && <div className="error" role="alert">{error}
+        <button className="btn btn-small" onClick={() => { setError(''); void refresh().catch(err => setError(readError(err))) }}>刷新</button>
+      </div>}
+      {!!items.length && <button className="trash-head" aria-expanded={open} onClick={() => setOpen((v) => !v)}>
         <span>最近移走</span>
         <span className="hint">原文保留 30 天，随时可以拿回来</span>
-      </button>
+      </button>}
       {open && (
         <div className="trash-list">
-          {error && <div className="error">{error}</div>}
           {items.map((item) => (
             <div className="trash-row" key={item.id}>
               <span className="trash-title">{item.title ?? '未命名'}</span>
@@ -743,32 +756,50 @@ function TrashSection({ refreshKey, onRestore }: { refreshKey: number; onRestore
 function JobPanel({ state }: { state: IngestJobState | null }) {
   const [issue,setIssue]=useState('')
   const [showAll,setShowAll]=useState(false)
+  const [limit, setLimit] = useState(6)
+  const [finishedLimit, setFinishedLimit] = useState(20)
   const [confirmCancel,setConfirmCancel]=useState(false)
-  function control(action:import('../../shared/desk.js').TaskAction,id?:string){
-    setIssue('')
-    void window.kg.work('tasks',{action,id}).catch(e=>setIssue(readError(e)))
-  }
-  const [collapsed, setCollapsed] = useState(false)
-  const lastRunningId = useRef<string | undefined>(undefined)
-
+  const pendingIds = confirmCancel ? state?.pending.map(job => job.id).join() : undefined
+  const confirmed = useRef<string | undefined>(undefined)
   useEffect(() => {
-    // 有新任务开始跑时自动展开，避免用户收起后错过进度
-    const runningId = state?.running?.id
-    if (runningId && runningId !== lastRunningId.current) setCollapsed(false)
-    lastRunningId.current = runningId
-  }, [state?.running?.id])
+    if (confirmCancel && pendingIds !== confirmed.current) setConfirmCancel(false)
+  }, [confirmCancel, pendingIds])
+  useEffect(() => { if (!state?.pending.length) setLimit(6) }, [state?.pending.length])
+  const [busy, setBusy] = useState(false)
+  async function control(action: import('../../shared/desk.js').TaskAction, id?: string) {
+    if (busy) return
+    setBusy(true)
+    setIssue('')
+    try {
+      const { skipped } = await window.kg.work('tasks', { action, id })
+      if (skipped) setIssue(`有 ${skipped} 条任务记录无法重试，请重新导入`)
+    } catch (err) { setIssue(readError(err)) }
+    finally { setBusy(false) }
+  }
+  const [collapsed, setCollapsed] = useState<boolean>()
+  const hasWork = Boolean(state?.running || state?.pending.length)
+
+  // A queue of files is one batch. Expanding on every new file would move the list under the pointer.
+  useEffect(() => {
+    if (hasWork) setCollapsed(false)
+  }, [hasWork])
 
   if (!state) return null
   const hasJobs = state.running || state.pending.length > 0 || state.finished.length > 0
-  if (!hasJobs && !state.paused) return null
-  const idle = !state.running && state.pending.length === 0
+  if (!hasJobs && !state.paused && !issue) return null
 
-  if (collapsed) {
+  const failures = state.finished.filter(job => job.status === 'failed').length
+  const idle = !hasWork && !state.paused
+  if (collapsed ?? (idle && !failures && !issue)) {
     return (
-      <div className="panel job-panel">
+      <div className="panel job-panel" tabIndex={-1}
+        onFocus={event => { if (event.target === event.currentTarget) setCollapsed(false) }}>
         <div className="job-head">
           <h3>后台任务</h3>
-          <button className="btn btn-small btn-ghost" onClick={() => setCollapsed(false)}>
+          <span className="hint">{state.running ? '处理中' : state.paused ? '队列已暂停' : failures ? '处理结束' : '已完成'}
+            {state.pending.length ? `，${state.pending.length} 项排队` : ''}
+            {failures ? `，${failures} 项失败` : ''}</span>
+          <button disabled={busy} className="btn btn-small btn-ghost" onClick={() => setCollapsed(false)}>
             展开
           </button>
         </div>
@@ -777,7 +808,7 @@ function JobPanel({ state }: { state: IngestJobState | null }) {
   }
 
   return (
-    <div className="panel job-panel">
+    <div className="panel job-panel" tabIndex={-1}>
       <div className="job-head">
         <h3>后台任务</h3>
         <span className="hint">
@@ -785,19 +816,23 @@ function JobPanel({ state }: { state: IngestJobState | null }) {
           {state.pending.length > 0 ? ` · ${state.pending.length} 个排队` : ''}
         </span>
         <div className="desk-flex job-actions">
-          <button className="btn btn-small" onClick={() => control(state.paused ? 'resume' : 'pause')}>
+          <button disabled={busy} className="btn btn-small" onClick={() => control(state.paused ? 'resume' : 'pause')}>
             {state.paused ? '继续队列' : '暂停队列'}
           </button>
           {state.finished.some((j) => j.persistent && j.status === 'failed') && (
-            <button className="btn btn-small" onClick={() => control('retryAll')}>
+            <button disabled={busy} className="btn btn-small" onClick={() => control('retryAll')}>
               重试全部失败项
             </button>
           )}
-          {state.pending.some((j) => j.persistent) && (
+          {state.pending.length > 0 && (
             <button
+              disabled={busy}
               className="btn btn-small btn-ghost"
               onClick={() => {
-                if (confirmCancel) control('cancelPending')
+                if (confirmCancel) {
+                  if (pendingIds !== confirmed.current) setIssue('队列已变化，请重新确认')
+                  else void control('cancelPending')
+                } else confirmed.current = state.pending.map(job => job.id).join()
                 setConfirmCancel(!confirmCancel)
               }}
             >
@@ -805,20 +840,18 @@ function JobPanel({ state }: { state: IngestJobState | null }) {
             </button>
           )}
           {confirmCancel && (
-            <button className="btn btn-small" onClick={() => setConfirmCancel(false)}>
+            <button disabled={busy} className="btn btn-small" onClick={() => setConfirmCancel(false)}>
               保留
             </button>
           )}
           {state.finished.length > 5 && (
-            <button className="btn btn-small btn-ghost" onClick={() => setShowAll(!showAll)}>
+            <button disabled={busy} className="btn btn-small btn-ghost" onClick={() => setShowAll(!showAll)}>
               {showAll ? '仅最近五项' : '全部记录'}
             </button>
           )}
-          {idle && (
-            <button className="btn btn-small btn-ghost" onClick={() => setCollapsed(true)}>
-              收起
-            </button>
-          )}
+          <button disabled={busy} className="btn btn-small btn-ghost" onClick={() => setCollapsed(true)}>
+            收起
+          </button>
         </div>
       </div>
       {issue && <span role="alert">{issue}</span>}
@@ -830,32 +863,33 @@ function JobPanel({ state }: { state: IngestJobState | null }) {
         </div>
       )}
 
-      {state.pending.map((job) => (
+      {state.pending.slice(0,limit).map((job) => (
         <div className="job-row" key={job.id}>
           <span className="job-dot pending" />
           <span className="job-label">{job.label}</span>
           <span className="job-meta">{job.attempts ? '等待重试' : '排队中'}</span>
-          {job.persistent && (
-            <button className="btn btn-small btn-ghost" onClick={() => control('cancel', job.id)}>
-              取消
-            </button>
-          )}
+          <button disabled={busy} className="btn btn-small btn-ghost" onClick={() => control('cancel', job.id)}>
+            取消
+          </button>
         </div>
       ))}
 
-      {state.finished.slice(0, showAll ? undefined : 5).map((job) => (
+      {state.pending.length > limit && <button className="btn btn-ghost btn-small"
+        onClick={() => setLimit(value => value+20)}>查看更多排队任务（剩余 {state.pending.length-limit} 项）</button>}
+      {limit > 6 && <button className="btn btn-ghost btn-small" onClick={() => setLimit(6)}>仅显示前六项</button>}
+      {state.finished.slice(0, showAll ? finishedLimit : 5).map((job) => (
         <div className="job-row" key={job.id}>
           <span className={job.status === 'failed' ? 'job-dot failed' : 'job-dot done'} />
           <span className="job-label">{job.label}</span>
           <span className={job.status === 'failed' ? 'job-meta error-text' : 'job-meta'}>
-            {job.status === 'failed' ? (job.error ?? '失败') : '完成'}
+            {jobResult(job)}
           </span>
           {job.persistent && job.status === 'failed' && (
             <>
-              <button className="btn btn-small" onClick={() => control('retry', job.id)}>
+              <button disabled={busy} className="btn btn-small" onClick={() => control('retry', job.id)}>
                 重试
               </button>
-              <button className="btn btn-small btn-ghost" onClick={() => control('cancel', job.id)}>
+              <button disabled={busy} className="btn btn-small btn-ghost" onClick={() => control('cancel', job.id)}>
                 忽略
               </button>
             </>
@@ -874,6 +908,8 @@ function JobPanel({ state }: { state: IngestJobState | null }) {
           ) : null}
         </div>
       ))}
+      {showAll && state.finished.length > finishedLimit && <button className="btn btn-ghost btn-small"
+        onClick={() => setFinishedLimit(value => value+20)}>查看更多任务记录</button>}
     </div>
   )
 }
@@ -885,7 +921,7 @@ function displayTitle(item: InboxItem): string {
   const title = item.title?.trim()
   if (title) return title
   if (item.kind === 'text') return '未命名的文字'
-  return middleEllipsis(item.uri, 56)
+  return middleEllipsis(sourceLabel(item.uri), 56)
 }
 
 function firstSentence(text: string): string {

@@ -1,5 +1,6 @@
 import { Icon } from './Icon.js'
-import { useEffect, useState } from 'react'
+import { useEffect, useRef, useState } from 'react'
+import { useModalFocus } from './useModalFocus.js'
 
 import type {
   AskScope,
@@ -14,7 +15,7 @@ import { TextArea, TextField } from './controls.js'
 import { MarkdownAnswer } from './Markdown.js'
 import { ArticleMarkdown } from './ArticleMarkdown.js'
 import { EvidenceDrawer } from './ui.js'
-import { readError, Highlight, KIND_LABELS } from '../lib.js'
+import { readError, Highlight, KIND_LABELS, sourceLabel } from '../lib.js'
 
 export function GlobalSearch({
   commands,
@@ -31,6 +32,9 @@ export function GlobalSearch({
   onOpenNote?: (id: string) => void
   onAsk: (question: string, scope?: AskScope) => void
 }) {
+  const modal = useModalFocus(open, '.palette-input')
+  const previewVersion = useRef(0)
+  const [threadLoading, setThreadLoading] = useState(false)
   const [query, setQuery] = useState('')
   const trimmed = query.trim()
   const [sources, setSources] = useState<InboxItem[]>([])
@@ -64,19 +68,15 @@ export function GlobalSearch({
     setDrawer(null)
     setFollowUp('')
     setError('')
-    const previous = document.activeElement
-    const timer = setTimeout(() => {
-      const input = document.querySelector<HTMLInputElement>('.palette-input')
-      input?.focus()
-    }, 30)
-    return () => {
-      clearTimeout(timer)
-      if (previous instanceof HTMLElement) previous.focus()
-    }
+    setThreadLoading(false)
+    return () => { ++previewVersion.current }
   }, [open])
 
   useEffect(() => {
     if (!open) return
+    ++previewVersion.current
+    setThreadLoading(false)
+    setError('')
     if (!trimmed || trimmed.startsWith('>')) {
       setSources([])
       setNotes([])
@@ -113,21 +113,36 @@ export function GlobalSearch({
   }, [open, query])
 
   async function openThread(id: string) {
+    const version = ++previewVersion.current
+    setThreadLoading(true)
+    setError('')
     try {
       const result = await window.kg.thread(id)
-      if (result) {
-        setThreadPreview(result)
-        setFollowUp('')
-      }
+      if (previewVersion.current !== version) return
+      if (!result) throw new Error('这条研究记录已不存在，请刷新搜索结果')
+      setThreadPreview(result)
+      setFollowUp('')
     } catch (err) {
-      setError(readError(err))
+      if (previewVersion.current === version) setError(readError(err))
+    } finally {
+      if (previewVersion.current === version) setThreadLoading(false)
     }
   }
 
+  function showNote(value: NoteSummary | null) {
+    ++previewVersion.current
+    setThreadLoading(false)
+    setError('')
+    setNote(value)
+  }
+
+  const now = Date.now()
+  const today = new Date(now).setHours(0, 0, 0, 0)
   const inWindow = (timestamp: number) => {
     if (timeFilter === 'all') return true
-    const age = Date.now() - timestamp
-    if (timeFilter === 'today') return age <= 24 * 60 * 60 * 1000
+    if (timestamp > now) return false
+    if (timeFilter === 'today') return timestamp >= today
+    const age = now - timestamp
     if (timeFilter === 'week') return age <= 7 * 24 * 60 * 60 * 1000
     return age > 7 * 24 * 60 * 60 * 1000
   }
@@ -168,15 +183,16 @@ export function GlobalSearch({
   useEffect(() => {
     if (!open) return
     const handler = (event: KeyboardEvent) => {
-      if (event.isComposing) return
+      if (event.isComposing || event.keyCode === 229 || event.defaultPrevented) return
       if (event.key === 'Escape') {
         if (drawer) setDrawer(null)
+        else if (threadLoading) { ++previewVersion.current; setThreadLoading(false) }
         else if (threadPreview) setThreadPreview(null)
         else if (note) setNote(null)
         else onClose()
         return
       }
-      if (note || threadPreview || !(event.target as HTMLElement)?.matches('.palette-input')) return
+      if (note || threadPreview || threadLoading || !(event.target as HTMLElement)?.matches('.palette-input')) return
       if (actions.length && event.key === 'Enter') {
         event.preventDefault()
         execute(activeIndex)
@@ -203,7 +219,7 @@ export function GlobalSearch({
         }
         else if (item.type === 'note') {
           const selected = notes.find((entry) => entry.id === item.id)
-          if (selected) setNote(selected)
+          if (selected) showNote(selected)
         } else {
           void openThread(item.id)
         }
@@ -211,7 +227,7 @@ export function GlobalSearch({
     }
     window.addEventListener('keydown', handler)
     return () => window.removeEventListener('keydown', handler)
-  }, [open, note, threadPreview, drawer, onClose, onOpenSource, activeIndex, flat, notes, actions])
+  }, [open, note, threadPreview, threadLoading, drawer, onClose, onOpenSource, activeIndex, flat, notes, actions])
 
   function submitFollowUp() {
     const question = followUp.trim()
@@ -228,6 +244,8 @@ export function GlobalSearch({
 
   return (
     <div
+      ref={modal}
+      tabIndex={-1}
       className="palette-backdrop"
       role="dialog"
       aria-modal="true"
@@ -263,6 +281,7 @@ export function GlobalSearch({
                 <button
                   key={item.value}
                   className={filter === item.value ? 'active' : ''}
+                  aria-pressed={filter === item.value}
                   onClick={() => setFilter(item.value)}
                 >
                   {item.label}
@@ -281,6 +300,7 @@ export function GlobalSearch({
                 <button
                   key={item.value}
                   className={timeFilter === item.value ? 'active' : ''}
+                  aria-pressed={timeFilter === item.value}
                   onClick={() => setTimeFilter(item.value)}
                 >
                   {item.label}
@@ -290,12 +310,13 @@ export function GlobalSearch({
           </>
         )}
 
-        {error && <div className="error palette-error">{error}</div>}
+        {threadLoading && <div role="status" className="palette-empty">正在打开研究记录…</div>}
+        {error && <div role="alert" className="error palette-error">{error}</div>}
 
         {threadPreview ? (
           <div className="palette-thread">
             <div className="palette-note-head">
-              <button className="btn btn-small btn-ghost" onClick={() => setThreadPreview(null)}>
+              <button className="btn btn-small btn-ghost" onClick={() => { setThreadPreview(null); modal.current?.querySelector<HTMLInputElement>('.palette-input')?.focus() }}>
                 ← 返回搜索
               </button>
               <span className="hint">{threadPreview.messages.length} 条消息</span>
@@ -349,7 +370,7 @@ export function GlobalSearch({
         ) : note ? (
           <div className="palette-note">
             <div className="palette-note-head">
-              <button className="btn btn-small btn-ghost" onClick={() => setNote(null)}>
+              <button className="btn btn-small btn-ghost" onClick={() => { showNote(null); modal.current?.querySelector<HTMLInputElement>('.palette-input')?.focus() }}>
                 ← 返回搜索
               </button>
               <span className="hint">
@@ -371,15 +392,15 @@ export function GlobalSearch({
             <div className="palette-note-body">
               <ArticleMarkdown
                 text={note.body}
-                onOpenLink={(url) => void window.kg.openExternal(url)}
+                onOpenLink={(url) => void window.kg.openExternal(url).catch(() => { /* 操作记录已提示 */ })}
               />
             </div>
           </div>
         ) : (
-          <div className="palette-results">
-            {loading && <div className="palette-empty">正在搜索…</div>}
+          <div className="palette-results" aria-busy={loading}>
+            {loading && <div className="palette-empty" role="status">正在搜索…</div>}
 
-            {!loading &&
+            {!loading && !error &&
               trimmed && !actions.length &&
               visibleSources.length === 0 &&
               visibleNotes.length === 0 &&
@@ -405,62 +426,45 @@ export function GlobalSearch({
                 <div className="palette-label">资料 · {visibleSources.length}</div>
                 {visibleSources.map((source, index) => (
                   <div
-                    role="option"
-                    aria-selected={activeIndex === index}
-                    tabIndex={0}
                     className={activeIndex === index ? 'palette-result active' : 'palette-result'}
                     key={source.id}
                     data-index={index}
-                    onMouseEnter={() => setActiveIndex(index)}
-                    onClick={() => onOpenSource(source.id, source.matchPassageId)}
-                    onKeyDown={(event) => {
-                      if (event.nativeEvent.isComposing || event.target !== event.currentTarget) return
-                      if (event.key === 'Enter' || event.key === ' ') {
-                        event.preventDefault()
-                        onOpenSource(source.id, source.matchPassageId)
-                      }
-                    }}
+                    onMouseMove={() => setActiveIndex(index)}
                   >
-                    <span className="palette-result-title">
-                      <span className="kind">{KIND_LABELS[source.kind] ?? source.kind}</span>
-                      {source.matchKind === 'semantic' && (
-                        <span className="match-badge">语义</span>
+                    <button
+                      className="palette-source-open" type="button"
+                      aria-current={activeIndex === index}
+                      onFocus={() => setActiveIndex(index)}
+                      onClick={() => onOpenSource(source.id, source.matchPassageId)}
+                    >
+                      <span className="palette-result-title">
+                        <span className="kind">{KIND_LABELS[source.kind] ?? source.kind}</span>
+                        {source.matchKind === 'semantic' && <span className="match-badge">语义</span>}
+                        {source.titleZh || source.title || sourceLabel(source.uri)}
+                      </span>
+                      {(!source.matches || source.matches.length < 2) && (
+                        <span className="palette-result-sub">
+                          <Highlight
+                            text={source.snippet || source.digest?.tldr || sourceLabel(source.uri)}
+                            query={trimmed}
+                          />
+                        </span>
                       )}
-                      {source.titleZh || source.title || source.uri}
-                    </span>
-                    {source.matches && source.matches.length > 1 ? (
-                      <span className="palette-result-sub palette-match-list">
+                    </button>
+                    {source.matches && source.matches.length > 1 && (
+                      <div className="palette-match-list">
                         {source.matches.map((match, matchIndex) => (
-                          <span
-                            className="palette-match"
+                          <button
+                            className="palette-match" type="button"
                             key={match.passageId}
-                            role="button"
-                            tabIndex={0}
                             data-tip={`打开第 ${matchIndex + 1} 处`}
-                            onClick={(event) => {
-                              event.stopPropagation()
-                              onOpenSource(source.id, match.passageId)
-                            }}
-                            onKeyDown={(event) => {
-                              if (event.nativeEvent.isComposing) return
-                              if (event.key === 'Enter' || event.key === ' ') {
-                                event.preventDefault()
-                                event.stopPropagation()
-                                onOpenSource(source.id, match.passageId)
-                              }
-                            }}
+                            onFocus={() => setActiveIndex(index)}
+                            onClick={() => onOpenSource(source.id, match.passageId)}
                           >
                             <Highlight text={match.snippet} query={trimmed} />
-                          </span>
+                          </button>
                         ))}
-                      </span>
-                    ) : (
-                      <span className="palette-result-sub">
-                        <Highlight
-                          text={source.snippet || source.digest?.tldr || source.uri}
-                          query={trimmed}
-                        />
-                      </span>
+                      </div>
                     )}
                   </div>
                 ))}
@@ -479,8 +483,10 @@ export function GlobalSearch({
                     }
                     key={item.id}
                     data-index={flatIndex}
-                    onMouseEnter={() => setActiveIndex(flatIndex)}
-                    onClick={() => setNote(item)}
+                    aria-current={activeIndex === flatIndex}
+                    onFocus={() => setActiveIndex(flatIndex)}
+                    onMouseMove={() => setActiveIndex(flatIndex)}
+                    onClick={() => showNote(item)}
                   >
                     <span className="palette-result-title">{item.title}</span>
                     <span className="palette-result-sub">
@@ -504,7 +510,9 @@ export function GlobalSearch({
                       }
                       key={thread.id}
                       data-index={flatIndex}
-                      onMouseEnter={() => setActiveIndex(flatIndex)}
+                      aria-current={activeIndex === flatIndex}
+                    onFocus={() => setActiveIndex(flatIndex)}
+                    onMouseMove={() => setActiveIndex(flatIndex)}
                       onClick={() => void openThread(thread.id)}
                     >
                       <span className="palette-result-title">{thread.title}</span>

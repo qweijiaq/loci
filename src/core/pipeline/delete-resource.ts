@@ -3,6 +3,8 @@ import { deleteSourceRows, removeUnusedRaw } from '../db/delete-source.js'
 import { recomputeCoverage } from './persist.js'
 
 export interface DeleteResourceOptions {
+  /** 回收站只能清理尚未恢复的资料。 */
+  onlyRemoved?: boolean
   onProgress?: (message: string) => void
 }
 
@@ -42,7 +44,11 @@ export async function deleteResource(
     .map((row) => row.concept_id)
 
   // 单元清理、证据删除、覆盖度和孤儿清理必须在同一事务里，中途失败不留半删状态
-  db.tx(() => {
+  const removed = db.tx(() => {
+    // 必须在获得写锁之后确认，避免用旧列表永久删除已经恢复的资料。
+    if (options.onlyRemoved && !db.get(
+      'SELECT 1 FROM source WHERE id = ? AND removed_at IS NOT NULL', sourceId,
+    )) return false
     // 先删掉引用这些 claim 的知识单元；knowledge_unit_claim 会随单元一起删。
     if (claimIds.length > 0) {
       options.onProgress?.('正在清理知识单元…')
@@ -69,7 +75,9 @@ export async function deleteResource(
 
     cleanupEmptyTopics(db)
     cleanupOrphanConcepts(db)
+    return true
   })
+  if (!removed) return { ok: false }
 
   await removeUnusedRaw(db, source.raw_path)
   return { ok: true }

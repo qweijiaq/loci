@@ -1,8 +1,8 @@
-import { useEffect, useRef } from 'react'
+import { useModalFocus } from './useModalFocus.js'
 
 import type { ClaimEvidence } from '../../shared/models.js'
 import type { ProgressEvent } from '../../shared/protocol.js'
-import { middleEllipsis } from '../lib.js'
+import { middleEllipsis, sourceLabel } from '../lib.js'
 import { InlineText } from './Markdown.js'
 
 export function Metric({
@@ -62,11 +62,7 @@ export function EvidenceDrawer({
   onClose: () => void
   onOpenSource?: (sourceId: string, passageId?: string) => void
 }) {
-  const backdropRef = useRef<HTMLDivElement>(null)
-  // 只有抽屉打开时才聚焦；内联 ref 每次渲染抢焦点会导致输入无法进行
-  useEffect(() => {
-    if (claim) backdropRef.current?.focus()
-  }, [claim])
+  const backdropRef = useModalFocus(Boolean(claim), '.drawer-head button')
 
   if (!claim) return null
   const start = Math.max(0, claim.quoteStart)
@@ -79,7 +75,11 @@ export function EvidenceDrawer({
       aria-label="来源追溯"
       tabIndex={-1}
       onKeyDown={(event) => {
-        if (event.key === 'Escape') onClose()
+        if (event.key === 'Escape' && !event.nativeEvent.isComposing) {
+          event.preventDefault()
+          event.stopPropagation()
+          onClose()
+        }
       }}
       ref={backdropRef}
       onClick={(event) => {
@@ -116,8 +116,8 @@ export function EvidenceDrawer({
           </div>
           <div className="kv-row">
             <dt>位置</dt>
-            <dd className="mono" data-tip={claim.sourceUri}>
-              {middleEllipsis(claim.sourceUri, 44)}
+            <dd className="mono" data-tip={/^https?:/i.test(claim.sourceUri) ? claim.sourceUri.split(/[?#]/)[0] : sourceLabel(claim.sourceUri)}>
+              {middleEllipsis(sourceLabel(claim.sourceUri), 44)}
               {claim.page ? ` · 第 ${claim.page} 页` : ''}
               {claim.startMs !== null ? ` · ${formatTime(claim.startMs)}` : ''}
             </dd>

@@ -5,7 +5,7 @@ import type { AiRuntime } from '../ai/models.js'
 import type { Db } from '../db/db.js'
 import type { ClaimEvidence, DigestItem, SourceDigest, SourceKind } from '../../shared/models.js'
 import { locateQuote } from './extract.js'
-import { persistDigest } from './digest.js'
+import { digestSource, persistDigest } from './digest.js'
 import { applyCorrections, transcriptCorrections } from './transcript-correct.js'
 import { claimFingerprint } from '../util/hash.js'
 import { ulid } from '../util/id.js'
@@ -70,10 +70,8 @@ export async function buildTranscriptDigest(
   const { text: corrected, reverse } = applyCorrections(original, transcriptCorrections(db, sourceId))
   // 有整理稿时优先用它：连贯、已修专名，引语锚得上 → 导读不再因碎片而丢条；
   // 用户手改过的正文（body_override）优先级最高。
-  const cleanRow = db.get<{ transcript_clean: string | null; body_override: string | null }>(
-    'SELECT transcript_clean, body_override FROM source WHERE id = ?',
-    sourceId,
-  )
+  const cleanRow = digestSource(db, sourceId)
+  if (!cleanRow) return null
   const override = cleanRow?.body_override?.trim() ?? ''
   const clean = override.length >= 40 ? override : (cleanRow?.transcript_clean?.trim() ?? '')
   const useClean = clean.length >= 120
@@ -131,7 +129,7 @@ export async function buildTranscriptDigest(
   const hostSpan = (start: number): (typeof offsets)[number] | undefined =>
     offsets.find((o) => start >= o.start && start < o.end) ?? offsets.find((o) => o.start >= start)
 
-  const title = db.get<{ title: string | null }>('SELECT title FROM source WHERE id = ?', sourceId)?.title ?? ''
+  const title = cleanRow.title ?? ''
   const call = options.generateJson ?? (generateJson as unknown as (req: LlmRequest<unknown>) => Promise<unknown>)
   let raw: z.infer<typeof Schema>
   try {
@@ -174,107 +172,116 @@ ${material.slice(0, 24000)}
     return null
   }
 
-  const runId = ulid()
-  const now = Date.now()
-  db.run(
-    `INSERT INTO extraction_run (id, source_id, stage, provider, model, prompt_version, code_version, status, started_at, finished_at)
-     VALUES (?, ?, 'transcript', ?, ?, ?, '0.1.0', 'ok', ?, ?)`,
-    runId,
-    sourceId,
-    options.modelRef.split(':')[0] ?? 'unknown',
-    options.modelRef,
-    TRANSCRIPT_DIGEST_VERSION,
-    now,
-    now,
-  )
-
-  const bind = (points: z.infer<typeof PointSchema>[], kind: 'fact' | 'opinion'): DigestItem[] => {
-    const out: DigestItem[] = []
-    for (const point of points) {
-      const text = point.text.trim()
-      if (!text) continue
-      let verbatim = point.quote
-      let host: PassageRow | undefined
-      let hostLoc: { start: number; end: number } | null = null
-      if (useClean) {
-        // 引语出自整理稿；映射回最贴合的原始碎片，入库引语取原文逐字，锚点不失真
-        const mapped = hostForQuote(verbatim) ?? (() => {
-          const back = reverseQuote(verbatim, reverse)
-          return back === verbatim ? null : hostForQuote(back)
-        })()
-        if (!mapped) continue
-        host = mapped.host
-        hostLoc = mapped.loc
-        verbatim = host.text.slice(hostLoc.start, hostLoc.end)
-      } else {
-        if (!locateQuote(original, verbatim)) verbatim = reverseQuote(point.quote, reverse)
-        const located = locateQuote(original, verbatim)
-        if (!located) continue // 锚不回原文的条目宁可不显示
-        host = passages.find((p) => locateQuote(p.text, verbatim))
-        hostLoc = host ? locateQuote(host.text, verbatim)! : null
-        if (!host || !hostLoc) {
-          // 引语跨越 ASR 碎片边界：挂到覆盖起点的段，偏移夹到该段范围
-          const span = hostSpan(located.start)
-          const row = span && passages.find((p) => p.id === span.id)
-          if (!row) continue
-          const start = Math.max(0, located.start - span!.start)
-          const end = Math.min(row.text.length, located.end - span!.start)
-          if (end <= start) continue
-          host = row
-          hostLoc = { start, end }
-          verbatim = row.text.slice(start, end)
-        }
-      }
-      if (!host || !hostLoc) continue
-      const fp = claimFingerprint(text)
-      const existing = db.get<{ id: string }>(
-        `SELECT c.id FROM claim c JOIN passage p ON p.id = c.passage_id
-         WHERE p.source_id = ? AND c.fingerprint = ? LIMIT 1`,
+  // 只有最终导读有效且资料版本未变，才一起提交摘录、锚点和提取记录。
+  const unavailable = new Error('资料已变更或导读缺少可用依据')
+  try {
+    return db.tx(() => {
+      const runId = ulid()
+      const now = Date.now()
+      db.run(
+        `INSERT INTO extraction_run (id, source_id, stage, provider, model, prompt_version, code_version, status, started_at, finished_at)
+         VALUES (?, ?, 'transcript', ?, ?, ?, '0.1.0', 'ok', ?, ?)`,
+        runId,
         sourceId,
-        fp,
+        options.modelRef.split(':')[0] ?? 'unknown',
+        options.modelRef,
+        TRANSCRIPT_DIGEST_VERSION,
+        now,
+        now,
       )
-      let claimId = existing?.id
-      if (!claimId) {
-        claimId = ulid()
-        db.run(
-          `INSERT INTO claim (id, passage_id, run_id, quote, quote_start, quote_end, text, search_text,
-             kind, confidence, salience, derivation_depth, fingerprint, evidence, created_at)
-           VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, 0.85, 0.7, 0, ?, ?, ?)`,
-          claimId,
-          host.id,
-          runId,
-          verbatim,
-          hostLoc.start,
-          hostLoc.end,
-          text,
-          searchText(text),
-          kind,
-          fp,
-          JSON.stringify([{ text, quote: verbatim, quoteStart: hostLoc.start, passageId: host.id }]),
-          now,
-        )
+
+      const bind = (points: z.infer<typeof PointSchema>[], kind: 'fact' | 'opinion'): DigestItem[] => {
+        const out: DigestItem[] = []
+        for (const point of points) {
+          const text = point.text.trim()
+          if (!text) continue
+          let verbatim = point.quote
+          let host: PassageRow | undefined
+          let hostLoc: { start: number; end: number } | null = null
+          if (useClean) {
+            // 引语出自整理稿；映射回最贴合的原始碎片，入库引语取原文逐字，锚点不失真
+            const mapped = hostForQuote(verbatim) ?? (() => {
+              const back = reverseQuote(verbatim, reverse)
+              return back === verbatim ? null : hostForQuote(back)
+            })()
+            if (!mapped) continue
+            host = mapped.host
+            hostLoc = mapped.loc
+            verbatim = host.text.slice(hostLoc.start, hostLoc.end)
+          } else {
+            if (!locateQuote(original, verbatim)) verbatim = reverseQuote(point.quote, reverse)
+            const located = locateQuote(original, verbatim)
+            if (!located) continue // 锚不回原文的条目宁可不显示
+            host = passages.find((p) => locateQuote(p.text, verbatim))
+            hostLoc = host ? locateQuote(host.text, verbatim)! : null
+            if (!host || !hostLoc) {
+              // 引语跨越 ASR 碎片边界：挂到覆盖起点的段，偏移夹到该段范围
+              const span = hostSpan(located.start)
+              const row = span && passages.find((p) => p.id === span.id)
+              if (!row) continue
+              const start = Math.max(0, located.start - span!.start)
+              const end = Math.min(row.text.length, located.end - span!.start)
+              if (end <= start) continue
+              host = row
+              hostLoc = { start, end }
+              verbatim = row.text.slice(start, end)
+            }
+          }
+          if (!host || !hostLoc) continue
+          const fp = claimFingerprint(text)
+          const existing = db.get<{ id: string }>(
+            `SELECT c.id FROM claim c JOIN passage p ON p.id = c.passage_id
+             WHERE p.source_id = ? AND c.fingerprint = ? LIMIT 1`,
+            sourceId,
+            fp,
+          )
+          let claimId = existing?.id
+          if (!claimId) {
+            claimId = ulid()
+            db.run(
+              `INSERT INTO claim (id, passage_id, run_id, quote, quote_start, quote_end, text, search_text,
+                 kind, confidence, salience, derivation_depth, fingerprint, evidence, created_at)
+               VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, 0.85, 0.7, 0, ?, ?, ?)`,
+              claimId,
+              host.id,
+              runId,
+              verbatim,
+              hostLoc.start,
+              hostLoc.end,
+              text,
+              searchText(text),
+              kind,
+              fp,
+              JSON.stringify([{ text, quote: verbatim, quoteStart: hostLoc.start, passageId: host.id }]),
+              now,
+            )
+          }
+          out.push({ text, claimIds: [claimId] })
+        }
+        return out
       }
-      out.push({ text, claimIds: [claimId] })
-    }
-    return out
-  }
 
-  const learnings = bind(raw.learnings, 'fact')
-  const facts = bind(raw.facts, 'fact')
-  const opinions = bind(raw.opinions, 'opinion')
-  const tldr = raw.tldr.trim()
-  if (!tldr || (learnings.length === 0 && facts.length === 0)) return null
+      const learnings = bind(raw.learnings, 'fact')
+      const facts = bind(raw.facts, 'fact')
+      const opinions = bind(raw.opinions, 'opinion')
+      const tldr = raw.tldr.trim()
+      if (!tldr || (learnings.length === 0 && facts.length === 0)) throw unavailable
 
-  const digest: SourceDigest = {
-    tldr,
-    learnings,
-    facts,
-    opinions,
-    limitations: raw.limitations.slice(0, 4),
-    worthReading: raw.worthReading,
-    readingMinutes: raw.readingMinutes,
-    suggestedQuestions: raw.suggestedQuestions.slice(0, 6),
+      const digest: SourceDigest = {
+        tldr,
+        learnings,
+        facts,
+        opinions,
+        limitations: raw.limitations.slice(0, 4),
+        worthReading: raw.worthReading,
+        readingMinutes: raw.readingMinutes,
+        suggestedQuestions: raw.suggestedQuestions.slice(0, 6),
+      }
+      if (!persistDigest(db, sourceId, digest, options.modelRef, TRANSCRIPT_DIGEST_VERSION, cleanRow)) throw unavailable
+      return digest
+    })
+  } catch (error) {
+    if (error === unavailable) return null
+    throw error
   }
-  persistDigest(db, sourceId, digest, options.modelRef, TRANSCRIPT_DIGEST_VERSION)
-  return digest
 }

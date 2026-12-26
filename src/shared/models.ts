@@ -464,6 +464,7 @@ export interface CollectionImportPreview {
   kind: 'bookmarks' | 'pocket' | 'urls'
   total: number
   valid: number
+  omitted: number
   duplicates: number
   invalid: number
   unread: number
@@ -669,6 +670,7 @@ export interface OutlineSection {
 }
 
 export interface ArticleOutline {
+  fallback?: boolean
   title: string
   thesis: string
   sections: OutlineSection[]
@@ -692,6 +694,7 @@ export interface ArticleAuditIssue {
 }
 
 export interface ArticleAudit {
+  fallback?: boolean
   summary: string
   issues: ArticleAuditIssue[]
 }

@@ -1,3 +1,4 @@
+import { jobResult, jobStatus, useJobs } from '../activity.js'
 import { Feedback } from './Feedback.js'
 import { ReviewPrompt } from './DeskView.js'
 import { useStarterPack } from './useStarterPack.js'
@@ -84,24 +85,28 @@ export function TodayView({
   const [rotation, setRotation] = useState(0)
   const [secondaryOpen, setSecondaryOpen] = useState(false)
 
+  const loadVersion = useRef(0)
   const load = useCallback(async () => {
+    const version = ++loadVersion.current
     try {
       const [today, threadList, noteList] = await Promise.all([
         window.kg.todayOverview({ offset: rotation }),
         window.kg.threads(),
         window.kg.notes(),
       ])
+      if (loadVersion.current !== version) return
       setOverview(today)
       setThreads(threadList)
       setNotes(noteList)
       setError('')
     } catch (err) {
-      setError(err instanceof Error ? err.message : String(err))
+      if (loadVersion.current === version) setError(err instanceof Error ? err.message : String(err))
     }
   }, [rotation])
 
   useEffect(() => {
     void load()
+    return () => { ++loadVersion.current }
   }, [load, refreshKey, day])
 
   useEffect(() => {
@@ -113,10 +118,10 @@ export function TodayView({
     setError('')
     setNotice('')
     try {
-      await window.kg.saveFeedback('source', reading.sourceId, -1)
+      const saved = await window.kg.saveFeedback('source', reading.sourceId, -1)
+      if (!saved) throw new Error('资料已变化，未能保存反馈。')
       setNotice('已减少这类推荐')
       onChanged()
-      await load()
     } catch (err) {
       setError(err instanceof Error ? err.message : String(err))
     } finally {
@@ -140,7 +145,6 @@ export function TodayView({
   return (
     <div className="main-inner today-view">
       <header className="today-head">
-        <Landscape />
         <div className="today-date">
           {clock.toLocaleDateString('zh-CN', { month: 'long', day: 'numeric', weekday: 'long' })}
         </div>
@@ -253,12 +257,11 @@ export function TodayView({
             <>
               <div className="today-section-head">
                 <span className="section-label">今天值得读</span>
-                <span className="hint">精选长文</span>
               </div>
 
               <article key={lead.sourceId} className="panel today-lead today-read-card">
+                <Landscape />
                 <div className="today-read-meta">
-                  <span className="today-read-index">01</span>
                   <span>{lead.origin}</span>
                   <span>·</span>
                   <span>{lead.readingMinutes} 分钟</span>
@@ -448,6 +451,7 @@ export function TodayView({
       ) : (
         <>
           <div className="panel today-research">
+            <Landscape />
             <div className="today-research-kicker">研究一个问题</div>
             <h2 className="today-research-title">想深入了解什么？</h2>
             <div className="hint today-research-sub">
@@ -611,70 +615,50 @@ function QuickCapture({
   const [text, setText] = useState('')
   const [busy, setBusy] = useState(false)
   const [error, setError] = useState('')
-  const [progress, setProgress] = useState('')
-  const pendingJobsRef = useRef<Set<string>>(new Set())
+  const jobs = useJobs()
+  const [tracking, setTracking] = useState<string[]>([])
+  const activeJob = jobs?.running && tracking.includes(jobs.running.id) ? jobs.running : null
+  const pending = tracking.length - (activeJob ? 1 : 0)
+  const progress = [
+    activeJob && (activeJob.message || '正在整理'),
+    pending > 0 && (jobs?.paused ? `队列已暂停，${pending} 项等待处理` : `${pending} 项已排队`),
+  ].filter(Boolean).join(' · ')
 
   useEffect(() => {
-    const off = window.kg.onJobs((state) => {
-      const pending = pendingJobsRef.current
-      if (pending.size === 0) return
-
-      let finishedAny = false
-      for (const job of state.finished) {
-        if (!pending.has(job.id)) continue
-        pending.delete(job.id)
-        finishedAny = true
-        if (job.status === 'done') {
-          setError('')
-          onSaved('整理好了，已经放进资料里')
-          onRefresh()
-        } else {
-          setError(job.error ?? '抓取或整理失败，请稍后重试')
-        }
-      }
-
-      if (state.running && pending.has(state.running.id)) {
-        const suffix = pending.size > 1 ? `（还有 ${pending.size - 1} 条排队）` : ''
-        setProgress(`${state.running.message ?? '正在整理…'}${suffix}`)
-      } else if (pending.size === 0 && finishedAny) {
-        setProgress('')
-      }
-    })
-    return off
-  }, [onSaved, onRefresh])
+    if (!tracking.length || !jobs) return
+    const waiting: string[] = []
+    let changed = false
+    for (const id of tracking) {
+      const job = jobStatus(id, jobs)
+      if (job === 'cancelled') {
+        onSaved('已取消排队')
+      } else if (job?.status === 'done') {
+        onSaved(jobResult(job))
+        changed = true
+      } else if (job?.status === 'failed') {
+        setError(jobResult(job))
+        if (job.saved) changed = true
+      } else waiting.push(id)
+    }
+    if (waiting.length !== tracking.length) setTracking(waiting)
+    if (changed) onRefresh()
+  }, [jobs, tracking, onSaved, onRefresh])
 
   async function capture() {
     const value = text.trim()
     if (!value || busy) return
+    if (value.length < 2) {
+      setError('至少写两个字')
+      return
+    }
     setBusy(true)
     setError('')
     onSaved('')
     try {
-      const url = /^https?:\/\/\S+$/i.test(value) ? value.match(/https?:\/\/\S+/i)?.[0] : undefined
-      if (url) {
-        const { jobId } = await window.kg.ingest({ kind: 'url', url })
-        pendingJobsRef.current.add(jobId)
-        setText('')
-        setProgress(
-          pendingJobsRef.current.size > 1
-            ? `已收好，正在排队抓取（共 ${pendingJobsRef.current.size} 条）…`
-            : '已收好，正在抓正文…',
-        )
-      } else {
-        if (value.length < 2) {
-          setError('至少写两个字')
-          setBusy(false)
-          return
-        }
-        const { jobId } = await window.kg.ingest({ kind: 'text', text: value })
-        pendingJobsRef.current.add(jobId)
-        setText('')
-        setProgress(
-          pendingJobsRef.current.size > 1
-            ? `已收好，正在排队整理（共 ${pendingJobsRef.current.size} 条）…`
-            : '已收好，正在整理…',
-        )
-      }
+      const { jobId } = await window.kg.ingest(/^https?:\/\/\S+$/i.test(value)
+        ? { kind: 'url', url: value } : { kind: 'text', text: value })
+      setTracking(current => [...current, jobId])
+      setText(current => current === text ? '' : current)
     } catch (err) {
       setError(err instanceof Error ? err.message : String(err))
     } finally {
@@ -701,10 +685,10 @@ function QuickCapture({
         disabled={busy || text.trim().length === 0}
         onClick={() => void capture()}
       >
-        {busy ? '保存中…' : '存下'}
+        {busy ? '提交中…' : '存下'}
       </button>
-      {error && <span className="hint error-text">{error}</span>}
-      {progress && !error && <span className="hint" role="status">{progress}</span>}
+      {error && <span className="hint error-text" role="alert">{error}</span>}
+      {progress && <span className="hint" role="status">{progress}</span>}
     </div>
   )
 }

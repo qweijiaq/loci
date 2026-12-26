@@ -1,7 +1,9 @@
-import { useEffect, useMemo, useState } from 'react'
+import { ModelDropdown, ModelSearch } from './ModelSearch.js'
+import { useMemo, useRef, useState } from 'react'
 
 import type { ProviderStatus } from '../../shared/models.js'
 import type {
+  PublicSettings,
   ConnectionPublic,
   ModelList,
   TestResult,
@@ -31,7 +33,7 @@ export function providerLabel(providers: ProviderStatus[], id: string): string {
 export function modelWarning(ref: string, connections: ConnectionPublic[]): string | undefined {
   if (!ref) return undefined
   const name = ref.slice(0, ref.indexOf(':'))
-  const connection = connections.find((item) => item.name === name)
+  const connection = connections.find(item => item.name === name.trim())
   if (!connection) return `模型名称前缀「${name}」没有对应的连接`
   if (!connection.enabled) return `连接「${name}」已停用`
   if (!connection.usable) return `连接「${name}」还没有配置 Key`
@@ -40,17 +42,21 @@ export function modelWarning(ref: string, connections: ConnectionPublic[]): stri
 
 export function ConnectionCard({
   connection,
+  catalog,
   draft,
   providers,
   onSaved,
   onCreated,
+  onCommitted,
   onDeleted,
   onCancel,
 }: {
   connection?: ConnectionPublic
+  catalog?: ModelList
   draft?: Draft
   providers: ProviderStatus[]
   onSaved: () => void
+  onCommitted?: (next: PublicSettings) => void
   /** 新建连接保存成功后回调（用于在父层做一次连通性测试，避免被卸载吞掉结果） */
   onCreated?: (id: string, name: string) => void
   onDeleted?: () => void
@@ -62,16 +68,19 @@ export function ConnectionCard({
   const [apiKey, setApiKey] = useState(draft?.apiKey ?? '')
   const [models, setModels] = useState<string[]>(draft?.models ?? connection?.models ?? [])
   const [showModels, setShowModels] = useState(false)
+  const [manualOpen, setManualOpen] = useState(false)
   const [confirmDelete, setConfirmDelete] = useState(false)
   const [enabled, setEnabled] = useState(draft?.enabled ?? connection?.enabled ?? true)
   const [state, setState] = useState<TestState>(undefined)
   const [error, setError] = useState('')
   const [busy, setBusy] = useState(false)
   // 卡片里可点选的模型清单：默认内置目录，拉取端点后换成实时列表
-  const [suggested, setSuggested] = useState<string[]>(
-    () => providerInfo(draft?.provider ?? connection?.provider ?? 'deepseek')?.models ?? [],
-  )
-  const [suggestedSource, setSuggestedSource] = useState<'catalog' | 'live'>('catalog')
+  const toggle = useRef<HTMLButtonElement>(null)
+  const [fetched, setFetched] = useState<ModelList>()
+  const directory = fetched ?? (provider === connection?.provider ? catalog : undefined)
+  const suggested = directory?.models.length ? directory.models : providerInfo(provider)?.models ?? []
+  const suggestedSource = directory?.source ?? 'catalog'
+  const modelOptions = useMemo(() => [...new Set(suggested)].map(value => ({ value, label: value })), [suggested])
 
   const isNew = !connection
 
@@ -79,8 +88,8 @@ export function ConnectionCard({
     const currentDefault = DEFAULT_BASE[provider] ?? ''
     const nextDefault = DEFAULT_BASE[next] ?? ''
     setProvider(next)
-    setSuggested(providerInfo(next)?.models ?? [])
-    setSuggestedSource('catalog')
+    setFetched(undefined)
+    setShowModels(false)
     // 用户没手动改过端点时，跟着协议一起换成新协议的默认地址
     if (!baseUrl.trim() || baseUrl.trim() === currentDefault) {
       setBaseUrl(nextDefault)
@@ -100,6 +109,7 @@ export function ConnectionCard({
         models,
         enabled,
       })
+      setApiKey(current => current === apiKey ? '' : current)
       onSaved()
       // 新建连接成功后在父层触发一次连通性测试；本卡片马上会被卸载，不能在这里测
       const saved = settings.connections?.find((item) => item.name === name)
@@ -129,8 +139,9 @@ export function ConnectionCard({
 
   // 勾选/取消模型：已存在的连接立即落库，新建草稿仍走「创建」按钮
   function applyModels(next: string[]) {
-    setModels(next)
-    if (connection) void persist(next)
+    if (busy) return
+    if (connection) void persist(next, enabled)
+    else setModels(next)
   }
 
   function toggleModel(model: string) {
@@ -141,21 +152,24 @@ export function ConnectionCard({
     )
   }
 
-  async function persist(nextModels: string[]) {
-    if (!connection) return
+  // 即时操作只提交已保存连接上的选项，不能顺带写入尚未确认的新协议、地址或名称。
+  async function persist(nextModels: string[], nextEnabled: boolean) {
+    if (!connection || busy) return
+    setBusy(true)
     setError('')
     try {
-      await window.kg.saveConnection({
-        id: connection.id,
-        name,
-        provider,
-        baseUrl,
-        models: nextModels,
-        enabled,
+      const result = await window.kg.saveConnection({
+        id: connection.id, name: connection.name, provider: connection.provider,
+        baseUrl: connection.baseUrl, models: nextModels, enabled: nextEnabled,
       })
-      onSaved()
+      setEnabled(nextEnabled)
+      setModels(nextModels)
+      if (onCommitted) onCommitted(result)
+      else onSaved()
     } catch (err) {
-      setError(String(err instanceof Error ? err.message : err).slice(0, 200))
+      setError(readError(err))
+    } finally {
+      setBusy(false)
     }
   }
 
@@ -169,8 +183,7 @@ export function ConnectionCard({
         : await window.kg.previewProviderModels({ provider, baseUrl, apiKey: apiKey.trim() || undefined })
       const found = list.models ?? []
       if (found.length > 0) {
-        setSuggested(found)
-        setSuggestedSource(list.source === 'live' ? 'live' : 'catalog')
+        setFetched(list)
         setShowModels(true)
       } else {
         setError(list.note ?? '这个端点没有返回模型列表，可在下面手动填模型名')
@@ -183,11 +196,11 @@ export function ConnectionCard({
   }
 
   return (
-    <div className="connection-card">
+    <div className="connection-card" aria-busy={busy}>
       <div className="connection-head">
         <TextField
           className="conn-name"
-          value={name}
+          value={name} disabled={busy}
           onChange={setName}
           placeholder="连接名（用作模型名称前缀）"
         />
@@ -202,23 +215,10 @@ export function ConnectionCard({
           role="switch"
           aria-checked={enabled}
           aria-label="启用此连接"
+          disabled={busy}
           onClick={() => {
-            const next = !enabled
-            setEnabled(next)
-            // 已保存的连接：开关即生效，避免「改了没保存」的疑惑
-            if (connection) {
-              void window.kg
-                .saveConnection({
-                  id: connection.id,
-                  name,
-                  provider,
-                  baseUrl,
-                  models,
-                  enabled: next,
-                })
-                .then(() => onSaved())
-                .catch((err) => setError(readError(err)))
-            }
+            if (connection) void persist(models, !enabled)
+            else setEnabled(!enabled)
           }}
         />
       </div>
@@ -227,7 +227,7 @@ export function ConnectionCard({
         <label>
           <span>协议</span>
           <Select
-            value={provider}
+            value={provider} disabled={busy}
             options={providers.map((item) => ({ value: item.id, label: item.label }))}
             onChange={changeProvider}
           />
@@ -236,7 +236,7 @@ export function ConnectionCard({
         <label>
           <span>Base URL</span>
           <TextField
-            value={baseUrl}
+            value={baseUrl} disabled={busy}
             onChange={setBaseUrl}
             placeholder={DEFAULT_BASE[provider] ?? 'https://…/v1'}
           />
@@ -246,7 +246,7 @@ export function ConnectionCard({
           <span>API Key</span>
           <TextField
             type="password"
-            value={apiKey}
+            value={apiKey} disabled={busy}
             onChange={setApiKey}
             placeholder={connection?.hasKey ? '已保存（留空不修改）' : '粘贴 Key'}
           />
@@ -263,7 +263,7 @@ export function ConnectionCard({
               <button
                 type="button"
                 className="link-btn"
-                onClick={() => void window.kg.openExternal(info.keyUrl!)}
+                onClick={() => void window.kg.openExternal(info.keyUrl!).catch(err => setError(readError(err)))}
               >
                 去获取 Key ↗
               </button>
@@ -276,6 +276,8 @@ export function ConnectionCard({
         <button
           type="button"
           className="btn btn-small"
+          ref={toggle}
+          aria-expanded={showModels}
           onClick={() => setShowModels((value) => !value)}
         >
           {showModels ? '收起模型' : `选择模型${models.length > 0 ? `（已选 ${models.length}）` : ''}`}
@@ -291,48 +293,35 @@ export function ConnectionCard({
         </button>
         <span className="hint">
           {isNew
-            ? '勾选要用的模型（创建后生效）；不勾就用内置目录全部'
-            : '勾选即实时生效；全部取消则下拉显示内置目录全部模型'}
+            ? '勾选要用的模型（创建后生效）；不勾选时显示全部模型'
+            : '勾选即实时生效；全部取消后显示所有模型'}
         </span>
       </div>
       {showModels && (
         <div className="conn-model-pool">
           <div className="conn-model-pool-label">
-            {suggestedSource === 'live'
-              ? `端点可用模型（${suggested.length}）`
-              : `内置模型（${suggested.length}）`}
-            {suggested.length === 0 && ' — 点「拉取端点模型」读取'}
+            {suggestedSource === 'live' ? '端点模型' : '内置模型'}　已选 {models.length} 个
+            {suggested.length === 0 && '，点「拉取端点模型」读取'}
           </div>
           {suggested.length > 0 && (
-            <div className="conn-model-chips">
-              {suggested.map((model) => {
-                const on = models.includes(model)
-                return (
-                  <button
-                    type="button"
-                    key={model}
-                    className={on ? 'model-chip on' : 'model-chip'}
-                    aria-pressed={on}
-                    onClick={() => toggleModel(model)}
-                  >
-                    {model}
-                  </button>
-                )
-              })}
-            </div>
+            <ModelSearch multiple disabled={busy} label="搜索连接中的模型" options={modelOptions} selected={models}
+              onChoose={toggleModel} onClose={() => { setShowModels(false); toggle.current?.focus() }} />
           )}
-          <details className="conn-model-manual">
-            <summary>手动填写模型 id</summary>
-            <div style={{ marginTop: 'var(--space-2)' }}>
-              <ChipInput
+          <div className="conn-model-manual">
+            <button type="button" className="btn btn-ghost btn-small" aria-expanded={manualOpen}
+              onClick={() => setManualOpen(!manualOpen)}>
+              {manualOpen ? '收起手动填写' : '手动填写模型 ID'}
+            </button>
+            {manualOpen && <div style={{ marginTop: 'var(--space-2)' }}>
+              <ChipInput disabled={busy}
                 value={models.filter((model) => !suggested.includes(model))}
                 onChange={(manual) =>
                   applyModels([...suggested.filter((model) => models.includes(model)), ...manual])
                 }
                 placeholder="输入模型名，回车添加"
               />
-            </div>
-          </details>
+            </div>}
+          </div>
         </div>
       )}
 
@@ -344,18 +333,18 @@ export function ConnectionCard({
           <button
             className="btn btn-small"
             onClick={() => void runTest(connection.id)}
-            disabled={state === 'testing'}
+            disabled={busy || state === 'testing'}
           >
             {state === 'testing' ? '测试中…' : '测试连接'}
           </button>
         )}
         {onCancel && (
-          <button className="btn btn-small" onClick={onCancel}>
+          <button className="btn btn-small" disabled={busy} onClick={onCancel}>
             取消
           </button>
         )}
         {onDeleted && !confirmDelete && (
-          <button className="btn btn-small btn-danger" onClick={() => setConfirmDelete(true)}>
+          <button className="btn btn-small btn-danger" disabled={busy} onClick={() => setConfirmDelete(true)}>
             删除
           </button>
         )}
@@ -364,6 +353,7 @@ export function ConnectionCard({
             <span>删除连接「{connection?.name}」？</span>
             <button
               className="btn btn-small btn-danger"
+              disabled={busy}
               onClick={() => {
                 setConfirmDelete(false)
                 onDeleted()
@@ -379,7 +369,7 @@ export function ConnectionCard({
         <TestChip state={state} />
       </div>
 
-      {error && <div className="error">{error}</div>}
+      {error && <div className="error" role="alert">{error}</div>}
     </div>
   )
 }
@@ -423,7 +413,8 @@ export function ModelPicker({
 
   const isCustom = value.length > 0 && !options.some((option) => option.value === value)
   // 自定义模式独立于 value：选「自定义 id…」时 value 还是空的，不能靠 isCustom 判断输入框是否显示
-  const [customMode, setCustomMode] = useState(isCustom)
+  const [manualMode, setCustomMode] = useState(false)
+  const customMode = manualMode || isCustom
   const selectOptions = [
     ...grouped.flatMap(([group, items]) =>
       items.map((item) => ({ value: item.value, label: item.label, group })),
@@ -435,10 +426,10 @@ export function ModelPicker({
     <div className="model-row">
       <div className="model-label">{title}</div>
       <div className="model-controls">
-        <Select
+        <ModelDropdown
+          label={title}
           value={customMode ? '__custom__' : value}
           options={selectOptions}
-          placeholder="选择一个模型…"
           onChange={(next) => {
             if (next === '__custom__') {
               setCustomMode(true)

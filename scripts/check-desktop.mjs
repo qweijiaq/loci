@@ -8,7 +8,7 @@ import electron from 'electron'
 const dir = mkdtempSync(join(tmpdir(), 'loci-ui-'))
 const executable = process.argv[2]
 try {
-  const args = ['--user-data-dir=' + join(dir, 'profile'), '--use-mock-keychain']
+  const args = ['--user-data-dir=' + join(dir, 'profile'), '--use-mock-keychain', '--no-first-run', '--no-default-browser-check']
   if (!executable) args.push('dist/main/index.cjs')
   const run = spawnSync(executable || electron, [...args, '--ui-smoke'], {
     env: { ...process.env, KG_HOME: join(dir, 'library') },

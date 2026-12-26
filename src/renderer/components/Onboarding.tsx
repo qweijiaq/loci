@@ -1,4 +1,5 @@
 import { useStarterPack } from './useStarterPack.js'
+import { useModalFocus } from './useModalFocus.js'
 import { Landscape } from './Landscape.js'
 import { useEffect, useState } from 'react'
 
@@ -14,6 +15,7 @@ export function Onboarding({
   onOpenSettings: () => void
   onLoadStarterPack?: () => Promise<void>
 }) {
+  const dialog = useModalFocus(true, '.btn-primary')
   const [step, setStep] = useState(0)
   const starter = useStarterPack(onLoadStarterPack, finish)
 
@@ -37,6 +39,8 @@ export function Onboarding({
 
   return (
     <div
+      ref={dialog}
+      tabIndex={-1}
       className="onboarding-backdrop"
       role="dialog"
       aria-modal="true"

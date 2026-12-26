@@ -1,3 +1,5 @@
+import { createHash } from 'node:crypto'
+import { createReadStream } from 'node:fs'
 import fs from 'node:fs/promises'
 import path from 'node:path'
 
@@ -9,9 +11,10 @@ import { deleteSource, replaceSource } from '../db/delete-source.js'
 import type { ParsedDoc } from '../ingest/types.js'
 import type { VisualConfig } from '../ingest/media.js'
 import { documentText } from '../ingest/types.js'
+import { CaptureCheckpoint } from '../ingest/checkpoint.js'
 import { resolveInputs } from '../ingest/resolve.js'
 import { rawDir } from '../util/paths.js'
-import { sha256, shortHash } from '../util/hash.js'
+import { sha256 } from '../util/hash.js'
 import { ulid } from '../util/id.js'
 import { EXTRACT_VERSION, buildMockTerms, extractPassage } from './extract.js'
 import { persistClaims } from './persist.js'
@@ -52,8 +55,10 @@ export interface IngestContext {
   demoMode: boolean
   onProgress?: (event: ProgressEvent) => void
   replacementFor?: string
+  taskId?: string
   /** 用隐藏窗口渲染网页（能拿到登录态和 JS 渲染结果） */
   fetchHtml?: (url: string) => Promise<string>
+  fetchVideo?: typeof fetch
   fetchMedia?: (url: string, referer?: string) => Promise<Buffer>
   /** 语音转写配置 */
   asr?: { apiKey: string; baseUrl?: string; model?: string }
@@ -76,14 +81,38 @@ export async function ingest(input: IngestInput, ctx: IngestContext): Promise<In
   const progress = (event: ProgressEvent) => ctx.onProgress?.(event)
 
   progress({ stage: 'resolve', message: '正在读取资源…' })
+  const failures: IngestBatchResult['failures'] = []
+  const checkpoint = ctx.taskId ? new CaptureCheckpoint(ctx.taskId, message =>
+    progress({ stage: 'resolve', message })) : undefined
+  if (ctx.taskId && (input.kind === 'url' || input.kind === 'file')) {
+    const resumed = await resumeTranscript(ctx, ctx.taskId, input.kind === 'url' ? input.url : input.path)
+    if (resumed) return { receipts: [resumed], failures }
+  }
+  const receipts: Receipt[] = []
+  if (ctx.taskId && input.kind === 'paths') {
+    const paths = []
+    for (const uri of input.paths) {
+      try {
+        const saved = await resumeTranscript(ctx, ctx.taskId, uri)
+        if (saved) receipts.push(saved)
+        else paths.push(uri)
+      } catch (error) {
+        failures.push({ uri, message: error instanceof Error ? error.message : String(error) })
+      }
+    }
+    input = { kind: 'paths', paths }
+  }
   const resolved = await resolveInputs(input, {
     fetchHtml: ctx.fetchHtml,
+    fetchVideo: ctx.fetchVideo,
     fetchMedia: ctx.fetchMedia,
-    asr: ctx.asr,
-    visual: ctx.visual,
+    demoMode: ctx.demoMode,
+    asr: ctx.demoMode || !ctx.asr ? undefined : { ...ctx.asr, checkpoint },
+    onFailure: (uri, message) => failures.push({ uri, message }),
+    visual: ctx.demoMode ? undefined : ctx.visual,
   })
 
-  if (resolved.length === 0) throw new Error('没有找到可导入的内容')
+  if (!receipts.length && resolved.length === 0) throw new Error(failures[0]?.message ?? '没有找到可导入的内容')
 
   if (ctx.replacementFor && resolved.length !== 1)
     throw new Error('重新抽取需要唯一的资料来源')
@@ -101,11 +130,11 @@ export async function ingest(input: IngestInput, ctx: IngestContext): Promise<In
       const message = error instanceof Error ? error.message : String(error)
       progress({ stage: 'error', message: `${item.doc.title || item.uri}：${message}` })
       return { failure: { uri: item.uri, message } }
+    } finally {
+      await item.doc.cleanup?.()
     }
   })
 
-  const receipts: Receipt[] = []
-  const failures: Array<{ uri: string; message: string }> = []
   for (const outcome of outcomes) {
     if ('receipt' in outcome && outcome.receipt) receipts.push(outcome.receipt)
     if ('failure' in outcome && outcome.failure) failures.push(outcome.failure)
@@ -119,6 +148,38 @@ export async function ingest(input: IngestInput, ctx: IngestContext): Promise<In
   return { receipts, failures }
 }
 
+/** After a crash or model failure, reuse the saved passages and any finished analysis. */
+async function resumeTranscript(ctx: IngestContext, task: string, uri: string): Promise<Receipt | null> {
+  const row = ctx.db.get<{
+    id: string; title: string; kind: 'audio' | 'video'; digest: string | null; report: string | null
+  }>(`SELECT id,title,kind,digest,report FROM source WHERE uri=? AND removed_at IS NULL
+      AND kind IN ('audio','video') AND json_valid(meta) AND json_extract(meta,'$.captureTask')=?`, uri, task)
+  if (!row) return null
+  const stats = ctx.db.get<{ n: number; chars: number }>(
+    'SELECT count(*) n,sum(length(text)) chars FROM passage WHERE source_id=?', row.id)
+  if (!stats?.n) return null
+  const opts = { runtime: ctx.runtime, modelRef: ctx.strongModel, fastModel: ctx.fastModel }
+  if (!row.digest || (!row.report && stats.chars >= 40)) {
+    if (ctx.demoMode || !hasUsableConnection(ctx.runtime)) throw new Error('转写已保存，请检查模型连接后重试')
+    ctx.onProgress?.({ stage: 'extract', message: '已恢复转写，正在补全导读和精读报告…' })
+    if (!row.digest && !await buildTranscriptDigest(ctx.db, row.id, opts)) {
+      throw new Error('转写已保存，导读生成失败，请检查模型连接后重试')
+    }
+    if (!row.report && stats.chars >= 40 && !await generateReport(ctx.db, row.id, opts)) {
+      throw new Error('原文和导读已保存，精读报告生成失败，请检查模型连接后重试')
+    }
+  }
+  setStatus(ctx.db, row.id, 'ready')
+  const claims = ctx.db.get<{ n: number }>(
+    'SELECT count(*) n FROM claim JOIN passage ON passage.id=claim.passage_id WHERE passage.source_id=?', row.id)?.n ?? 0
+  return {
+    sourceId: row.id, kind: row.kind, title: row.title, duplicate: false, passages: stats.n,
+    claimsExtracted: claims, claimsKept: claims, claimsDropped: 0, digest: true, dropReasons: {},
+    newConcepts: 0, conceptsTouched: 0, edgesCreated: 0, contradictions: 0, corroborations: 0,
+    failedPassages: 0, models: [ctx.strongModel], durationMs: 0,
+  }
+}
+
 async function ingestDoc(doc: ParsedDoc, uri: string, ctx: IngestContext): Promise<Receipt> {
   const started = Date.now()
   const progress = (event: ProgressEvent) => ctx.onProgress?.(event)
@@ -130,7 +191,6 @@ async function ingestDoc(doc: ParsedDoc, uri: string, ctx: IngestContext): Promi
   const text = documentText(doc)
   const contentStats = longFormLength(text)
   const contentHash = sha256(text)
-  const rawPath = await saveRaw(doc, uri, text, contentHash)
 
   const existing = ctx.db.get<{ id: string; uri: string; claims: number; removed_at: number | null }>(
     `SELECT s.id, s.uri, s.removed_at,
@@ -165,6 +225,8 @@ async function ingestDoc(doc: ParsedDoc, uri: string, ctx: IngestContext): Promi
   }
   // 同内容可能来自不同网址。只有同一来源的重试才替换旧行，写入失败时旧行保持可用。
   const retry = ctx.replacementFor ?? (existing?.uri === uri ? existing.id : null)
+  const rawPath = await saveRaw(doc, text, contentHash)
+  if (doc.cleanup) doc.meta.filePath = rawPath
   const sourceId = ulid()
   const finish = (receipt: Receipt) => {
     if (retry) {
@@ -192,7 +254,7 @@ async function ingestDoc(doc: ParsedDoc, uri: string, ctx: IngestContext): Promi
       'zh',
       doc.trust,
       doc.quality < 0.4 ? 'low_quality' : 'ok',
-      null,
+      typeof doc.meta.durationMs === 'number' ? doc.meta.durationMs : null,
       JSON.stringify(doc.meta),
       Date.now(),
     )
@@ -269,6 +331,10 @@ async function ingestDoc(doc: ParsedDoc, uri: string, ctx: IngestContext): Promi
 
     // 视频/音频：整篇转写一次理解（术语求证 → 全文导读），不逐片段碎抽
     if (usesTranscriptPipeline(doc.kind) && canUseModel) {
+      // Mark only after all passages have been saved. A crash before here must re-resolve.
+      if (ctx.taskId) ctx.db.run(
+        "UPDATE source SET meta=json_set(meta,'$.captureTask',?) WHERE id=?", ctx.taskId, sourceId,
+      )
       progress({ stage: 'extract', message: '正在通读完整转写并生成导读…' })
       try {
         // 术语求证是质量关键单程调用：走强模型（flash 额度耗尽时会静默返回 0 条）
@@ -289,17 +355,21 @@ async function ingestDoc(doc: ParsedDoc, uri: string, ctx: IngestContext): Promi
         /* 整理失败退回原始转写 */
       }
       progress({ stage: 'persist', message: '正在生成导读与中文精读报告…' })
-      const [transcriptDigest] = await Promise.all([
+      const [transcriptDigest, report] = await Promise.all([
         buildTranscriptDigest(ctx.db, sourceId, {
           runtime: ctx.runtime,
           modelRef: ctx.strongModel,
-        }),
+        }).catch(() => null),
         generateReport(ctx.db, sourceId, {
           runtime: ctx.runtime,
           modelRef: ctx.strongModel,
           fastModel: ctx.fastModel,
         }).catch(() => null),
       ])
+      if (ctx.taskId && (!transcriptDigest || (!report && text.trim().length >= 40))) {
+        throw new Error(transcriptDigest ? '原文和导读已保存，精读报告生成失败，请检查模型连接后重试' :
+          '转写已保存，导读生成失败，请检查模型连接后重试')
+      }
       const boundClaimIds = new Set<string>()
       if (transcriptDigest) {
         for (const item of [
@@ -503,14 +573,6 @@ async function ingestDoc(doc: ParsedDoc, uri: string, ctx: IngestContext): Promi
         }
       }
     } else {
-      if (claimsKept > 0) {
-        progress({ stage: 'persist', message: '正在建立语义索引…' })
-        try {
-          await embedSourceClaims(ctx.db, sourceId, ctx.runtime)
-        } catch {
-          /* 向量失败不影响入库，检索自动退回关键词 */
-        }
-      }
       // 演示模式或没有可用模型：原文已入库，停在「仅原文」，不标失败。
       setStatus(ctx.db, sourceId, 'raw')
     }
@@ -568,7 +630,9 @@ async function ingestDoc(doc: ParsedDoc, uri: string, ctx: IngestContext): Promi
       /* 运行记录可能还没创建 */
     }
     try {
-      setStatus(ctx.db, sourceId, 'failed', message)
+      setStatus(ctx.db, sourceId,
+        ctx.taskId && usesTranscriptPipeline(doc.kind) && ctx.db.get('SELECT 1 FROM passage WHERE source_id=?', sourceId)
+          ? 'raw' : 'failed', message)
     } catch {
       /* 源记录可能还没创建 */
     }
@@ -576,27 +640,28 @@ async function ingestDoc(doc: ParsedDoc, uri: string, ctx: IngestContext): Promi
   }
 }
 
-async function saveRaw(
-  doc: ParsedDoc,
-  uri: string,
-  text: string,
-  hash: string,
-): Promise<string> {
+async function saveRaw(doc: ParsedDoc, text: string, hash: string): Promise<string> {
   const dir = rawDir()
   const filePath = typeof doc.meta.filePath === 'string' ? doc.meta.filePath : ''
-  if (filePath) {
-    const ext = path.extname(filePath).toLowerCase()
-    const target = path.join(dir, `${shortHash(hash, 24)}${ext}`)
-    try {
-      await fs.copyFile(filePath, target)
-      return target
-    } catch {
-      /* fall through */
+  // Two originals can produce the same transcript. Never overwrite one with the other.
+  const temp = path.join(dir, ulid() + '.part')
+  try {
+    let ext = '.md'
+    if (filePath) {
+      ext = path.extname(filePath).toLowerCase()
+      await fs.copyFile(filePath, temp)
+      const digest = createHash('sha256')
+      for await (const chunk of createReadStream(temp)) digest.update(chunk)
+      hash = digest.digest('hex')
+    } else {
+      await fs.writeFile(temp, text, { mode: 0o600 })
     }
+    const target = path.join(dir, hash + ext)
+    await fs.rename(temp, target)
+    return target
+  } finally {
+    await fs.unlink(temp).catch(() => {})
   }
-  const target = path.join(dir, `${shortHash(hash, 24)}.md`)
-  await fs.writeFile(target, text, 'utf8')
-  return target
 }
 
 function sum(record: Record<string, number>): number {

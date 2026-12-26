@@ -3,7 +3,7 @@ import { lazy, Suspense, useCallback, useEffect, useState } from 'react'
 import type { RepairReport } from '../shared/desk.js'
 import type { AskScope } from '../shared/models.js'
 import type { PublicSettings } from '../shared/protocol.js'
-import { AnswerView } from './components/AnswerView.js'
+import { ActivityCenter } from './components/ActivityCenter.js'
 import { GlobalSearch } from './components/GlobalSearch.js'
 import { Icon, type IconName } from './components/Icon.js'
 import { ItemView } from './components/ItemView.js'
@@ -12,11 +12,12 @@ import { Onboarding } from './components/Onboarding.js'
 import { ThreadsView } from './components/ThreadsView.js'
 import { DeskView, type DeskMode } from './components/DeskView.js'
 import { TodayView } from './components/TodayView.js'
-import { WeeklyView } from './components/WeeklyView.js'
-import { WriteView } from './components/WriteView.js'
 import { Tooltip, SidebarGrip, UndoRemoval, usePosition, Skeleton } from './workspace.js'
 import { applyTheme } from './theme.js'
 
+const WeeklyView = lazy(() => import('./components/WeeklyView.js').then(module => ({ default: module.WeeklyView })))
+const WriteView = lazy(() => import('./components/WriteView.js').then(module => ({ default: module.WriteView })))
+const AnswerView = lazy(() => import('./components/AnswerView.js').then(module => ({ default: module.AnswerView })))
 const SettingsView = lazy(async () => {
   const { SettingsView } = await import('./components/SettingsView.js')
   return { default: SettingsView }
@@ -82,7 +83,7 @@ export function App({ initialRepair }: { initialRepair: RepairReport | null }) {
   const [showOnboarding, setShowOnboarding] = useState(false)
 
   const [collapsed, setCollapsed] = useState(() => localStorage.getItem('kg.rail') === '1')
-  const [width, setWidth] = useState(() => Number(localStorage.getItem('kg.width')) || 224)
+  const [width, setWidth] = useState(() => Math.max(200, Math.min(320, Number(localStorage.getItem('kg.width')) || 224)))
   const [removed, setRemoved] = useState<string[]>([])
   const [capture, setCapture] = useState(0)
   const [dragging, setDragging] = useState(false)
@@ -237,6 +238,7 @@ export function App({ initialRepair }: { initialRepair: RepairReport | null }) {
   const [notice, setNotice] = useState(
     !initialRepair ? '' : initialRepair.status === 'blocked' ? '资料库待检查' : '资料库已修复',
   )
+  const [restoreLocked, setRestoreLocked] = useState(false)
   const [preference, setPreference] = useState('')
   const openSettings = useCallback((section?: unknown) => {
     if (section === '备份与恢复') setNotice('')
@@ -306,8 +308,9 @@ export function App({ initialRepair }: { initialRepair: RepairReport | null }) {
 
   async function dropFiles(files: File[]) {
     try {
+      setDropError('')
       const paths = files.map(file => window.kg.pathForFile(file)).filter(Boolean)
-      if (!paths.length) throw new Error('无法读取拖入的文件')
+      if (paths.length !== files.length || !paths.length) throw new Error('部分文件的路径不可用，请重新选择')
       await window.kg.ingest({ kind: 'paths', paths })
       openLibrary('list')
     } catch (err) { setDropError(String(err)) }
@@ -336,22 +339,25 @@ export function App({ initialRepair }: { initialRepair: RepairReport | null }) {
   }
 
   return (
-    <div className={collapsed ? 'app rail-small' : 'app'} style={{ '--rail': width + 'px' } as React.CSSProperties}
+    <div inert={restoreLocked} className={collapsed ? 'app rail-small' : 'app'} style={{ '--rail': width + 'px' } as React.CSSProperties}
       onDragOver={e => {
         if (!e.dataTransfer.types.includes('Files')) return
         e.preventDefault()
-        if (!showOnboarding && !searchOpen && !document.querySelector('.notes-view .desk-editor')) setDragging(true)
+        if (!showOnboarding && !searchOpen && !document.querySelector('[role="dialog"], .notes-view .desk-editor')) setDragging(true)
       }}
       onDragLeave={e => { if (!e.relatedTarget) setDragging(false) }}
       onDrop={e => {
         setDragging(false)
         if (e.defaultPrevented || !e.dataTransfer.files.length) return
         e.preventDefault()
-        if (!showOnboarding && !searchOpen) void dropFiles(Array.from(e.dataTransfer.files))
+        if (!showOnboarding && !searchOpen && !document.querySelector('[role="dialog"], .notes-view .desk-editor'))
+          void dropFiles(Array.from(e.dataTransfer.files))
       }}>
       {dragging && <div className="drop-veil">松开以存入资料库</div>}
+      {(dropError || removed.length > 0) && <div className="workspace-alerts">
       {dropError && <div className="undo-toast" role="alert">{dropError}<button className="btn" onClick={() => setDropError('')}>关闭</button></div>}
       {removed.length > 0 && <UndoRemoval key={removed.join()} ids={removed} done={finishUndo} />}
+      </div>}
       <aside className="sidebar" inert={showOnboarding || searchOpen}>
         <SidebarGrip collapsed={collapsed} toggle={toggleRail} width={width}
           resize={v => setWidth(Math.round(Math.max(200, Math.min(v, 320))))} />
@@ -403,6 +409,14 @@ export function App({ initialRepair }: { initialRepair: RepairReport | null }) {
               {notice}
             </button>
           )}
+          <ActivityCenter showJobs={() => {
+            openLibrary('list')
+            requestAnimationFrame(() => {
+              const panel = document.querySelector<HTMLElement>('.job-panel')
+              panel?.focus({ preventScroll: true })
+              panel?.scrollIntoView({ block: 'nearest' })
+            })
+          }} />
           {navButton('settings', '设置', openSettings)}
         </div>
       </aside>
@@ -427,13 +441,15 @@ export function App({ initialRepair }: { initialRepair: RepairReport | null }) {
             onChanged={onChanged}
           />
         ) : view && view.kind === 'weekly' ? (
-          <WeeklyView
-            refreshKey={refreshKey}
-            onBack={closeView}
-            onOpenItem={startReading}
-            onResearch={research}
-            onWriteArticle={(ids) => askWrite(ids, undefined, true)}
-          />
+          <Suspense fallback={<Skeleton />}>
+            <WeeklyView
+              refreshKey={refreshKey}
+              onBack={closeView}
+              onOpenItem={startReading}
+              onResearch={research}
+              onWriteArticle={(ids) => askWrite(ids, undefined, true)}
+            />
+          </Suspense>
         ) : view && view.kind === 'threads' ? (
           <ThreadsView
             refreshKey={refreshKey}
@@ -442,31 +458,35 @@ export function App({ initialRepair }: { initialRepair: RepairReport | null }) {
             onBack={closeView}
           />
         ) : view && view.kind === 'write' ? (
-          <WriteView
-            key={`${view.sourceIds.join(',')}${view.topic ? `|${view.topic}` : ''}${view.brief ? '|brief' : ''}`}
-            sourceIds={view.sourceIds}
-            initialTopic={view.topic}
-            brief={view.brief}
-            hasConnection={hasConnection}
-            onOpenSettings={() => openSettings('模型与服务')}
-            onOpenSource={openItem}
-            onOpenNote={(id) => openNote(id)}
-            onBack={closeView}
-          />
+          <Suspense fallback={<Skeleton />}>
+            <WriteView
+              key={`${view.sourceIds.join(',')}${view.topic ? `|${view.topic}` : ''}${view.brief ? '|brief' : ''}`}
+              sourceIds={view.sourceIds}
+              initialTopic={view.topic}
+              brief={view.brief}
+              hasConnection={hasConnection}
+              onOpenSettings={() => openSettings('模型与服务')}
+              onOpenSource={openItem}
+              onOpenNote={(id) => openNote(id)}
+              onBack={closeView}
+            />
+          </Suspense>
         ) : view && view.kind === 'answer' ? (
-          <AnswerView
-            question={view.question}
-            scope={view.scope}
-            compareIds={view.compareIds}
-            writeIds={view.writeIds}
-            autoResearch={view.autoResearch ?? settings?.autoResearch ?? false}
-            hasConnection={hasConnection}
-            onOpenSettings={() => openSettings('模型与服务')}
-            onOpenSource={openItem}
-            onBack={backFromAnswer}
-            onFollowUp={ask}
-            onOpenNote={(id) => openNote(id)}
-          />
+          <Suspense fallback={<Skeleton />}>
+            <AnswerView
+              question={view.question}
+              scope={view.scope}
+              compareIds={view.compareIds}
+              writeIds={view.writeIds}
+              autoResearch={view.autoResearch ?? settings?.autoResearch ?? false}
+              hasConnection={hasConnection}
+              onOpenSettings={() => openSettings('模型与服务')}
+              onOpenSource={openItem}
+              onBack={backFromAnswer}
+              onFollowUp={ask}
+              onOpenNote={(id) => openNote(id)}
+            />
+          </Suspense>
         ) : tab === 'today' ? (
           <TodayView
             onReview={()=>openDesk('复习')}
@@ -510,7 +530,7 @@ export function App({ initialRepair }: { initialRepair: RepairReport | null }) {
           />
         ) : (
           <Suspense fallback={<Skeleton />}>
-            <SettingsView key={preference} initialSection={preference} demoMode={settings?.demoMode ?? false} onSaved={onChanged} />
+            <SettingsView onRestoreLock={setRestoreLocked} key={preference} initialSection={preference} demoMode={settings?.demoMode ?? false} onSaved={onChanged} />
           </Suspense>
         )}
       </main>

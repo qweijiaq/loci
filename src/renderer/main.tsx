@@ -1,12 +1,15 @@
 import { StrictMode } from 'react'
 import { createRoot } from 'react-dom/client'
 
+import { watchActivity } from './activity.js'
 import { App } from './App.js'
 import { ErrorBoundary } from './components/ErrorBoundary.js'
 import './styles.css'
 import { applyTheme, cachedTheme } from './theme.js'
 
 applyTheme(cachedTheme())
+const unsubscribe = watchActivity()
+window.addEventListener('pagehide', unsubscribe, { once: true })
 
 const root = document.getElementById('root')
 if (!root) throw new Error('root not found')

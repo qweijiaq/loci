@@ -6,6 +6,7 @@ import { describe, expect, it } from 'vitest'
 
 import { parseCodeFile } from '../src/core/ingest/code.js'
 import { htmlToMarkdown } from '../src/core/ingest/markdown.js'
+import { resolveInputs } from '../src/core/ingest/resolve.js'
 import { parseSubtitle } from '../src/core/ingest/subtitle.js'
 
 async function tempFile(name: string, content: string): Promise<string> {
@@ -14,6 +15,13 @@ async function tempFile(name: string, content: string): Promise<string> {
   await fs.writeFile(file, content, 'utf8')
   return file
 }
+
+it('演示模式在读取音轨之前提示用户导入字幕', async () => {
+  const file = await tempFile('demo.wav', 'only a fixture')
+  try {
+    await expect(resolveInputs({ kind: 'file', path: file }, { demoMode: true })).rejects.toThrow(/演示模式.*字幕/)
+  } finally { await fs.rm(path.dirname(file), { recursive: true, force: true }) }
+})
 
 describe('htmlToMarkdown', () => {
   it('keeps headings and lists', () => {

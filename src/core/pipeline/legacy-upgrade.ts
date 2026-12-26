@@ -12,7 +12,7 @@ export function listLegacySources(db: Db): LegacySource[] {
   return db.all<LegacySource>(
     `SELECT s.id, s.title
      FROM source s
-     WHERE s.digest IS NULL
+     WHERE s.digest IS NULL AND s.removed_at IS NULL
        AND s.status <> 'processing'
        AND EXISTS (
          SELECT 1 FROM claim c
@@ -29,33 +29,23 @@ export async function upgradeLegacySource(
   sourceId: string,
   options: DigestOptions & { runtime: AiRuntime },
 ): Promise<boolean> {
-  db.run(
-    `UPDATE source SET status = 'processing', status_error = NULL, processed_at = NULL WHERE id = ?`,
-    sourceId,
+  const locked = db.run(
+    `UPDATE source SET status='processing', status_error=NULL WHERE id=? AND removed_at IS NULL
+      AND status <> 'processing'`, sourceId,
   )
+  if (!locked.changes) return false
+  let generated = false
   try {
-    const digest = await generateDigest(db, sourceId, options)
-    if (!digest) {
-      db.run(
-        `UPDATE source SET status = 'raw', status_error = '导读生成失败', processed_at = ? WHERE id = ?`,
-        Date.now(),
-        sourceId,
-      )
-      return false
-    }
-    db.run(
-      `UPDATE source SET status = 'ready', status_error = NULL, processed_at = ? WHERE id = ?`,
-      Date.now(),
-      sourceId,
-    )
-    return true
+    generated = Boolean(await generateDigest(db, sourceId, options))
   } catch (error) {
     console.error('[legacy-upgrade] failed', sourceId, error)
-    db.run(
-      `UPDATE source SET status = 'raw', status_error = '导读生成失败', processed_at = ? WHERE id = ?`,
-      Date.now(),
-      sourceId,
-    )
-    return false
   }
+  // 无论移走、失败还是被另一份编辑抢先，都释放本次占用的 processing 状态。
+  const result = db.run(
+    `UPDATE source SET status = CASE WHEN digest IS NULL THEN 'raw' ELSE 'ready' END,
+      status_error = CASE WHEN digest IS NULL THEN '导读生成失败' ELSE NULL END,
+      processed_at = CASE WHEN digest IS NULL THEN ? ELSE processed_at END
+      WHERE id=? AND status='processing'`, Date.now(), sourceId,
+  )
+  return generated && result.changes > 0
 }

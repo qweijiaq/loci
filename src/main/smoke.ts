@@ -217,7 +217,7 @@ export interface SmokeDeps {
   renderPage: (url: string) => Promise<string>
   fetchMedia: (url: string, referer?: string) => Promise<Buffer>
   asrConfig: () => { apiKey: string; baseUrl?: string } | undefined
-  executeDiscovery: (trigger: 'scheduled' | 'manual', forcedSeed?: DiscoverySeed) => Promise<void>
+  executeDiscovery: typeof import('./runtime.js').executeDiscovery
   jobSnapshot: () => IngestJobState
   knownSourceUrls: () => Set<string>
   queueDigest: (sourceId: string) => void
@@ -722,7 +722,15 @@ async function runUiSmoke(): Promise<void> {
     const similarSourcesButton = includesButton(await showSettings('资料与存储'), '检查相似来源')
     await showSettings('用量与预算')
     const budgetVisible=Boolean(await waitFor(()=>includesButton(document.querySelector('.settings-block:not([hidden])'),'保存预算'),2000))
-    const libraryCheck = includesButton(await showSettings('备份与恢复'), '检查资料库')
+    await showSettings('备份与恢复')
+    const checkButton = document.querySelector('.library-check button')
+    checkButton?.focus()
+    const focused = document.activeElement === checkButton
+    checkButton?.click()
+    await sleep(0)
+    const checking = checkButton?.disabled || document.querySelector('.library-check')?.innerText.includes('解码器可启动')
+    const libraryCheck = Boolean(focused && checking && await waitFor(() =>
+      document.querySelector('.library-check')?.innerText.includes('解码器可启动') && !checkButton?.disabled, 5000))
     await openLibraryTab('专题与复习')
     const deskButton = label => [...document.querySelectorAll('.desk button')].find(b=>b.innerText.trim()===label)
     const draftTabs = document.querySelectorAll('.desk-tabs button').length===3
@@ -1255,9 +1263,11 @@ async function runVideoSmoke(): Promise<void> {
   const url = process.env.KG_VIDEO_URL?.trim() || 'https://www.bilibili.com/video/BV1GJ411x7h7'
   const doc = await parseVideoUrl(url, {
     fetchHtml: renderPage,
+    fetchVideo: (input, init) => net.fetch(input instanceof URL ? input.href : input, init),
     fetchMedia,
     asr: asrConfig(),
   })
+  await doc.cleanup?.()
   const chars = doc.blocks.reduce((total, block) => total + block.text.length, 0)
   process.stdout.write(
     `VIDEO_SMOKE_RESULT ${JSON.stringify({
@@ -1769,7 +1779,38 @@ for layer in encoder_layers:
   await window.loadFile(path.join(__dirname, '..', 'renderer', 'index.html'))
   await new Promise((resolve) => setTimeout(resolve, 1500))
 
+  // 截图前核对页面身份。按钮顺序、保存状态或路由变动不能让上一屏冒充目标页面。
+  const scenes: Record<string,string> = {
+    '00-today':'.today-read-card', '00b-reading':'.item-view-reading', '00d-reading-hover':'.item-passage',
+    '00c-reading-digest':'.item-digest-meta', '01-inbox':'.inbox-row', '02-item':'.item-view .item-title',
+    '03-answer':'.answer-done', '04-settings':'.preferences', '05-settings-models':'.conn-grid',
+    '05b-settings-discovery':'.preferences', '06-chips':'.model-search input', '07-threads':'.threads-view',
+    '08-notes':'.notes-view', '08b-expanded':'.note-detail', '09-write':'.write-view .write-markdown',
+    '09c-write-edit':'.write-editor-input', '09b-write-dark':'[data-theme=dark] .write-view',
+    '10-topics':'.topic-card', '10b-topic-detail':'.topic-detail', '10c-topics-merge':'.topics-view',
+    '10d-topics-graph':'.topic-graph-node', '11-discovery':'.thoughts-view', '12-weekly':'.weekly-view',
+    '13-desk':'.desk-tabs button:nth-child(1)[aria-pressed=true]',
+    '13-1':'.desk-tabs button:nth-child(2)[aria-pressed=true]',
+    '13-2':'.desk-tabs button:nth-child(3)[aria-pressed=true]',
+    '14-research':'.today-research-kicker','15-search':'.palette-input',
+    '20-today-dark':'[data-theme=dark] .today-view', '21-item-dark':'[data-theme=dark] .item-view',
+    '22-settings-dark':'[data-theme=dark] .preferences', '23-narrow':'.today-view',
+  }
   const capture = async (name: string) => {
+    const screen = name.replace(/\.png$/, '')
+    const settingsLabel = screen.startsWith('settings-') ? screen.slice(9)
+      : screen === '05-settings-models' ? '模型与服务' : screen === '05b-settings-discovery' ? '研究与订阅' : ''
+    const selector = settingsLabel ? '.settings-index [aria-current=page]' : scenes[screen]
+    if (!selector) throw Error(`缺少截图检查 ${screen}`)
+    const state = await window.webContents.executeJavaScript(`(() => {
+      const target = [...document.querySelectorAll(${JSON.stringify(selector)})].find(row=>row.getClientRects().length>0)
+      const actual = document.querySelector('.main .main-inner')?.className
+      const main = document.querySelector('.main')
+      return { found:Boolean(target), text:target?.textContent?.trim(), actual, overflow:main.scrollWidth-main.clientWidth }
+    })()`)
+    if (!state.found || (settingsLabel && state.text !== settingsLabel) || state.overflow > 1) {
+      throw Error(`截图页面不符或存在横向溢出 ${name} ${state.actual} · ${state.overflow}px`)
+    }
     const image = await window.webContents.capturePage()
     fs.writeFileSync(path.join(outDir, name), image.toPNG())
   }
@@ -1777,24 +1818,10 @@ for layer in encoder_layers:
   const clickNav = async (label: string) => {
     await window.webContents.executeJavaScript(
       `(() => {
-        const items = [...document.querySelectorAll('.nav-item')]
+        const items = [...document.querySelectorAll('.nav-item, .nav-shortcut')]
         const target = items.find((item) => item.textContent?.includes(${JSON.stringify(label)}))
         if (target) target.click()
         return Boolean(target)
-      })()`,
-    )
-    await new Promise((resolve) => setTimeout(resolve, 700))
-  }
-
-  const clickLibraryTab = async (label: string) => {
-    await clickNav('资料')
-    await window.webContents.executeJavaScript(
-      `(() => {
-        const tab = [...document.querySelectorAll('.library-switch button')].find(
-          (button) => button.textContent?.trim() === ${JSON.stringify(label)},
-        )
-        tab?.click()
-        return Boolean(tab)
       })()`,
     )
     await new Promise((resolve) => setTimeout(resolve, 700))
@@ -1813,6 +1840,16 @@ for layer in encoder_layers:
   )
   await clickNav('今天')
   await capture('00-today.png')
+  await window.webContents.executeJavaScript("document.querySelector('.sidebar-search').click()")
+  await new Promise(resolve => setTimeout(resolve, 400))
+  await capture('15-search.png')
+  await window.webContents.executeJavaScript("document.querySelector('.palette-backdrop').click()")
+  await new Promise(resolve => setTimeout(resolve, 300))
+  for (const [index, mode] of ['research', 'read'].entries()) {
+    await window.webContents.executeJavaScript(`document.querySelectorAll('.today-mode-switch button')[${1 - index}].click()`)
+    await new Promise(resolve => setTimeout(resolve, 500))
+    if (mode === 'research') await capture('14-research.png')
+  }
   await window.webContents.executeJavaScript(
     `(() => {
       document.querySelector('.today-read-card .btn-primary')?.click()
@@ -1853,7 +1890,7 @@ for layer in encoder_layers:
     })()`,
   )
   await new Promise((resolve) => setTimeout(resolve, 600))
-  await clickLibraryTab('列表')
+  await clickNav('资料')
   await capture('01-inbox.png')
 
   await window.webContents.executeJavaScript(
@@ -1908,7 +1945,10 @@ for layer in encoder_layers:
       document.documentElement.dataset.theme = 'light'
       document.documentElement.style.colorScheme = 'light'
       localStorage.removeItem('kg.writePreview')
-      document.querySelector('.write-view .item-head-actions button')?.click()
+      const back = [...document.querySelectorAll('.write-view .item-head-actions button')]
+        .find(button => button.textContent?.trim()==='返回')
+      if (!back) throw Error('未找到写作页的返回按钮')
+      back.click()
       return true
     })()`,
   )
@@ -1924,9 +1964,12 @@ for layer in encoder_layers:
     `(() => { document.querySelector('.item-back')?.click(); return true })()`,
   )
   await new Promise((resolve) => setTimeout(resolve, 700))
+  await clickNav('资料')
   await window.webContents.executeJavaScript(
     `(async () => {
       const sleep = (ms) => new Promise((r) => setTimeout(r, ms))
+      document.querySelector('.library-desk .head-actions [aria-expanded=false]')?.click()
+      await sleep(250)
       const input = document.querySelector('.inbox-input')
       const setter = Object.getOwnPropertyDescriptor(HTMLTextAreaElement.prototype, 'value').set
       setter.call(input, '自注意力为什么需要位置编码？')
@@ -1944,135 +1987,66 @@ for layer in encoder_layers:
       return false
     })()`,
   )
+  await new Promise(resolve => setTimeout(resolve, 650))
+  if (!await window.webContents.executeJavaScript("Boolean(document.querySelector('.answer-question'))")) {
+    throw Error('资料提问未打开回答页')
+  }
+  const heading = await window.webContents.executeJavaScript("document.querySelector('.answer-head')?.textContent || ''")
+  if (!heading.includes('相关要点') || heading.includes('AI 综合')) throw Error('本地检索结果标题和来源不符')
+  if (await window.webContents.executeJavaScript("Boolean(document.querySelector('.conflict-row'))"))
+    throw Error('含义相近的示例原句不应标成观点冲突')
   await capture('03-answer.png')
 
   await clickNav('设置')
   await capture('04-settings.png')
 
-  await window.webContents.executeJavaScript(
-    `(() => { const main = document.querySelector('.main'); if (main) main.scrollTop = 9999; return true })()`,
-  )
-  await new Promise((resolve) => setTimeout(resolve, 500))
-  await capture('05-settings-models.png')
-
-  await window.webContents.executeJavaScript(
-    `(() => {
-      const advanced = [...document.querySelectorAll('button')].find(
-        (button) => button.textContent?.trim() === '高级设置',
-      )
-      advanced?.click()
-      return true
-    })()`,
-  )
-  await new Promise((resolve) => setTimeout(resolve, 500))
-  await window.webContents.executeJavaScript(
-    `(() => {
-      const target = document.querySelector('.discovery-feeds')
-      const main = document.querySelector('.main')
-      if (target) {
-        const top = target.getBoundingClientRect().top
-        if (main) main.scrollTop += top - 120
-      }
-      return true
-    })()`,
-  )
-  await new Promise((resolve) => setTimeout(resolve, 500))
-  await capture('05b-settings-discovery.png')
-
-  await window.webContents.executeJavaScript(
-    `(() => {
-      const main = document.querySelector('.main')
-      if (main) main.scrollTop = 0
-      const btn = [...document.querySelectorAll('button')].find((b) => b.textContent?.includes('补充模型'))
-      btn?.click()
-      return true
-    })()`,
-  )
-  await new Promise((resolve) => setTimeout(resolve, 600))
-  await capture('06-chips.png')
-
-  const openTodayResearch = async () => {
-    await clickNav('今天')
+  const settingsPage = async (label: string) => {
     await window.webContents.executeJavaScript(
-      `(() => {
-        const button = [...document.querySelectorAll('.today-mode-switch button')].find(
-          (item) => item.textContent?.trim() === '研究',
-        )
-        button?.click()
-        return true
-      })()`,
+      `[...document.querySelectorAll('.settings-index button')].find(b => b.textContent.trim() === ${JSON.stringify(label)}).click()`,
     )
-    await new Promise((resolve) => setTimeout(resolve, 500))
+    await new Promise(resolve => setTimeout(resolve, 500))
   }
-
-  await openTodayResearch()
+  await settingsPage('模型与服务')
+  await capture('05-settings-models.png')
   await window.webContents.executeJavaScript(
-    `(() => {
-      document.querySelectorAll('.today-grid .today-card')[0]
-        ?.querySelector('.today-link')
-        ?.click()
-      return true
+    `(async () => {
+      const trigger = document.querySelector('.model-dropdown .ui-select-trigger:not(:disabled)')
+      if (!trigger) return
+      trigger.scrollIntoView({block:'center', behavior:'instant'})
+      await new Promise(resolve => setTimeout(resolve, 150))
+      trigger.click()
     })()`,
   )
-  await new Promise((resolve) => setTimeout(resolve, 800))
+  await new Promise(resolve => setTimeout(resolve, 450))
+  if (!await window.webContents.executeJavaScript("document.activeElement.matches('.model-dropdown .model-search input')")) {
+    throw Error('模型选择展开后搜索框未聚焦')
+  }
+  await capture('06-chips.png')
+  await settingsPage('研究与订阅')
+  await capture('05b-settings-discovery.png')
+  for (const label of ['导入与导出', '资料与存储', '隐私与数据', '快捷键', '备份与恢复', '用量与预算', '自动周报', '关于忆所']) {
+    await settingsPage(label)
+    await capture(`settings-${label}.png`)
+  }
+  await settingsPage('阅读与外观')
+
+  await clickNav('研究记录')
   await capture('07-threads.png')
-  await window.webContents.executeJavaScript(
-    `(() => {
-      const back = [...document.querySelectorAll('button')].find(
-        (button) => button.textContent?.trim() === '返回今天',
-      )
-      back?.click()
-      return true
-    })()`,
-  )
-  await new Promise((resolve) => setTimeout(resolve, 500))
-
-  await openTodayResearch()
-  await window.webContents.executeJavaScript(
-    `(() => {
-      document.querySelectorAll('.today-grid .today-card')[1]
-        ?.querySelector('.today-row')
-        ?.click()
-      return true
-    })()`,
-  )
-  await new Promise((resolve) => setTimeout(resolve, 800))
+  await clickNav('笔记')
   await capture('08-notes.png')
-  await window.webContents.executeJavaScript(
-    `(() => {
-      const back = [...document.querySelectorAll('button')].find(
-        (button) => button.textContent?.trim() === '返回今天',
-      )
-      back?.click()
-      return true
-    })()`,
-  )
-  await new Promise((resolve) => setTimeout(resolve, 500))
-
-  await clickNav('今天')
-  await window.webContents.executeJavaScript(
-    `(() => {
-      const weekly = [...document.querySelectorAll('.today-head .head-actions button')].find(
-        (button) => button.textContent?.trim() === '本周',
-      )
-      weekly?.click()
-      return true
-    })()`,
-  )
-  await new Promise((resolve) => setTimeout(resolve, 800))
+  await window.webContents.executeJavaScript("document.querySelector('.note-row-head')?.click()")
+  await new Promise(resolve => setTimeout(resolve, 400))
+  await capture('08b-expanded.png')
+  await clickNav('专题与复习')
+  await capture('13-desk.png')
+  for (const index of [1, 2]) {
+    await window.webContents.executeJavaScript(`document.querySelectorAll('.desk-tabs button')[${index}].click()`)
+    await new Promise(resolve => setTimeout(resolve, 450))
+    await capture(`13-${index}.png`)
+  }
+  await clickNav('本周')
   await capture('12-weekly.png')
-  await window.webContents.executeJavaScript(
-    `(() => {
-      const back = [...document.querySelectorAll('button')].find(
-        (button) => button.textContent?.trim() === '返回今天',
-      )
-      back?.click()
-      return true
-    })()`,
-  )
-  await new Promise((resolve) => setTimeout(resolve, 500))
-
-  await clickLibraryTab('主题')
+  await clickNav('主题')
   await capture('10-topics.png')
   await window.webContents.executeJavaScript(
     `(() => {
@@ -2122,7 +2096,7 @@ for layer in encoder_layers:
   await new Promise((resolve) => setTimeout(resolve, 500))
   await capture('10c-topics-merge.png')
 
-  await clickLibraryTab('发现')
+  await clickNav('想法')
   await capture('11-discovery.png')
 
   // 深色回归:同一批关键视图再拍一遍,确认夜间不刺眼
@@ -2135,7 +2109,11 @@ for layer in encoder_layers:
   )
   await clickNav('今天')
   await capture('20-today-dark.png')
-  await clickLibraryTab('列表')
+  window.setSize(900, 760)
+  await new Promise(resolve => setTimeout(resolve, 500))
+  await capture('23-narrow.png')
+  window.setSize(1400, 900)
+  await clickNav('资料')
   await window.webContents.executeJavaScript(
     `(() => { document.querySelector('.inbox-row')?.click(); return true })()`,
   )

@@ -1,5 +1,9 @@
+import { jobStatus, useJobs } from '../activity.js'
+import { usePassageTools } from './usePassageTools.js'
 import { Feedback } from './Feedback.js'
 import { captureAnchor,useHighlights } from './useHighlights.js'
+import { useSourceEdits, type EditMode } from './useSourceEdits.js'
+import { useModalFocus } from './useModalFocus.js'
 import { ReaderDock } from './ReaderDock.js'
 import { useCallback, useEffect, useRef, useState } from 'react'
 
@@ -25,6 +29,8 @@ import {
   STATUS_LABELS,
   fullDateTime,
   middleEllipsis,
+  readingScrollBehavior,
+  sourceLabel,
   readError,
   relativeTime,
 } from '../lib.js'
@@ -83,6 +89,7 @@ export function ItemView({
   })
   const [translating, setTranslating] = useState(false)
   const [translationProgress, setTranslationProgress] = useState('')
+  const showPassageTools = usePassageTools()
   const [currentPassageId, setCurrentPassageId] = useState<string | null>(null)
   const [pointsOpen, setPointsOpen] = useState(false)
   const [reportBusy, setReportBusy] = useState(false)
@@ -90,6 +97,7 @@ export function ItemView({
   const [shareUrl, setShareUrl] = useState('')
   const [confirmRemove, setConfirmRemove] = useState(false)
   const [removing, setRemoving] = useState(false)
+  const [feedbackBusy, setFeedbackBusy] = useState(false)
   const [feedbackValue, setFeedbackValue] = useState<-1 | 1 | null>(null)
   const restoredReadingRef = useRef<string | null>(null)
   const [originalQuery, setOriginalQuery] = useState('')
@@ -111,7 +119,11 @@ export function ItemView({
   }, [])
   const [reloadKey, setReloadKey] = useState(0)
   // 三处手改：原文 / 导读 / 精读。各自独立的编辑草稿与编辑态。
-  const [editMode, setEditMode] = useState<'body' | 'digest' | 'report' | null>(null)
+  const [editMode, setEditMode] = useState<EditMode | null>(null)
+  const edits = useSourceEdits(activeId)
+  const [editHint, setEditHint] = useState('')
+  const [confirmRestore, setConfirmRestore] = useState(false)
+  const [confirmDiscard, setConfirmDiscard] = useState(false)
   const [bodyDraft, setBodyDraft] = useState('')
   const [digestForm, setDigestForm] = useState<SourceDigest | null>(null)
   const [reportForm, setReportForm] = useState<ReportDoc | null>(null)
@@ -187,7 +199,8 @@ export function ItemView({
     [onOpenItem],
   )
 
-  const retryJobRef = useRef<string | null>(null)
+  const [retryJob, setRetryJob] = useState<string | null>(null)
+  const jobs = useJobs()
 
   const retry = useCallback(async () => {
     setRetrying(true)
@@ -195,7 +208,7 @@ export function ItemView({
     setNotice('')
     try {
       const { jobId } = await window.kg.retrySource(activeId)
-      retryJobRef.current = jobId
+      setRetryJob(jobId)
       setNotice('已重新排队，完成后会自动显示整理后的内容')
     } catch (err) {
       setError(readError(err))
@@ -205,37 +218,26 @@ export function ItemView({
 
   // 跟踪「重新整理」任务：成功后旧记录会被删除换成新 id，这里自动切到新记录，避免 404
   useEffect(() => {
-    const off = window.kg.onJobs((state) => {
-      const target = retryJobRef.current
-      if (!target) return
-      const all = [
-        ...(state.running ? [state.running] : []),
-        ...state.pending,
-        ...state.finished,
-      ]
-      const job = all.find((entry) => entry.id === target)
-      if (!job) return
-      if (job.status === 'done') {
-        retryJobRef.current = null
-        setRetrying(false)
-        if (job.resultSourceId && job.resultSourceId !== activeId) {
-          // 用替换而非入栈：旧记录已被删除，返回不应再落回它
-          if (onReplaceItem) onReplaceItem(job.resultSourceId)
-          else if (onOpenItem) onOpenItem(job.resultSourceId)
-          else setActiveId(job.resultSourceId)
-        } else {
-          setReloadKey((key) => key + 1)
-        }
-        setNotice('已重新整理完成')
-      } else if (job.status === 'failed') {
-        retryJobRef.current = null
-        setRetrying(false)
-        setNotice('重新整理失败，已保留原内容')
-        setReloadKey((key) => key + 1)
-      }
-    })
-    return off
-  }, [activeId, onOpenItem, onReplaceItem])
+    if (!retryJob) return
+    const job = jobStatus(retryJob, jobs)
+    if (!job || (job !== 'cancelled' && (job.status === 'running' || job.status === 'queued'))) return
+    setRetryJob(null)
+    setRetrying(false)
+    if (job === 'cancelled') {
+      setNotice('已取消重新整理，原内容保留')
+    } else if (job.status === 'done') {
+      if (job.resultSourceId && job.resultSourceId !== activeId) {
+        if (onReplaceItem) onReplaceItem(job.resultSourceId)
+        else if (onOpenItem) onOpenItem(job.resultSourceId)
+        else setActiveId(job.resultSourceId)
+      } else setReloadKey(key => key + 1)
+      setNotice('已重新整理完成')
+    } else {
+      setNotice('重新整理失败，已保留原内容')
+      setError(job.error || '请稍后重试')
+      setReloadKey(key => key + 1)
+    }
+  }, [jobs, retryJob, activeId, onOpenItem, onReplaceItem])
 
   const regenerate = useCallback(async () => {
     setRegenerating(true)
@@ -243,7 +245,8 @@ export function ItemView({
     setNotice('')
     try {
       const result = await window.kg.regenerateDigest(activeId)
-      setNotice(result.ok ? '导读已经重新理好' : '这次没理好，原文还在，可以稍后再试')
+      if (result.ok) setNotice(result.extractive ? '模型未返回有效导读，已摘录原文要点' : '导读已更新')
+      else setError(result.message ?? '未生成新导读，已有内容已保留。')
       setReloadKey((key) => key + 1)
     } catch (err) {
       setError(readError(err))
@@ -347,45 +350,73 @@ export function ItemView({
   }, [activeId])
 
   const switchViewMode = useCallback((next: 'report' | 'reader' | 'digest') => {
+    if (savingEdit || (editMode && next === viewMode)) return
+    setConfirmRegen(null)
+    setConfirmRestore(false)
     setViewMode(next)
     if (next === 'reader') setPassagesOpen(true)
     setEditMode(null)
     setError('')
-  }, [])
+  }, [editMode, viewMode, savingEdit])
 
-  // —— 手改：原文 / 导读 / 精读 ——
-  const startEdit = useCallback(
-    (target?: 'body' | 'report' | 'digest') => {
-      if (!detail) return
-      const mode = target ?? viewMode
-      if (mode === 'reader' || mode === 'body') {
-        // 非音视频资料没有 transcriptClean，退回按段拼接的正文，避免打开空白框
-        setBodyDraft(
-          detail.bodyOverride ??
-            detail.transcriptClean ??
-            detail.passages.map((passage) => passage.text).join('\n\n'),
-        )
-        setEditMode('body')
-      } else if (mode === 'digest') {
-        const dg = detail.item?.digest ?? null
-        setDigestForm(dg)
-        setEditMode('digest')
-      } else if (mode === 'report' && detail.report) {
-        setReportForm(detail.report)
-        setEditMode('report')
-      }
-    },
-    [detail, viewMode],
-  )
+  useEffect(() => {
+    if (!editMode) return
+    const frame = requestAnimationFrame(() => {
+      const panel = document.querySelector('.item-edit-panel')
+      panel?.scrollIntoView({ block: 'nearest' })
+      panel?.querySelector<HTMLElement>('textarea, input')?.focus({ preventScroll: true })
+    })
+    return () => cancelAnimationFrame(frame)
+  }, [editMode])
 
-  const cancelEdit = useCallback(() => {
+  function startEdit(target?: EditMode) {
+    if (!detail || detail.item?.id !== activeId || savingEdit) return
+    const mode = target ?? (viewMode === 'reader' ? 'body' : viewMode)
+    const display = (draft: { restored: boolean; changed: boolean }) => {
+      setEditHint(draft.changed ? '资料有更新，已找回之前的草稿。请核对内容后再保存。'
+        : draft.restored ? '已找回本窗口未保存的修改' : '')
+    }
+    if (mode === 'body') {
+      const draft = edits.open('body',
+        detail.bodyOverride ?? detail.transcriptClean ?? detail.passages.map(p => p.text).join('\n\n'),
+        detail.bodyEditedAt)
+      setBodyDraft(draft.value)
+      display(draft)
+    } else if (mode === 'digest' && detail.item.digest) {
+      const draft = edits.open('digest', detail.item.digest, detail.digestEditedAt)
+      setDigestForm(draft.value)
+      display(draft)
+    } else if (mode === 'report' && detail.report) {
+      const draft = edits.open('report', detail.report, detail.reportEditedAt ?? detail.reportGeneratedAt)
+      setReportForm(draft.value)
+      display(draft)
+    } else return
+    setError('')
+    setNotice('')
+    setConfirmRegen(null)
+    setConfirmRestore(false)
+    setConfirmDiscard(false)
+    setEditMode(mode)
+  }
+
+  function closeEditor() {
     setEditMode(null)
     setDigestForm(null)
     setReportForm(null)
     setBodyDraft('')
-  }, [])
+    setConfirmDiscard(false)
+    requestAnimationFrame(() => document.querySelector<HTMLElement>('.item-edit-actions button')?.focus())
+  }
 
-  const saveEdit = useCallback(async () => {
+  function cancelEdit() {
+    if (!editMode || savingEdit) return
+    if (edits.available.has(editMode) && !confirmDiscard) { setConfirmDiscard(true); return }
+    edits.discard(editMode)
+    closeEditor()
+  }
+
+  async function saveEdit() {
+    if (!editMode || savingEdit) return
     setSavingEdit(true)
     setError('')
     try {
@@ -401,14 +432,15 @@ export function ItemView({
         await window.kg.saveReport(activeId, reportForm)
         setNotice('精读报告已保存')
       }
-      setEditMode(null)
+      edits.discard(editMode)
+      closeEditor()
       setReloadKey((key) => key + 1)
     } catch (err) {
       setError(readError(err))
     } finally {
       setSavingEdit(false)
     }
-  }, [editMode, bodyDraft, digestForm, reportForm, activeId])
+  }
 
   const doRegenerateDigest = useCallback(async () => {
     setConfirmRegen(null)
@@ -458,7 +490,7 @@ export function ItemView({
     const timer = setTimeout(() => {
       document
         .querySelector(`[data-passage-id="${focusPassageId}"]`)
-        ?.scrollIntoView({ block: 'center', behavior: 'smooth' })
+        ?.scrollIntoView({ block: 'center', behavior: readingScrollBehavior() })
     }, 120)
     return () => clearTimeout(timer)
   }, [focusPassageId, detail])
@@ -482,12 +514,19 @@ export function ItemView({
   }, [activeId])
 
   async function sendFeedback(value: -1 | 1) {
-    setFeedbackValue(value)
+    if (feedbackBusy) return
+    setFeedbackBusy(true)
+    setError('')
     try {
-      await window.kg.saveFeedback('source', activeId, value)
+      if (!await window.kg.saveFeedback('source', activeId, value)) {
+        throw new Error('内容已移走或不存在，评价未保存')
+      }
+      setFeedbackValue(value)
       setNotice(value === 1 ? '已记录：这篇有用' : '已记录：这篇不太有用')
     } catch (err) {
       setError(readError(err))
+    } finally {
+      setFeedbackBusy(false)
     }
   }
 
@@ -556,7 +595,7 @@ export function ItemView({
     const timer = setTimeout(() => {
       document
         .querySelector(`[data-passage-id="${reading.passageId}"]`)
-        ?.scrollIntoView({ block: 'center', behavior: 'smooth' })
+        ?.scrollIntoView({ block: 'center', behavior: readingScrollBehavior() })
     }, 160)
     return () => clearTimeout(timer)
   }, [detail, focusPassageId, viewMode])
@@ -605,6 +644,8 @@ export function ItemView({
     if (!itemId || !currentPassageId || originalQuery.trim()) return
     pendingReading.current = () => {
       void window.kg.saveReadingState(itemId, currentPassageId, readerMode)
+        .then(ok => { if (!ok) setNotice('阅读位置未保存，资料或段落已变化') })
+        .catch(error => setNotice(readError(error)))
     }
     const timer = setTimeout(() => {
       pendingReading.current?.()
@@ -638,7 +679,7 @@ export function ItemView({
   function focusFollowUp() {
     document
       .querySelector('.item-followup')
-      ?.scrollIntoView({ behavior: 'smooth', block: 'center' })
+      ?.scrollIntoView({ behavior: readingScrollBehavior(), block: 'center' })
     window.setTimeout(() => {
       document.querySelector<HTMLTextAreaElement>('.item-followup textarea')?.focus()
     }, 300)
@@ -817,7 +858,7 @@ export function ItemView({
           {/^https?:/i.test(item.uri) && (
             <button
               className="btn btn-small"
-              onClick={() => void window.kg.openExternal(item.uri)}
+              onClick={() => void window.kg.openExternal(item.uri).catch(err => setError(readError(err)))}
             >
               打开原网页
             </button>
@@ -916,7 +957,7 @@ export function ItemView({
             !item.uri.startsWith('synthesis://') && (
             <button
               className="btn btn-small btn-ghost"
-              onClick={() => void window.kg.revealSource(activeId)}
+              onClick={() => void window.kg.revealSource(activeId).catch(err => setError(readError(err)))}
             >
               打开文件位置
             </button>
@@ -954,24 +995,30 @@ export function ItemView({
                 <button
                   type="button"
                   className="btn btn-small btn-ghost"
-                  onClick={() => void restoreBody()}
+                  disabled={savingEdit}
+                  onClick={() => {
+                    if (confirmRestore) { setConfirmRestore(false); void restoreBody() }
+                    else setConfirmRestore(true)
+                  }}
                 >
-                  恢复原始正文
+                  {confirmRestore ? '确认清除手改正文' : '恢复原始正文'}
                 </button>
               )}
+              {confirmRestore && <button className="btn btn-small btn-ghost" onClick={() => setConfirmRestore(false)}>取消</button>}
               <button
                 type="button"
                 className="btn btn-small btn-ghost"
                 onClick={() => startEdit('body')}
               >
-                编辑原文
+                {edits.available.has('body') ? '继续编辑原文' : '编辑原文'}
               </button>
               <button
                 type="button"
                 className="btn btn-small btn-ghost"
                 onClick={() => {
-                  void navigator.clipboard.writeText(bodyText).then(() =>
-                    setNotice('已复制正文'),
+                  void navigator.clipboard.writeText(bodyText).then(
+                    () => setNotice('已复制正文'),
+                    () => setError('复制失败，请手动选择正文'),
                   )
                 }}
               >
@@ -1024,6 +1071,8 @@ export function ItemView({
                   }
                   key={passage.id}
                   data-passage-id={passage.id}
+                  onPointerEnter={event => showPassageTools(event.currentTarget)}
+                  onFocus={event => showPassageTools(event.currentTarget)}
                   onClick={() => setCurrentPassageId(passage.id)}
                   onKeyDown={(event) => {
                     if (event.target !== event.currentTarget) return
@@ -1046,9 +1095,10 @@ export function ItemView({
                       <button
                         className="item-passage-copy"
                         onClick={() => {
-                          void navigator.clipboard.writeText(passage.text).then(() => {
-                            setNotice('已复制这段原文')
-                          })
+                          void navigator.clipboard.writeText(passage.text).then(
+                            () => setNotice('已复制这段原文'),
+                            () => setError('复制失败，请手动选择原文'),
+                          )
                         }}
                       >
                         复制这段
@@ -1059,6 +1109,8 @@ export function ItemView({
                   {viewMode === 'reader' && (
                     <div
                       className="item-passage-actions"
+                      role="group"
+                      aria-label="这段原文的操作"
                       onClick={(event) => event.stopPropagation()}
                     >
                       <button
@@ -1087,9 +1139,10 @@ export function ItemView({
                       </button>
                       <button
                         onClick={() => {
-                          void navigator.clipboard.writeText(passage.text).then(() => {
-                            setNotice('已复制这段原文')
-                          })
+                          void navigator.clipboard.writeText(passage.text).then(
+                            () => setNotice('已复制这段原文'),
+                            () => setError('复制失败，请手动选择原文'),
+                          )
                         }}
                       >
                         复制
@@ -1111,7 +1164,7 @@ export function ItemView({
                       ) : (passage.text.match(/```/g)?.length ?? 0) % 2 === 0 ? (
                         <ArticleMarkdown
                           text={passage.text}
-                          onOpenLink={(url) => void window.kg.openExternal(url)}
+                          onOpenLink={(url) => void window.kg.openExternal(url).catch(err => setError(readError(err)))}
                         />
                       ) : (
                         passage.text
@@ -1151,7 +1204,7 @@ export function ItemView({
 
   return (
     <div className={viewMode === 'reader' ? 'main-inner item-view item-view-reading' : 'main-inner item-view'}>
-      {detail && item && (viewMode === 'reader' || (viewMode === 'report' && detail.report)) && (
+      {!editMode && detail && item && (viewMode === 'reader' || (viewMode === 'report' && detail.report)) && (
         <ReaderDock excerpts={excerpts} onNote={onOpenNote} detail={detail} current={currentPassageId} report={viewMode === 'report'}
           clean={!!bodyText && !showRawTranscript}
           onBack={onBack} onRelated={openRelated}
@@ -1173,8 +1226,8 @@ export function ItemView({
               <div className="item-eyebrow">
                 <span className="inbox-kind">{isSample ? '内置示例' : KIND_LABELS[item.kind] ?? item.kind}</span>
                 {!isSample && (
-                  <span className="item-uri" data-tip={item.uri}>
-                    {middleEllipsis(item.uri, 64)}
+                  <span className="item-uri" data-tip={/^https?:/i.test(item.uri) ? item.uri.split(/[?#]/)[0] : item.uri.includes('://') ? undefined : item.uri}>
+                    {middleEllipsis(sourceLabel(item.uri), 64)}
                   </span>
                 )}
               </div>
@@ -1184,9 +1237,9 @@ export function ItemView({
               )}
               <div className="item-meta">
                 <span className={`inbox-status status-${status}`}>{STATUS_LABELS[status]}</span>
-                <span data-tip={fullDateTime(item.fetchedAt)}>保存于 {relativeTime(item.fetchedAt)}</span>
+                <span data-tip={fullDateTime(item.fetchedAt)}>{relativeTime(item.fetchedAt)}保存</span>
                 <span className="item-meta-dot">·</span>
-                <span>原文约 {readingMinutes ?? '—'} 分钟</span>
+                <span>{readingMinutes ? `原文约 ${readingMinutes} 分钟` : '暂无阅读时长'}</span>
               </div>
             </>
           )}
@@ -1277,23 +1330,23 @@ export function ItemView({
             </button>
           </div>
           <span className="item-view-bar-hint">
-            {viewMode === 'reader'
-              ? '正在读原文，往下就是全文'
+            {editMode ? '编辑中' : viewMode === 'reader'
+              ? '选中文字可以摘录或提问'
               : viewMode === 'report'
-                ? '读完这一页，基本就不用翻原文了'
-                : '先看整理过的要点，再决定要不要读原文'}
+                ? '点击引用可查看原文依据'
+                : '点击要点旁的引用可回到原文'}
           </span>
           {item && !editMode && (
             <div className="item-edit-actions">
               {viewMode === 'reader' && (
                 <button className="btn btn-small btn-ghost" onClick={() => startEdit()}>
-                  编辑原文
+                  {edits.available.has('body') ? '继续编辑原文' : '编辑原文'}
                 </button>
               )}
               {viewMode === 'digest' && digest && (
                 <>
                   <button className="btn btn-small btn-ghost" onClick={() => startEdit()}>
-                    编辑要点
+                    {edits.available.has('digest') ? '继续编辑要点' : '编辑要点'}
                   </button>
                   <button
                     className="btn btn-small btn-ghost"
@@ -1308,10 +1361,10 @@ export function ItemView({
                   </button>
                 </>
               )}
-              {viewMode === 'report' && detail?.report && (
+              {!editMode && viewMode === 'report' && detail?.report && (
                 <>
                   <button className="btn btn-small btn-ghost" onClick={() => startEdit()}>
-                    编辑精读
+                    {edits.available.has('report') ? '继续编辑精读' : '编辑精读'}
                   </button>
                   <button
                     className="btn btn-small btn-ghost"
@@ -1333,7 +1386,7 @@ export function ItemView({
       )}
 
       {editMode && (
-        <div className="panel item-edit-panel">
+        <div className="panel item-edit-panel" inert={savingEdit} aria-busy={savingEdit}>
           <div className="item-edit-head">
             <div>
               <div className="item-edit-title">
@@ -1345,33 +1398,39 @@ export function ItemView({
               </div>
               <div className="hint">
                 {editMode === 'body'
-                  ? '改正音视频转写或网页/文档正文里的错字与专名；保存后导读/精读可用修改后的正文重新生成。'
-                  : '逐项修改，保存后即覆盖显示；重新生成会二次确认。'}
+                  ? '可调整转写或正文。原始文件会保留，保存后可重新生成要点和精读。'
+                  : '可逐项修改，保存后替换当前版本。'}
               </div>
             </div>
           </div>
+          {editHint && <div className="hint" role="status">{editHint}</div>}
           {editMode === 'body' && (
             <TextArea
               className="item-edit-textarea item-edit-prose"
+              placeholder="编辑原文，清空后保存可恢复原稿"
               value={bodyDraft}
-              onChange={setBodyDraft}
+              onChange={value => { setBodyDraft(value); edits.remember('body', value); setConfirmDiscard(false) }}
             />
           )}
           {editMode === 'digest' &&
             (digestForm ? (
-              <DigestForm value={digestForm} onChange={setDigestForm} />
+              <DigestForm value={digestForm} onChange={value => { setDigestForm(value); edits.remember('digest', value); setConfirmDiscard(false) }} />
             ) : (
               <div className="hint">这篇还没有可编辑的导读。</div>
             ))}
           {editMode === 'report' &&
             (reportForm ? (
-              <ReportForm value={reportForm} onChange={setReportForm} />
+              <ReportForm value={reportForm} onChange={value => { setReportForm(value); edits.remember('report', value); setConfirmDiscard(false) }} />
             ) : (
               <div className="hint">这篇还没有可编辑的精读报告。</div>
             ))}
           <div className="item-edit-footer">
+            {edits.available.has(editMode) && <span className="hint" role="status">
+              {confirmDiscard ? '放弃后不能找回本次修改' : '尚未保存，切页会保留草稿'}
+            </span>}
+            {confirmDiscard && <button className="btn btn-small btn-ghost" onClick={() => setConfirmDiscard(false)}>继续编辑</button>}
             <button className="btn btn-small btn-ghost" onClick={cancelEdit} disabled={savingEdit}>
-              取消
+              {confirmDiscard ? '确认放弃' : edits.available.has(editMode) ? '放弃修改' : '取消'}
             </button>
             <button className="btn btn-small btn-primary" onClick={() => void saveEdit()} disabled={savingEdit}>
               {savingEdit ? '保存中…' : '保存'}
@@ -1401,7 +1460,7 @@ export function ItemView({
         </div>
       )}
 
-      {viewMode === 'report' && detail?.report && (
+      {!editMode && viewMode === 'report' && detail?.report && (
         <article className="report-doc">
           {(!item || detail.report.title.trim() !== displayTitle(item.title, item.uri, item.titleZh).trim()) && (
             <h2 className="report-title">{detail.report.title}</h2>
@@ -1450,8 +1509,7 @@ export function ItemView({
                       ? ['\n## 结尾', ...detail.report!.closing]
                       : []),
                   ].join('\n\n'),
-                )
-                setNotice('已复制报告 Markdown')
+                ).then(() => setNotice('已复制报告 Markdown'), () => setError('无法写入剪贴板，请手动复制报告'))
               }}
             >
               复制报告
@@ -1499,7 +1557,7 @@ export function ItemView({
           {shareUrl && (
             <div className="report-share-link">
               <span className="hint">公网链接</span>
-              <a href={shareUrl} onClick={(event) => { event.preventDefault(); void window.kg.openExternal(shareUrl) }}>
+              <a href={shareUrl} onClick={(event) => { event.preventDefault(); void window.kg.openExternal(shareUrl).catch(err => setError(readError(err))) }}>
                 {shareUrl}
               </a>
             </div>
@@ -1507,18 +1565,18 @@ export function ItemView({
         </article>
       )}
 
-      {viewMode === 'digest' && !detail?.report && item && (
+      {!editMode && viewMode === 'digest' && !detail?.report && item && (
         <div className="panel report-generate-cta">
           <div>
             <div style={{ fontSize: 'var(--text-sm)' }}>这篇还没有精读报告</div>
-            <div className="hint">生成一篇中文精读报告，读完不用翻原文。</div>
+            <div className="hint">提炼主要观点，保留原文依据和需要核实的细节。</div>
           </div>
           <button
             className="btn btn-small btn-primary"
             disabled={reportBusy}
             onClick={() => void makeReport()}
           >
-            {reportBusy ? '正在生成（约 1–3 分钟）…' : detail?.reportError ? '重试生成报告' : '生成精读报告'}
+            {reportBusy ? '正在生成…' : detail?.reportError ? '重试生成报告' : '生成精读报告'}
           </button>
         </div>
       )}
@@ -1540,7 +1598,7 @@ export function ItemView({
 
       {loading && !detail && <div className="panel item-loading">正在打开这一篇…</div>}
 
-      {error && <div className="error">{error}</div>}
+      {error && <div className="error" role="alert">{error}</div>}
 
       {!loading && !item && !error && (
         <div className="panel item-status-panel">
@@ -1549,7 +1607,7 @@ export function ItemView({
         </div>
       )}
 
-      {item && (
+      {!editMode && item && (
         <>
           {viewMode === 'digest' && (
             <div className="item-digest-meta">
@@ -1660,7 +1718,7 @@ export function ItemView({
                                         setCurrentPassageId(claim.passageId)
                                         document
                                           .querySelector(`[data-passage-id="${claim.passageId}"]`)
-                                          ?.scrollIntoView({ block: 'center', behavior: 'smooth' })
+                                          ?.scrollIntoView({ block: 'center', behavior: readingScrollBehavior() })
                                       }
                                     }}
                                   >
@@ -1710,12 +1768,16 @@ export function ItemView({
                 <div className="item-feedback">
                   <span>这篇对你有用吗？</span>
                   <button
+                    disabled={feedbackBusy}
+                    aria-pressed={feedbackValue === 1}
                     className={feedbackValue === 1 ? 'active' : ''}
                     onClick={() => void sendFeedback(1)}
                   >
                     有用
                   </button>
                   <button
+                    disabled={feedbackBusy}
+                    aria-pressed={feedbackValue === -1}
                     className={feedbackValue === -1 ? 'active' : ''}
                     onClick={() => void sendFeedback(-1)}
                   >
@@ -1806,7 +1868,7 @@ export function ItemView({
               )}
 
               <section className="item-section">
-                <div className="section-label">值不值得读原文</div>
+                <div className="section-label">阅读建议</div>
                 <span
                   className={
                     digest.worthReading === 'read_original'
@@ -1815,20 +1877,24 @@ export function ItemView({
                   }
                 >
                   {digest.worthReading === 'read_original'
-                    ? '建议读原文：关键数据与论证细节值得自己判断'
-                    : '摘要即可：读这一页就够用'}
+                    ? '建议读原文，核对关键细节和论证过程。'
+                    : '可先读要点，需要细节时再对照原文。'}
                 </span>
               </section>
 
               <div className="item-feedback">
                 <span>这个导读对你有用吗？</span>
                 <button
+                  disabled={feedbackBusy}
+                  aria-pressed={feedbackValue === 1}
                   className={feedbackValue === 1 ? 'active' : ''}
                   onClick={() => void sendFeedback(1)}
                 >
                   有用
                 </button>
                 <button
+                  disabled={feedbackBusy}
+                  aria-pressed={feedbackValue === -1}
                   className={feedbackValue === -1 ? 'active' : ''}
                   onClick={() => void sendFeedback(-1)}
                 >
@@ -1923,7 +1989,7 @@ export function ItemView({
             switchViewMode('reader')
             setCurrentPassageId(pid)
             window.setTimeout(() => {
-              document.querySelector(`[data-passage-id="${pid}"]`)?.scrollIntoView({ behavior: 'smooth', block: 'center' })
+              document.querySelector(`[data-passage-id="${pid}"]`)?.scrollIntoView({ behavior: readingScrollBehavior(), block: 'center' })
             }, 80)
           } else if (onOpenItem) {
             onOpenItem(sid, pid)
@@ -1977,11 +2043,7 @@ function NotePicker({
       note.body.toLowerCase().includes(trimmed),
   )
 
-  const backdropRef = useRef<HTMLDivElement>(null)
-  // 仅在弹窗首次挂载时聚焦一次；内联 ref 会在每次渲染抢焦点，导致输入框打不了字
-  useEffect(() => {
-    backdropRef.current?.focus()
-  }, [])
+  const backdropRef = useModalFocus(true, '.note-picker-new input')
 
   return (
     <div
@@ -1991,15 +2053,19 @@ function NotePicker({
       aria-label="保存为笔记"
       tabIndex={-1}
       onKeyDown={(event) => {
-        if (event.key === 'Escape') onClose()
+        if (event.key === 'Escape' && !event.nativeEvent.isComposing && !busy) {
+          event.stopPropagation()
+          onClose()
+        }
       }}
       ref={backdropRef}
-      onClick={onClose}
+      aria-busy={busy}
+      onClick={() => { if (!busy) onClose() }}
     >
       <div className="note-picker" onClick={(event) => event.stopPropagation()}>
         <div className="note-picker-head">
           <h3>合并到笔记</h3>
-          <button className="btn btn-small btn-ghost" onClick={onClose}>
+          <button className="btn btn-small btn-ghost" disabled={busy} onClick={onClose}>
             取消
           </button>
         </div>
@@ -2151,7 +2217,7 @@ function displayTitle(title: string | null, uri: string, titleZh?: string | null
   const trimmed = title?.trim()
   if (trimmed) return trimmed
   if (uri.startsWith('paste://')) return '未命名的文字'
-  return uri || '未命名资料'
+  return sourceLabel(uri)
 }
 
 

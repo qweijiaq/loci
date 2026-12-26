@@ -22,6 +22,8 @@ export interface SourceTranslationOptions {
   runtime: AiRuntime
   modelRef: string
   limit?: number
+  onAttempt?: (count: number) => void
+  onFailure?: (error: unknown) => void
   generateJson?: typeof generateJson
 }
 
@@ -39,30 +41,32 @@ export async function translatePendingSources(
   options: SourceTranslationOptions,
 ): Promise<number> {
   const limit = Math.max(1, Math.min(options.limit ?? 4, 10))
-  const rows = options.db.all<PendingSource>(
-    `SELECT id, title, summary FROM source
-     WHERE translated_at IS NULL AND status <> 'processing'
-       AND COALESCE(translate_attempts, 0) < 3
-     ORDER BY fetched_at DESC LIMIT ?`,
-    limit,
-  )
-  if (rows.length === 0) return 0
-
-  const targets = rows.filter(
-    (row) => needsChinese(row.title ?? '') || needsChinese(row.summary ?? ''),
-  )
-  const skip = rows.filter((row) => !targets.includes(row))
-  const now = Date.now()
-  for (const row of skip) {
-    options.db.run(
-      `UPDATE source SET translated_at = ?, translate_attempts = 0,
-       translate_error = NULL WHERE id = ?`,
-      now,
-      row.id,
-    )
+  const targets: PendingSource[] = []
+  // 已是中文的资料不能挤掉本批真正的外文内容，尤其是刚导入了大量中文资料时。
+  while (targets.length < limit) {
+    const rows = options.db.all<PendingSource>(
+      `SELECT id,title,summary FROM source
+       WHERE translated_at IS NULL AND status <> 'processing' AND removed_at IS NULL
+       AND COALESCE(translate_attempts,0)<3 ORDER BY fetched_at DESC,id LIMIT 60 OFFSET ?`,
+      targets.length)
+    if (!rows.length) break
+    options.db.tx(() => {
+      for (const row of rows) {
+        if (needsChinese(row.title ?? '') || needsChinese(row.summary ?? '')) {
+          targets.push(row)
+          if (targets.length >= limit) break
+        } else {
+          options.db.run(
+            `UPDATE source SET translated_at=?,translate_attempts=0,translate_error=NULL
+             WHERE id=? AND removed_at IS NULL AND translated_at IS NULL`, Date.now(), row.id)
+        }
+      }
+    })
+    if (rows.length < 60) break
   }
-  if (targets.length === 0) return 0
-
+  if (!targets.length) return 0
+  options.onAttempt?.(targets.length)
+  const current = `id=? AND removed_at IS NULL AND translated_at IS NULL AND title IS ? AND summary IS ?`
   try {
     const runJson = options.generateJson ?? generateJson
     const result = await runJson({
@@ -102,40 +106,43 @@ ${targets
         },
       ]),
     )
-    let translated = 0
-    for (const source of targets) {
-      const translation = byId.get(source.id)
-      if (translation?.titleZh || translation?.summaryZh) {
-        options.db.run(
-          `UPDATE source
-           SET title_zh = ?, summary_zh = ?, translated_at = ?, translate_model = ?,
-               translate_attempts = 0, translate_error = NULL
-           WHERE id = ?`,
-          translation?.titleZh || null,
-          translation?.summaryZh || null,
-          Date.now(),
-          options.modelRef,
-          source.id,
-        )
-        translated++
-      } else {
-        options.db.run(
-          `UPDATE source SET translate_attempts = COALESCE(translate_attempts, 0) + 1,
-             translate_error = ? WHERE id = ?`,
-          '模型没有返回这条的译文',
-          source.id,
-        )
+    return options.db.tx(() => {
+      let translated = 0
+      for (const source of targets) {
+        const translation = byId.get(source.id)
+        if (translation && (!needsChinese(source.title ?? '') || translation.titleZh) &&
+            (!needsChinese(source.summary ?? '') || translation.summaryZh)) {
+          const update = options.db.run(
+            `UPDATE source
+             SET title_zh = ?, summary_zh = ?, translated_at = ?, translate_model = ?,
+                 translate_attempts = 0, translate_error = NULL
+             WHERE ${current}`,
+            translation?.titleZh || null,
+            translation?.summaryZh || null,
+            Date.now(),
+            options.modelRef,
+            source.id, source.title, source.summary,
+          )
+          if (update.changes) translated++
+        } else {
+          options.db.run(
+            `UPDATE source SET translate_attempts = COALESCE(translate_attempts, 0) + 1,
+               translate_error = ? WHERE ${current}`,
+            '模型没有返回完整译文',
+            source.id, source.title, source.summary,
+          )
+        }
       }
-    }
-    return translated
+      return translated
+    })
   } catch (error) {
-    const message = error instanceof Error ? error.message : String(error)
+    options.onFailure?.(error)
     for (const source of targets) {
       options.db.run(
         `UPDATE source SET translate_attempts = COALESCE(translate_attempts, 0) + 1,
-           translate_error = ? WHERE id = ?`,
-        message,
-        source.id,
+           translate_error = ? WHERE ${current}`,
+        '翻译服务暂时不可用',
+        source.id, source.title, source.summary,
       )
     }
     return 0

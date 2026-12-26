@@ -211,3 +211,40 @@ describe('article writing', () => {
     db.close()
   })
 })
+
+
+describe('写作失败反馈', () => {
+  const section = { title: '第一节', points: [{ text: '要点', claimIds: ['c1'] }] }
+  const outline = { title: '标题', thesis: '论点', sections: [section, { ...section, title: '第二节' }] }
+  const offline = async (): Promise<never> => { throw new Error('模拟连接失败') }
+  const failed = options({ generateJson: offline, generateMarkdown: offline })
+
+  it('区分本地大纲、要点和简易检查，不能误报模型完成', async () => {
+    const db = openDb(':memory:')
+    try {
+      seed(db)
+      expect(await outlineArticle(db, ['s1'], '主题', failed)).toMatchObject({ fallback: true })
+      expect(await draftArticle(db, ['s1'], outline, failed)).toMatchObject({ fallback: true })
+      expect(await auditArticle(db, ['s1'], '正文', failed)).toMatchObject({ fallback: true })
+    } finally { db.close() }
+  })
+
+  it('改写失败时不得把原段落替换为大纲要点或空行', async () => {
+    const db = openDb(':memory:')
+    try {
+      seed(db)
+      await expect(rewriteSection(db, ['s1'], section, '完整的原段落', failed)).rejects.toThrow(/原文|改写/)
+      const empty = options({ generateMarkdown: async () => '## 一个标题\n\n[claim:unknown]' })
+      await expect(rewriteSection(db, ['s1'], section, '完整的原段落', empty)).rejects.toThrow(/原文|改写/)
+    } finally { db.close() }
+  })
+
+  it('请求失败时不能提示没有建议', async () => {
+    const db = openDb(':memory:')
+    try {
+      seed(db)
+      await expect(suggestTransitions(db, ['s1'], outline, '正文', failed)).rejects.toThrow(/过渡句/)
+      await expect(suggestHeadings(db, ['s1'], outline, '正文', failed)).rejects.toThrow(/标题/)
+    } finally { db.close() }
+  })
+})

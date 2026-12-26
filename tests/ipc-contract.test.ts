@@ -11,11 +11,16 @@ const mainSource = ['src/main/index.ts', 'src/main/ipc.ts', 'src/main/runtime.ts
   .map((file) => readFileSync(path.join(here, '..', file), 'utf8'))
   .join('\n')
 
-/** 每个 invoke 通道都必须在主进程注册 ipcMain.handle；事件推送通道除外。 */
+/** 每个 invoke 通道都必须在主进程通过恢复保护注册；事件推送通道除外。 */
 describe('IPC channel registration', () => {
   const registered = new Set(
-    [...mainSource.matchAll(/ipcMain\.handle\(\s*IPC\.(\w+)/g)].map((m) => m[1]),
+    [...mainSource.matchAll(/\bhandle\(\s*IPC\.(\w+)/g)].map((m) => m[1]),
   )
+
+  it('all handlers use the shared restore guard', () => {
+    expect(mainSource).not.toMatch(/ipcMain\.handle\(\s*IPC\./)
+    expect(mainSource).toContain('ipcMain.handle(channel,')
+  })
 
   it('registers a handler for every non-event IPC channel', () => {
     const missing = Object.keys(IPC)

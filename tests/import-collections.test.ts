@@ -46,6 +46,24 @@ Old post,https://example.com/old,1600000000,,archive`
     expect(items[1]?.title).toContain('Example B')
   })
 
+  it('counts unread items after removing existing links and merging duplicates', () => {
+    const preview = buildImportPreview('pocket',[
+      { url:'https://example.net/a',status:'unread' },
+      { url:'https://example.net/a#top',status:'unread' },
+      { url:'https://example.net/b' },
+      { url:'https://example.net/b',status:'unread' },
+      { url:'https://example.net/c',status:'unread' },
+    ], new Set(['https://example.net/c']))
+    expect(preview).toMatchObject({ valid:2,duplicates:3,unread:2,omitted:0 })
+    expect(preview.items.filter(item=>item.status==='unread')).toHaveLength(2)
+  })
+
+  it('accounts for every entry even when the preview hits its limit', () => {
+    const preview = buildImportPreview('urls', Array.from({length:10002},(_,i)=>({url:`https://example.net/${i}`})),new Set())
+    expect(preview.total).toBe(preview.valid+preview.duplicates+preview.invalid+preview.omitted)
+    expect(preview.omitted).toBe(2)
+  })
+
   it('detects file types and calculates duplicate/invalid counts', () => {
     const parsed = detectAndParse(
       'bookmarks.html',

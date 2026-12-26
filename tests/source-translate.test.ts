@@ -31,6 +31,48 @@ function addSource(id: string, title: string, summary: string): void {
 }
 
 describe('translatePendingSources', () => {
+  it('does not let Chinese documents hide remaining work or process deleted records', async () => {
+    addSource('en','Attention Is All You Need', 'Self-attention removes recurrence.')
+    addSource('removed','Another example of external research', 'An overview of this research.')
+    db.run("UPDATE source SET removed_at=1 WHERE id='removed'")
+    for (let i=0; i<61; i++) addSource('cn'+i,'注意力机制入门','这是一段中文。')
+    db.run("UPDATE source SET fetched_at=1 WHERE id='en'")
+    let attempted = 0
+    const count = await translatePendingSources({
+      db, runtime:{connections:[]}, modelRef:'mock:model', limit:1,
+      onAttempt: n => { attempted=n },
+      generateJson:(async () => ({translations:[{ id:'en',titleZh:'注意力机制', summaryZh:'并行处理序列' }]})) as never,
+    })
+    expect(count).toBe(1)
+    expect(attempted).toBe(1)
+    expect(db.get("SELECT translated_at FROM source WHERE id='removed'")).toMatchObject({ translated_at:null })
+  })
+
+  it('counts only rows that still match their source at commit time', async () => {
+    addSource('en', 'Learning through repetition', 'A long term experiment.')
+    addSource('en2', 'Learning by doing', 'A research paper about learning.')
+    const count = await translatePendingSources({
+      db, runtime:{connections:[]}, modelRef:'mock:model',
+      generateJson:(async () => {
+        db.run("UPDATE source SET removed_at=1 WHERE id='en'")
+        db.run("UPDATE source SET title='Changed while processing' WHERE id='en2'")
+        return {translations:['en','en2'].map(id=>({id,titleZh:'学习方式',summaryZh:'有效复习'}))}
+      }) as never,
+    })
+    expect(count).toBe(0)
+    expect(db.all('SELECT id FROM source WHERE translated_at IS NOT NULL')).toEqual([])
+  })
+
+  it('does not report partial translations as complete', async () => {
+    addSource('en','Learning through repetition','A research paper about learning.')
+    const count = await translatePendingSources({
+      db, runtime:{connections:[]}, modelRef:'mock:model',
+      generateJson:(async () => ({translations:[{id:'en',titleZh:'学习方式',summaryZh:''}]})) as never,
+    })
+    expect(count).toBe(0)
+    expect(db.get('SELECT translated_at,translate_attempts FROM source')).toMatchObject({ translated_at:null,translate_attempts:1 })
+  })
+
   it('fills Chinese display fields and leaves original evidence untouched', async () => {
     addSource('en', 'Attention Is All You Need', 'Self-attention removes recurrence.')
     addSource('zh', '自注意力机制入门', '自注意力可以并行训练。')

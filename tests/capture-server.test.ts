@@ -4,6 +4,7 @@ import { afterEach, describe, expect, it } from 'vitest'
 
 import {
   startCaptureServer,
+  startCaptureEndpoints,
   type CaptureRequest,
   type CaptureServer,
 } from '../src/main/capture-server.js'
@@ -205,18 +206,50 @@ describe('capture server', () => {
     expect(captured).toHaveLength(0)
   })
 
-  it('embeds the token into the mobile page so same-origin POST keeps working', async () => {
-    const captured: CaptureRequest[] = []
-    server = await startCaptureServer({
-      port: 0,
-      token: 'page-token',
-      onCapture: (request) => {
-        captured.push(request)
-      },
-    })
+  it('does not publish the access token or recent data on the unpaired mobile page', async () => {
+    server = await startCaptureServer({ port: 0, token: 'page-token', onCapture: () => {} })
     const page = await fetch(`http://127.0.0.1:${server.port}/`)
     const html = await page.text()
-    expect(html).toContain('page-token')
+    expect(html).not.toContain('page-token')
+    expect(html).toContain('id="pairing"')
     expect(html).not.toContain('__CAPTURE_TOKEN__')
+  })
+
+  it('reports only a task phase and still requires authorization for progress', async () => {
+    server = await startCaptureServer({
+      port: 0, token: 'test-key', onCapture: () => ({ jobId: 'tmp-1' }),
+      status: id => id === 'tmp-1' ? 'duplicate' : undefined,
+    })
+    const base = `http://127.0.0.1:${server.port}`
+    const headers = { 'x-capture-token': 'test-key', 'content-type': 'application/json' }
+    const post = await fetch(base + '/capture', { method: 'POST', headers, body: JSON.stringify({ text: '这段文字不应外泄' }) })
+    expect(await post.json()).toEqual({ ok: true, jobId: 'tmp-1' })
+    const path = base + '/capture-status/tmp-1'
+    expect((await fetch(path)).status).toBe(401)
+    expect((await fetch(path, { headers: { ...headers, origin: 'https://example.net' } })).status).toBe(403)
+    expect(await (await fetch(path, { headers })).json()).toEqual({ ok: true, status: 'duplicate' })
+    expect((await fetch(path + '-missing', { headers })).status).toBe(404)
+  })
+
+  it('keeps loopback live if the second listener cannot start', async () => {
+    server = await startCaptureEndpoints({ port: 0, onCapture: () => {} }, '127.0.0.1')
+    expect(server.lanUrl).toBeUndefined()
+    expect((await fetch(`http://127.0.0.1:${server.port}/health`)).ok).toBe(true)
+  })
+
+  it('distinguishes temporary service errors from empty or invalid submissions', async () => {
+    const fail = () => { throw new Error('private failure') }
+    server = await startCaptureServer({ port: 0, onCapture: fail, recent: fail, status: fail })
+    const base = `http://127.0.0.1:${server.port}`
+    for (const response of [
+      await fetch(base + '/capture', { method: 'POST', body: JSON.stringify({ text: '一条资料' }) }),
+      await fetch(base + '/recent'),
+      await fetch(base + '/capture-status/abc'),
+    ]) {
+      expect(response.status).toBe(503)
+      expect(await response.text()).not.toContain('private failure')
+    }
+    const oversized = await fetch(base + '/capture', { method: 'POST', body: 'a'.repeat(1000001) })
+    expect(oversized.status).toBe(413)
   })
 })

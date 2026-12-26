@@ -1,6 +1,9 @@
+import { boundedView, HEIGHT, MAX_SCALE, MIN_SCALE, ORIGIN, WIDTH, zoomAt, type GraphView } from '../graph-motion.js'
+import { Icon } from './Icon.js'
+import { graphLabels } from '../graph-labels.js'
 import { topicPath } from '../paths.js'
 import { Select } from './controls.js'
-import { useEffect, useMemo, useRef, useState } from 'react'
+import { useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react'
 
 import type { ConceptDetail, TopicGraph } from '../../shared/models.js'
 
@@ -9,11 +12,10 @@ interface Point {
   y: number
 }
 
-const WIDTH = 1000
-const HEIGHT = 620
-
-function graphLabel(name: string): string {
-  return name.length > 12 ? `${name.slice(0, 12)}…` : name
+function localPoint(svg: SVGSVGElement, point: { clientX: number; clientY: number }) {
+  const matrix = svg.getScreenCTM()
+  if (!matrix) return null
+  return new DOMPoint(point.clientX, point.clientY).matrixTransform(matrix.inverse())
 }
 
 function layout(graph: TopicGraph): Map<string, Point> {
@@ -126,12 +128,15 @@ export function TopicGraphView({
   const [end, setEnd] = useState('')
   const [detail, setDetail] = useState<ConceptDetail>()
   const [error, setError] = useState('')
+  const [routeState, setRouteState] = useState('')
   const [shared, setShared] = useState<Array<{ pair: string; id: string; title: string }>>([])
   const route = useMemo(() => topicPath(graph, pin, end), [graph, pin, end])
   useEffect(() => {
     setShared([])
+    setRouteState('')
     if (route.length < 2) return
     let live = true
+    setRouteState('正在读取路径依据…')
     void Promise.all(route.map(id => window.kg.conceptDetail(id))).then(nodes => {
       if (!live) return
       const evidence = nodes.slice(1).flatMap((right, i) => {
@@ -144,11 +149,13 @@ export function TopicGraphView({
         }))
       })
       setShared(evidence)
-    }).catch(() => { if (live) setError('无法读取路径依据') })
+      setRouteState(evidence.length ? '' : '暂未找到共同的原文')
+    }).catch(() => { if (live) setRouteState('无法读取路径依据，请重新选择') })
     return () => { live = false }
   }, [route])
   const [hover, setHoveredId] = useState<string | null>(null)
   const hoveredId = hover || pin
+  const [width, setWidth] = useState(WIDTH)
   useEffect(() => {
     setDetail(undefined)
     setError('')
@@ -160,31 +167,79 @@ export function TopicGraphView({
     }).catch(() => { if (active) setError('无法载入主题') })
     return () => { active = false }
   }, [pin])
-  const [view, setView] = useState({ k: 1, x: 0, y: 0 })
-  const dragRef = useRef<{ x: number; y: number; vx: number; vy: number } | null>(null)
+  const [view, setView] = useState(ORIGIN)
+  const [animate, setAnimate] = useState(false)
+  const dragRef = useRef<{ id: number; point: Point; initial: GraphView } | null>(null)
 
   function zoomBy(factor: number) {
-    setView(v => {
-      const k = Math.min(3, Math.max(0.4, v.k * factor))
-      return { k, x: WIDTH/2 - (WIDTH/2 - v.x) * k/v.k, y: HEIGHT/2 - (HEIGHT/2 - v.y) * k/v.k }
-    })
+    setAnimate(true)
+    setView(current => zoomAt(current, factor))
   }
   function select(id: string) {
+    setAnimate(true)
     setPin(id)
     setEnd('')
     const p = positions.get(id)
-    if (p) setView({k: 1.25, x: WIDTH/2 - p.x * 1.25, y: HEIGHT/2 - p.y * 1.25})
+    if (p) setView(boundedView({ k: 1.25, x: WIDTH/2 - p.x * 1.25, y: HEIGHT/2 - p.y * 1.25 }))
   }
   const svg = useRef<SVGSVGElement>(null)
+  const { radii, labels, unit } = useMemo(() =>
+    graphLabels(graph.nodes, positions, width, view.k, [pin, end, ...route, hover ?? '']),
+    [graph.nodes, positions, width, view.k, pin, end, route, hover])
+  useLayoutEffect(() => {
+    const el = svg.current
+    if (!el) return
+    const resize = () => { if (el.clientWidth > 0) setWidth(el.clientWidth) }
+    resize()
+    const observer = new ResizeObserver(resize)
+    observer.observe(el)
+    return () => observer.disconnect()
+  }, [graph])
+  useEffect(() => {
+    if (!positions.has(pin)) { setPin(''); setEnd('') }
+    else if (!positions.has(end)) setEnd('')
+  }, [positions, pin, end])
+
+  function clearSelection() {
+    setPin('')
+    setEnd('')
+    setHoveredId(null)
+    svg.current?.focus({ preventScroll:true })
+  }
+
+  function chooseNode(id: string) {
+    if (pin === id) { clearSelection(); return }
+    if (!pin || end) {
+      setPin(id)
+      setEnd('')
+    } else setEnd(id)
+  }
+
+  function endDrag(cancel: boolean) {
+    const drag = dragRef.current
+    if (!drag) return
+    dragRef.current = null
+    if (svg.current?.hasPointerCapture(drag.id)) svg.current.releasePointerCapture(drag.id)
+    if (cancel) setView(drag.initial)
+  }
   useEffect(() => {
     const el = svg.current
+    if (!el) return
     function wheel(e: WheelEvent) {
+      if (!el || dragRef.current || !e.deltaY) return
+      const point = localPoint(el, e)
+      if (!point) return
+      if (!e.ctrlKey && !e.metaKey && (view.k === MIN_SCALE && e.deltaY > 0 || view.k === MAX_SCALE && e.deltaY < 0)) return
       e.preventDefault()
-      zoomBy(Math.exp(-Math.sign(e.deltaY) * .08))
+      const unit = e.deltaMode === WheelEvent.DOM_DELTA_LINE ? 16 :
+        e.deltaMode === WheelEvent.DOM_DELTA_PAGE ? el.clientHeight : 1
+      const delta = Math.max(-240, Math.min(240, e.deltaY * unit))
+      setAnimate(false)
+      setView(current => zoomAt(current, Math.exp(-delta * (e.ctrlKey ? .012 : .002)), point))
     }
-    el?.addEventListener('wheel', wheel, { passive: false })
-    return () => el?.removeEventListener('wheel', wheel)
-  }, [graph])
+    el.addEventListener('wheel', wheel, { passive: false })
+    return () => el.removeEventListener('wheel', wheel)
+  }, [graph, view.k])
 
   const neighbors = useMemo(() => {
     const map = new Map<string, Set<string>>()
@@ -213,20 +268,20 @@ export function TopicGraphView({
         <div>
           <div className="topic-graph-title">主题关系图</div>
           <div className="hint">
-            节点越大，依据越多。选择两个主题，查看它们之间的路径和出处。
+            节点越大，依据越多。选一个主题查看原文，再选一个查看路径。
           </div>
           <div className="topic-graph-legend">
-            <span><i className="lg-dot core" />核心主题</span>
-            <span><i className="lg-dot" />关联主题</span>
-            <span><i className="lg-line" />同篇出现</span>
+            {graph.nodes.some(node => node.tier === 'core') && <span><i className="lg-dot core" />核心主题</span>}
+            {graph.nodes.some(node => node.tier !== 'core') && <span><i className="lg-dot" />关联主题</span>}
+            {graph.edges.length > 0 && <span><i className="lg-line" />同篇出现</span>}
           </div>
         </div>
         <div className="topic-graph-controls">
-          <button className="btn btn-small btn-ghost" onClick={() => zoomBy(1.2)} aria-label="放大">＋</button>
-          <button className="btn btn-small btn-ghost" onClick={() => zoomBy(0.8)} aria-label="缩小">－</button>
-          <button className="btn btn-small" onClick={() => { setPin(''); setEnd(''); setView({ k: 1, x: 0, y: 0 }) }}>重置</button>
+          <button className="btn btn-small btn-ghost" disabled={view.k >= MAX_SCALE} onClick={() => zoomBy(1.2)} aria-label="放大">＋</button>
+          <button className="btn btn-small btn-ghost" disabled={view.k <= MIN_SCALE} onClick={() => zoomBy(1 / 1.2)} aria-label="缩小">－</button>
+          <button className="btn btn-small" onClick={() => { setAnimate(true); setPin(''); setEnd(''); setView(ORIGIN) }}>重置</button>
           <span className="hint tabular">
-            {graph.nodes.length} 个主题 · {graph.edges.length} 条关系
+            {Math.round(view.k * 100)}% · {graph.nodes.length} 个主题 · {graph.edges.length} 条关系
           </span>
         </div>
       </div>
@@ -237,31 +292,53 @@ export function TopicGraphView({
           viewBox={`0 0 ${WIDTH} ${HEIGHT}`}
           ref={svg}
           role="group"
-          aria-label="主题关系图"
-          onPointerDown={(event) => {
-            // 只有按在空白处才进入拖拽；按在节点上要让点击跳转正常触发
-            if ((event.target as Element).closest('.topic-graph-node')) return
-            dragRef.current = { x: event.clientX, y: event.clientY, vx: view.x, vy: view.y }
-            event.currentTarget.setPointerCapture(event.pointerId)
+          aria-label="主题关系图，用方向键平移，加减键缩放，Home 复位"
+          tabIndex={0}
+          data-animate={animate}
+          onKeyDown={event => {
+            if (event.nativeEvent.isComposing) return
+            if (event.key === 'Escape' && dragRef.current) { endDrag(true); return }
+            if (event.key === 'Escape' && pin) { event.stopPropagation(); clearSelection(); return }
+            const shift = (event.shiftKey ? 90 : 32) * WIDTH / width
+            const delta: Record<string, Point> = {
+              ArrowLeft: { x: shift, y: 0 }, ArrowRight: { x: -shift, y: 0 },
+              ArrowUp: { x: 0, y: shift }, ArrowDown: { x: 0, y: -shift },
+            }
+            const d = delta[event.key]
+            if (d) {
+              setAnimate(false)
+              setView(v => boundedView({ ...v, x: v.x + d.x, y: v.y + d.y }))
+            } else if (event.key === 'Home') { setAnimate(true); setView(ORIGIN) }
+            else if (event.key === '+' || event.key === '=') zoomBy(1.2)
+            else if (event.key === '-') zoomBy(1 / 1.2)
+            else return
+            event.preventDefault()
           }}
-          onPointerMove={(event) => {
+          onPointerDown={event => {
+            if (!event.isPrimary || event.button !== 0 || dragRef.current ||
+              (event.target as Element).closest('.topic-graph-node')) return
+            const point = localPoint(event.currentTarget, event)
+            if (!point) return
+            event.preventDefault()
+            event.currentTarget.focus({ preventScroll: true })
+            event.currentTarget.setPointerCapture(event.pointerId)
+            setAnimate(false)
+            dragRef.current = { id: event.pointerId, point, initial: view }
+          }}
+          onPointerMove={event => {
             const drag = dragRef.current
-            if (!drag) return
-            const rect = event.currentTarget.getBoundingClientRect()
-            const scaleX = WIDTH / rect.width
-            const scaleY = HEIGHT / rect.height
-            setView((current) => ({
-              ...current,
-              x: drag.vx + (event.clientX - drag.x) * scaleX,
-              y: drag.vy + (event.clientY - drag.y) * scaleY,
+            if (!drag || drag.id !== event.pointerId) return
+            const point = localPoint(event.currentTarget, event)
+            if (!point) return
+            setView(boundedView({
+              k: drag.initial.k,
+              x: drag.initial.x + point.x - drag.point.x,
+              y: drag.initial.y + point.y - drag.point.y,
             }))
           }}
-          onPointerUp={() => {
-            dragRef.current = null
-          }}
-          onPointerLeave={() => {
-            dragRef.current = null
-          }}
+          onPointerUp={e => { if (dragRef.current?.id === e.pointerId) endDrag(false) }}
+          onPointerCancel={e => { if (dragRef.current?.id === e.pointerId) endDrag(true) }}
+          onLostPointerCapture={e => { if (dragRef.current?.id === e.pointerId) endDrag(true) }}
         >
           <g transform={`translate(${view.x}, ${view.y}) scale(${view.k})`}>
           <g className="topic-graph-edges">
@@ -302,8 +379,9 @@ export function TopicGraphView({
             {graph.nodes.map((node) => {
               const point = positions.get(node.conceptId)
               if (!point) return null
-              const radius = 8 + Math.min(13, Math.sqrt(node.claimCount + 1) * 2.2)
-              const isHovered = hoveredId === node.conceptId
+              const radius = radii.get(node.conceptId)!
+              const label = labels.get(node.conceptId)
+              const isHovered = hoveredId === node.conceptId || node.conceptId === pin || node.conceptId === end
               const isNeighbor = route.length ? route.includes(node.conceptId) : Boolean(activeNeighbors?.has(node.conceptId))
               const isDimmed = Boolean(hoveredId) && !isHovered && !isNeighbor
               const className = [
@@ -324,26 +402,35 @@ export function TopicGraphView({
                   tabIndex={0}
                   onMouseEnter={() => setHoveredId(node.conceptId)}
                   onMouseLeave={() => setHoveredId((current) => (current === node.conceptId ? null : current))}
-                  onFocus={() => setHoveredId(node.conceptId)}
+                  onFocus={event => {
+                    setHoveredId(node.conceptId)
+                    if (!event.currentTarget.matches(':focus-visible')) return
+                    const x = point.x * view.k + view.x, y = point.y * view.k + view.y
+                    if (x < 30 || x > WIDTH - 30 || y < 30 || y > HEIGHT - 60) {
+                      setAnimate(false)
+                      setView(v => boundedView({ ...v, x:WIDTH/2-point.x*v.k, y:HEIGHT/2-point.y*v.k }))
+                    }
+                  }}
                   onBlur={() => setHoveredId((current) => (current === node.conceptId ? null : current))}
                   data-tip={`${node.name} · ${node.sourceCount} 篇 · ${node.claimCount} 条依据`}
                   aria-label={node.name}
-                  aria-pressed={node.conceptId === pin}
-                  onClick={() => select(node.conceptId)}
+                  aria-pressed={node.conceptId === pin || node.conceptId === end}
+                  onClick={() => chooseNode(node.conceptId)}
                   onKeyDown={(event) => {
                     if (event.key === 'Enter' || event.key === ' ') {
                       event.preventDefault()
-                      select(node.conceptId)
+                      chooseNode(node.conceptId)
                     }
                   }}
                 >
-                  {(node.tier === 'core' || isHovered) && (
-                    <circle className="topic-graph-halo" r={radius + 6} />
-                  )}
+                  <circle className="topic-graph-hit" r={Math.max(radius, 17 * unit)} fill="transparent" />
+                  {isHovered && <circle className="topic-graph-halo" r={radius + 5 * unit} />}
                   <circle className="topic-graph-dot" r={radius} />
-                  <text y={radius + 14} textAnchor="middle">
-                    {graphLabel(node.name)}
-                  </text>
+                  {label && <text x={label.x} y={label.y} fontSize={label.size} textAnchor="middle">
+                    {label.text}
+                    {label.metaSize > 0 && <tspan className="topic-graph-count" x={label.x}
+                      dy={label.metaSize * 1.65} fontSize={label.metaSize}>{node.sourceCount} 篇资料</tspan>}
+                  </text>}
                 </g>
               )
             })}
@@ -352,15 +439,19 @@ export function TopicGraphView({
         </svg>
       </div>
       {pin && <aside className="atlas-info">
-        <strong>{graph.nodes.find(n => n.conceptId === pin)?.name}</strong>
+        <div className="atlas-heading">
+          <strong>{graph.nodes.find(n => n.conceptId === pin)?.name}</strong>
+          <button className="btn btn-small btn-ghost" aria-label="关闭主题详情" onClick={clearSelection}><Icon name="close" size={16} /></button>
+        </div>
         <button className="btn btn-small" onClick={() => onSelect(pin)}>查看主题与缺口</button>
         <Select placeholder="查找关联路径" value={end} onChange={v => {
-          setEnd(v); setView({ k: 1, x: 0, y: 0 })
+          setEnd(v); setAnimate(true); setView(ORIGIN)
         }} options={[{ value:'', label:'查找关联路径' }, ...graph.nodes.filter(n => n.conceptId !== pin)
           .map(n => ({ value:n.conceptId,label:n.name }))]} />
         {end && <div className="route" role="status">
           {route.length ? route.map(id => graph.nodes.find(n => n.conceptId === id)?.name).join(' → ') : '当前图谱中没有连通路径'}
         </div>}
+        {routeState && <div className="hint" role="status">{routeState}</div>}
         {shared.map(row => <button key={row.pair + row.id} className="peek-text" onClick={() => onOpenItem(row.id)}>
           <div className="hint">{row.pair}</div>{row.title} ↗
         </button>)}

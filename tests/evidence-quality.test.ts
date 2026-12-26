@@ -1,5 +1,5 @@
 import { describe, it, expect } from 'vitest'
-import { citationSummary, exactExcerpt } from '../src/shared/evidence.js'
+import { citationSummary, exactExcerpt, possibleContrast } from '../src/shared/evidence.js'
 import { locate } from '../src/shared/anchors.js'
 const one = {
   claimId: 'A',
@@ -30,6 +30,12 @@ describe('固定样例 · 引文核对', () => {
       sources: 0,
       unknown: 2,
     })
+  })
+  it('只有实际生成的回答才标注 AI 综合', () => {
+    for (const origin of ['empty', 'notes', 'fallback', 'evidence', 'interrupted'] as const) {
+      expect(citationSummary('', [], 0, origin).label).not.toContain('AI 综合')
+    }
+    expect(citationSummary('[claim:A]', [one], 0, 'model').label).toContain('AI 综合')
   })
   it('两篇不同意见即使都有出处也不判为共识', () => {
     const result = citationSummary('[claim:A][claim:B]', [one, two], 1)
@@ -69,5 +75,19 @@ describe('摘录位置', () => {
   it('没有定位信息且有歧义时不随意高亮', () => {
     expect(locate(blocks, '原文')).toBeUndefined()
     expect(locate(blocks, '重看')).toEqual({ block: 1, offset: 0 })
+  })
+})
+
+describe('原句对照', () => {
+  it('解释原因的否定词不代表观点相反', () => {
+    expect(possibleContrast('位置编码用于向模型提供序列中元素顺序的信息，因为注意力本身没有顺序概念。',
+      '位置编码：向模型提供序列中元素顺序的信息。')).toBe(false)
+    expect(possibleContrast('这项试验非常有效', '这项试验常有效')).toBe(false)
+    expect(possibleContrast('这项研究没有发现副作用', '这项研究发现疗效明显')).toBe(false)
+  })
+  it('只对照同一主张明确相反的语句', () => {
+    expect(possibleContrast('自注意力需要位置编码。', '自注意力不需要位置编码。')).toBe(true)
+    expect(possibleContrast('文中没有提供数据。', '文中有提供数据。')).toBe(true)
+    expect(possibleContrast('对此有争议。工具并非最终目的。', '工具是最终目的。')).toBe(true)
   })
 })

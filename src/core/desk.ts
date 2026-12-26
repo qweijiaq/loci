@@ -128,6 +128,8 @@ export function saveReview(db: Db, { row, action }: Work['review'][0], now = Dat
         ? (old?.due ?? now + DAY)
         : now + DAY * (action === 'later' ? 1 : [1, 3, 7, 14, 30, 60][level]!)
   db.tx(() => {
+    if (!db.get('SELECT 1 FROM source WHERE id=? AND removed_at IS NULL', id))
+      throw new Error('资料已移走或不存在，复习记录未保存')
     if (old) snapshot(db, 'review', id, JSON.stringify(old), now)
     if (row.text.trim() !== (old?.text ?? '')) saveJudgment(db, id, row.text)
     db.run(

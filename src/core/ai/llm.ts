@@ -400,6 +400,7 @@ export async function generateMarkdown(req: {
       )
       recordUsage(req.db,modelRef,'markdown',result.usage)
       const text = result.text.trim()
+      if (text) checkTextFinish(result.finishReason)
       if (!text) {
         throw new Error(
           result.finishReason === 'length'
@@ -422,6 +423,15 @@ export async function generateMarkdown(req: {
   }
 
   throw lastError instanceof Error ? lastError : new Error(String(lastError))
+}
+
+/** Some providers close the stream normally even when they truncate the content. */
+export function checkTextFinish(reason?: string) {
+  if (reason === 'length') throw new Error('模型输出达到上限，文字已截断，请缩短内容后重试')
+  if (reason === 'content-filter') throw new Error('模型未能输出完整内容，请调整请求后重试')
+  if (reason === 'error' || reason === 'interrupted' || reason === 'tool-calls') {
+    throw new Error('模型生成中断，请重试')
+  }
 }
 
 /** 流式生成纯文本（不包 JSON），用于长文写作，降低首字延迟。 */
@@ -462,8 +472,9 @@ export async function streamMarkdown(req: {
       }
       recordUsage(req.db,modelRef,'write',await Promise.resolve(result.totalUsage).catch(()=>undefined))
       const text = full.trim()
+      const finishReason = await result.finishReason
+      if (text) checkTextFinish(finishReason)
       if (!text) {
-        const finishReason = await result.finishReason
         throw new Error(
           finishReason === 'length' ? 'MODEL_OUTPUT_TRUNCATED' : 'EMPTY_MODEL_OUTPUT',
         )

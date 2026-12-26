@@ -432,7 +432,7 @@ export function listRelations(db: Db, options: { limit?: number; conceptId?: str
      JOIN concept dc ON dc.id = e.dst_concept_id
      JOIN claim c ON c.id = e.claim_id
      JOIN passage p ON p.id = c.passage_id
-     JOIN source s ON s.id = p.source_id
+     JOIN source s ON s.id = p.source_id AND s.removed_at IS NULL
      WHERE e.status = 'active' ${filter}
      ORDER BY e.created_at DESC
      LIMIT ?`,
@@ -455,9 +455,10 @@ export function listRelations(db: Db, options: { limit?: number; conceptId?: str
 export function graphStats(db: Db): GraphStats {
   const one = (sql: string) => db.get<{ n: number }>(sql)?.n ?? 0
   return {
-    sources: one('SELECT COUNT(*) AS n FROM source'),
-    passages: one('SELECT COUNT(*) AS n FROM passage'),
-    claims: one('SELECT COUNT(*) AS n FROM claim WHERE superseded_by IS NULL'),
+    sources: one('SELECT COUNT(*) AS n FROM source WHERE removed_at IS NULL'),
+    passages: one('SELECT COUNT(*) AS n FROM passage p JOIN source s ON s.id = p.source_id WHERE s.removed_at IS NULL'),
+    claims: one(`SELECT COUNT(*) AS n FROM claim c JOIN passage p ON p.id = c.passage_id
+      JOIN source s ON s.id = p.source_id WHERE c.superseded_by IS NULL AND s.removed_at IS NULL`),
     concepts: one("SELECT COUNT(*) AS n FROM concept WHERE status = 'active'"),
     edges: one("SELECT COUNT(*) AS n FROM edge WHERE status = 'active'"),
     contradictions: one("SELECT COUNT(*) AS n FROM contradiction WHERE status = 'open'"),
@@ -517,7 +518,7 @@ export function listClaims(
              WHERE m.claim_id = c.id AND m.concept_id IS NOT NULL) AS concepts
      FROM claim c
      JOIN passage p ON p.id = c.passage_id
-     JOIN source s ON s.id = p.source_id
+     JOIN source s ON s.id = p.source_id AND s.removed_at IS NULL
      WHERE c.superseded_by IS NULL ${filter} ${salienceFilter}
      ORDER BY c.created_at DESC
      LIMIT ? OFFSET ?`,
@@ -566,6 +567,7 @@ export function searchMaterials(db: Db, query: string, limit = 8): ClaimEvidence
            FROM claim_fts f
            JOIN claim c ON c.id = f.claim_id
            JOIN passage p ON p.id = c.passage_id
+           JOIN source s ON s.id = p.source_id AND s.removed_at IS NULL
            WHERE claim_fts MATCH ? AND c.superseded_by IS NULL
            ORDER BY bm25(claim_fts)
            LIMIT ?`,
@@ -589,6 +591,7 @@ export function searchMaterials(db: Db, query: string, limit = 8): ClaimEvidence
       const rows = db.all<{ id: string }>(
         `SELECT c.id FROM claim c
          JOIN passage p ON p.id = c.passage_id
+         JOIN source s ON s.id = p.source_id AND s.removed_at IS NULL
          WHERE c.superseded_by IS NULL AND (${clause})
          ORDER BY c.salience DESC, c.created_at ASC
          LIMIT ?`,
@@ -989,5 +992,5 @@ export function dailyReadings(db: Db, limit = 3, offset = 0): DailyReading[] {
 }
 
 export function sourceRawPath(db: Db, id: string): string | null {
-  return db.get<{ raw_path: string }>('SELECT raw_path FROM source WHERE id = ?', id)?.raw_path ?? null
+  return db.get<{ raw_path: string }>('SELECT raw_path FROM source WHERE id = ? AND removed_at IS NULL', id)?.raw_path ?? null
 }

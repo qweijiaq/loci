@@ -7,7 +7,7 @@ import { kgHome } from '../util/paths.js'
 import { shortId } from '../util/id.js'
 import { parseEpub, parseMobi } from './ebook.js'
 import { parseEmail } from './email.js'
-import type { VisualConfig } from './media.js'
+import type { AsrConfig, VisualConfig } from './media.js'
 import { isCodeFile, parseCodeFile } from './code.js'
 import { parseHtmlFile, parseMhtml, parseRtf, parseTex } from './markup.js'
 import { parseNotebook } from './notebook.js'
@@ -26,10 +26,13 @@ export interface ResolvedDoc {
 }
 
 export interface ResolveContext {
+  demoMode?: boolean
   fetchHtml?: (url: string) => Promise<string>
+  fetchVideo?: typeof fetch
   fetchMedia?: (url: string, referer?: string) => Promise<Buffer>
-  asr?: { apiKey: string; baseUrl?: string; model?: string }
+  asr?: AsrConfig
   visual?: VisualConfig
+  onFailure?: (uri: string, message: string) => void
   maxFiles?: number
 }
 
@@ -69,7 +72,9 @@ async function parseUrl(url: string, ctx: ResolveContext): Promise<ParsedDoc> {
   if (isVideoUrl(url)) {
     return parseVideoUrl(url, {
       fetchHtml: ctx.fetchHtml,
+      fetchVideo: ctx.fetchVideo,
       fetchMedia: ctx.fetchMedia,
+      demoMode: ctx.demoMode,
       asr: ctx.asr,
     })
   }
@@ -79,7 +84,12 @@ async function parseUrl(url: string, ctx: ResolveContext): Promise<ParsedDoc> {
 async function resolveMany(paths: string[], ctx: ResolveContext): Promise<ResolvedDoc[]> {
   const out: ResolvedDoc[] = []
   for (const item of paths) {
-    out.push(...(await resolvePath(item, ctx)))
+    try {
+      out.push(...(await resolvePath(item, ctx)))
+    } catch (error) {
+      if (!ctx.onFailure) throw error
+      ctx.onFailure(item, error instanceof Error ? error.message : String(error))
+    }
   }
   return out
 }
@@ -95,11 +105,11 @@ async function resolvePath(filePath: string, ctx: ResolveContext): Promise<Resol
     for (const file of files) {
       try {
         out.push(...(await resolvePath(file, ctx)))
-      } catch {
-        /* 单个文件失败不影响其他文件 */
+      } catch (error) {
+        ctx.onFailure?.(file, error instanceof Error ? error.message : String(error))
       }
     }
-    if (out.length === 0) throw new UnsupportedInputError('文件夹里的文件都无法解析')
+    if (!ctx.onFailure && out.length === 0) throw new UnsupportedInputError('文件夹里的文件都无法解析')
     return out
   }
 
@@ -145,6 +155,7 @@ async function parseFile(filePath: string, ext: string, ctx: ResolveContext = {}
     return mod.parseImage(filePath, ctx.visual)
   }
   if (AUDIO_EXT.has(ext) || VIDEO_EXT.has(ext)) {
+    if (ctx.demoMode) throw new UnsupportedInputError('演示模式不调用语音转写。请关闭演示模式后重试，或直接导入字幕文件。')
     const mod = await import('./media.js')
     return mod.parseMedia(filePath, ctx.asr, ctx.visual)
   }
@@ -224,12 +235,12 @@ async function expandZip(filePath: string, ctx: ResolveContext): Promise<Resolve
 
     try {
       out.push({ doc: await parseFile(target, ext, ctx), uri: `${filePath}#${name}` })
-    } catch {
-      /* 跳过无法解析的条目 */
+    } catch (error) {
+      ctx.onFailure?.(target, error instanceof Error ? error.message : String(error))
     }
   }
 
-  if (out.length === 0) throw new UnsupportedInputError('压缩包里没有可导入的文件')
+  if ((!count || !ctx.onFailure) && out.length === 0) throw new UnsupportedInputError('压缩包里没有可导入的文件')
   return out
 }
 

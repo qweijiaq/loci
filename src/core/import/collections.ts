@@ -147,33 +147,35 @@ export function buildImportPreview(
   items: CollectionImportItem[],
   knownUrls: Set<string>,
 ): CollectionImportPreview {
-  const seen = new Set<string>()
+  const seen = new Map<string, CollectionImportItem>()
   const unique: CollectionImportItem[] = []
   let invalid = 0
   let duplicates = 0
-  let unread = 0
   for (const item of items.slice(0, 10000)) {
     const url = validHttpUrl(item.url)
     if (!url) {
       invalid++
       continue
     }
-    if (item.status === 'unread') unread++
     const normalized = { ...item, url }
-    if (knownUrls.has(url) || seen.has(url)) {
+    const previous = seen.get(url)
+    if (knownUrls.has(url) || previous) {
       duplicates++
+      // 同一链接有多个收藏副本，只要其中一个未读，筛选时就保留它。
+      if (previous && item.status === 'unread') previous.status = 'unread'
       continue
     }
-    seen.add(url)
+    seen.set(url, normalized)
     unique.push(normalized)
   }
   return {
     kind,
-    total: Math.min(items.length, 10000),
+    total: items.length,
+    omitted: Math.max(0, items.length - 10000),
     valid: unique.length,
     duplicates,
     invalid,
-    unread,
+    unread: unique.filter(item => item.status === 'unread').length,
     items: unique,
   }
 }

@@ -67,8 +67,11 @@ export interface ProgressEvent {
 
 /** 队列里的一个后台任务 */
 export interface QueueJob {
-  persistent?:boolean
-  attempts?:number
+  persistent?: boolean
+  attempts?: number
+  saved?: number
+  duplicates?: number
+  failed?: number
   id: string
   label: string
   status: 'queued' | 'running' | 'done' | 'failed'
@@ -281,6 +284,7 @@ export type AskEvent =
   | {
       seq: number
       type: 'done'
+      origin: import('./evidence.js').AnswerOrigin
       answer: string
       sufficient: boolean
       missing: string
@@ -292,6 +296,7 @@ export type AskEvent =
   | { seq: number; type: 'error'; message: string }
 
 export interface KgApi {
+  onOperation(cb: (activity: import('./operations.js').Activity) => void): () => void
   work: import('./desk.js').WorkApi
   health(): Promise<{
     ok: boolean
@@ -302,16 +307,18 @@ export interface KgApi {
     providers: ProviderStatus[]
     stats: GraphStats
     capturePort: number
+    captureReady: boolean
     captureUrl: string
     lanCapture: boolean
     embeddingModel: string | null
   }>
-  saveSettings(patch: SettingsPatch): Promise<PublicSettings>
+  saveSettings(patch: SettingsPatch): Promise<PublicSettings & { captureWarning?: string }>
   saveConnection(input: ConnectionInput): Promise<PublicSettings>
   deleteConnection(id: string): Promise<PublicSettings>
   /** 加入后台队列后立刻返回，不等处理完成 */
   ingest(input: IngestInput): Promise<{ jobId: string }>
   retrySource(id: string): Promise<{ jobId: string }>
+  onJobProgress(cb: (update: { id:string; progress:ProgressEvent }) => void): () => void
   onJobs(cb: (state: IngestJobState) => void): () => void
   ask(question: string): Promise<number>
   onAskEvent(cb: (event: AskEvent) => void): () => void
@@ -344,7 +351,7 @@ export interface KgApi {
     sourceIds: string[],
     outline: ArticleOutline,
     requestId:string,
-  ): Promise<{ markdown: string; claims: ClaimEvidence[] }>
+  ): Promise<{ markdown: string; claims: ClaimEvidence[]; fallback?: boolean }>
   auditArticle(sourceIds: string[], markdown: string): Promise<ArticleAudit>
   rewriteSection(
     sourceIds: string[],
@@ -372,8 +379,9 @@ export interface KgApi {
     path?: string
     manifest?: { sources: number; rawFiles: number; dbBytes: number }
   }>
-  restoreLibrary(token:string): Promise<{
+  restoreLibrary(token: string, drafts?: Record<string, string>): Promise<{
     ok: boolean
+    draftArchive?: string
     manifest?: { sources: number; rawFiles: number; dbBytes: number }
   }>
   chooseBackupDir(): Promise<{ ok: boolean; path?: string }>
@@ -413,7 +421,9 @@ export interface KgApi {
   judgmentTimeline(): Promise<JudgmentTimelineItem[]>
   generateReportNow(sourceId: string): Promise<{ ok: boolean; message?: string }>
   reportStats(): Promise<{ ready: number; withReport: number }>
-  backfillReports(limit?: number): Promise<{ started: boolean; total: number }>
+  backfillReports(limit?: number): Promise<{
+    started: boolean; total: number; completed: number; failed: number; message?: string
+  }>
   thesisList(): Promise<Thesis[]>
   thesisDiscover(): Promise<{ created: number; message?: string }>
   thesisWrite(thesisId: string): Promise<{ ok: boolean; message?: string }>
@@ -428,7 +438,7 @@ export interface KgApi {
   runCollectionImport(
     items: CollectionImportItem[],
     onlyUnread?: boolean,
-  ): Promise<{ queued: number }>
+  ): Promise<{ queued: number; skipped: number; invalid: number; duplicates: number }>
   exportLibrary(): Promise<LibraryExportResponse>
   similarSources(): Promise<SimilarSourcePair[]>
   mergeSources(intoId: string, fromId: string): Promise<{ moved: number }>
@@ -448,17 +458,17 @@ export interface KgApi {
     message?: string
   }>
   discoveryOverview(): Promise<DiscoveryOverview>
-  runDiscovery(): Promise<{ started: boolean; message?: string }>
+  runDiscovery(): Promise<{ started: boolean; added?: number; failed?: number; message?: string }>
   ingestDiscoveryCandidate(
     id: string,
   ): Promise<{ ok: boolean; sourceId?: string; message?: string }>
   discoveryFeedSuggestions(): Promise<FeedSuggestion[]>
   translationStatus(): Promise<TranslationStatus>
-  translateNow(): Promise<TranslationStatus & { processed: number }>
+  translateNow(): Promise<TranslationStatus & { processed: number; attempted: number }>
   researchTopicGap(
     conceptId: string,
     slot: CoverageSlot,
-  ): Promise<{ started: boolean; message?: string }>
+  ): Promise<{ started: boolean; added?: number; failed?: number; message?: string }>
   ignoreDiscoveryCandidate(
     id: string,
     ignored: boolean,
@@ -474,7 +484,7 @@ export interface KgApi {
   deletedList(): Promise<Array<{ id: string; title: string | null; removedAt: number }>>
   restoreDeleted(id: string): Promise<{ ok: boolean }>
   purgeDeleted(id: string): Promise<{ ok: boolean }>
-  regenerateDigest(id: string): Promise<{ ok: boolean }>
+  regenerateDigest(id: string): Promise<{ ok: boolean; message?: string; extractive?: boolean }>
   /** 保存手改的正文（全类型通用）；空串清除覆盖 */
   saveBody(id: string, text: string): Promise<EditFlags>
   /** 保存手改的导读 */
@@ -507,6 +517,7 @@ export interface KgApi {
 }
 
 export const IPC = {
+  activity: 'kg:activity',
   work: 'kg:work',
   health: 'kg:health',
   saveSettings: 'kg:save-settings',
@@ -515,6 +526,7 @@ export const IPC = {
   ingest: 'kg:ingest',
   retrySource: 'kg:retry-source',
   jobs: 'kg:jobs',
+  jobProgress: 'kg:job-progress',
   ask: 'kg:ask',
   askEvent: 'kg:ask-event',
   cancelAsk: 'kg:cancel-ask',
@@ -619,7 +631,9 @@ export interface WriteStreamEvent {
 
 /** 主进程单向推送给渲染层的通道（不走 ipcMain.handle，走 webContents.send） */
 export const IPC_EVENTS = [
+  'activity',
   'jobs',
+  'jobProgress',
   'askEvent',
   'researchEvent',
   'writeEvent',

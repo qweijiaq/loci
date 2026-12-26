@@ -453,13 +453,19 @@ function loadBackupSettings(): StoredSettings | null {
 
 /** 先留 .bak，再经临时文件原子替换，避免写一半崩溃丢全部设置。 */
 export function writeSettings(next: StoredSettings): void {
-  cache = next
-  settingsRevision += 1
   const target = settingsPath()
   if (fs.existsSync(target)) fs.copyFileSync(target, `${target}.bak`)
   const temp = `${target}.tmp`
-  fs.writeFileSync(temp, JSON.stringify(next, null, 2), 'utf8')
-  fs.renameSync(temp, target)
+  try {
+    fs.writeFileSync(temp, JSON.stringify(next, null, 2), { encoding: 'utf8', mode: 0o600 })
+    fs.renameSync(temp, target)
+  } catch (error) {
+    try { fs.unlinkSync(temp) } catch { /* 临时文件未创建 */ }
+    throw error
+  }
+  // 确认原子替换成功后再更新运行时，失败不能影响下次保存或已生效的连接。
+  cache = next
+  settingsRevision += 1
 }
 
 export function encryptKey(value: string): string {
@@ -566,6 +572,9 @@ export function getConcurrency(): ConcurrencySettings {
 let runtimeCache: { rev: number; runtime: AiRuntime } | null = null
 
 export function getRuntime(): AiRuntime {
+  // Demo mode must also apply to indirect calls (writing, searches and background work).
+  // Explicit connection tests use connectionRuntime, without exposing tokens to the rest of the app.
+  if (readSettings().demoMode) return { connections: [] }
   if (runtimeCache && runtimeCache.rev === settingsRevision) return runtimeCache.runtime
   const stored = readSettings()
   const connections: ConnectionConfig[] = stored.connections
@@ -599,6 +608,7 @@ export function webSearchConfig(): {
   apiKey: string
 } | null {
   const stored = readSettings()
+  if (stored.demoMode) return null
   if (
     stored.searchProvider !== 'brave' &&
     stored.searchProvider !== 'bing' &&
@@ -684,7 +694,7 @@ export function publicSettings(stored = readSettings()): PublicSettings {
 }
 
 export function patchSettings(patch: SettingsPatch): PublicSettings {
-  const stored = readSettings()
+  const stored = structuredClone(readSettings())
   if (patch.fastModel?.trim()) stored.fastModel = patch.fastModel.trim()
   if (patch.strongModel?.trim()) stored.strongModel = patch.strongModel.trim()
   if (typeof patch.demoMode === 'boolean') stored.demoMode = patch.demoMode
@@ -816,7 +826,7 @@ function validateName(name: string, excludeId?: string): string {
 }
 
 export function saveConnection(input: ConnectionInput): PublicSettings {
-  const stored = readSettings()
+  const stored = structuredClone(readSettings())
   const name = validateName(input.name, input.id)
   const provider = input.provider.trim()
   if (!providerInfo(provider) && provider !== 'openai-compatible') {
@@ -827,6 +837,7 @@ export function saveConnection(input: ConnectionInput): PublicSettings {
     ? stored.connections.find((connection) => connection.id === input.id)
     : undefined
 
+  if (input.id && !existing) throw new Error('连接已被移除，请重新添加')
   let baseUrl = normalizeBaseUrl(input.baseUrl)
   if (provider !== 'opencode-go' && baseUrl.includes('opencode.ai/inference')) {
     baseUrl = PROVIDER_DEFAULT_BASE[provider] ?? ''
@@ -877,7 +888,8 @@ export function saveConnection(input: ConnectionInput): PublicSettings {
 }
 
 export function deleteConnection(id: string): PublicSettings {
-  const stored = readSettings()
+  const stored = structuredClone(readSettings())
+  if (!stored.connections.some(connection => connection.id === id)) throw new Error('连接不存在或已被删除')
   stored.connections = stored.connections.filter((connection) => connection.id !== id)
   repairModelRefs(stored)
   writeSettings(stored)

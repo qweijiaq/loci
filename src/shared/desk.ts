@@ -83,8 +83,9 @@ export interface Work {
   price: [Budget, void]
   repairStatus: [null, RepairReport | null]
   revealRepair: [null, void]
+  diagnostics: [null, string[]]
   health: [null, { integrity: string; missing: number; broken: number; drafts: number; tasks: number }]
-  tasks: [{ action: TaskAction; id?: string }, void]
+  tasks: [{ action: TaskAction; id?: string }, { affected: number; skipped: number }]
   search: [InboxOptions, { items: import('./models.js').InboxItem[]; total: number }]
   importNotes: [{ name: string; body: string }[], number]
   previewBackup: [

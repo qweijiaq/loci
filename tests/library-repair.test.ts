@@ -143,11 +143,14 @@ it('备份后修复中断，归档和变更一起回滚', async () => {
 
 it('Electron 内置 SQLite 能修复全文索引、还原快照并校验关联', () => {
   const electron = createRequire(import.meta.url)('electron') as string
-  execFileSync(electron, ['--import', 'tsx', 'tests/repair-electron.mts'], {
-    env: { ...process.env, KG_HOME: home, ELECTRON_RUN_AS_NODE: '1' },
-    timeout: 15000,
+  // 冷启动与建库也计入子进程超时。在本用例目录内建子库，中途退出时由 afterEach 兜底清理。
+  const output = execFileSync(electron, ['--import', 'tsx', 'tests/repair-electron.mts'], {
+    env: { ...process.env, KG_HOME: home, KG_FTS_TEST_PARENT: home, ELECTRON_RUN_AS_NODE: '1' },
+    timeout: 60000,
+    encoding: 'utf8',
   })
-})
+  expect(output).toContain('REPAIR_INTEGRITY_OK')
+}, 65000)
 
 it('同一份异常库重复检查，不能覆盖上次已验证的快照', async () => {
   db.run("INSERT INTO mention(id,claim_id,surface,created_at) VALUES('m','orphan','名称',1)")

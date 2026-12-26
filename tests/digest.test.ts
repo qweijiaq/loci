@@ -222,6 +222,29 @@ describe('generateDigest', () => {
     db = null
   })
 
+  it.each([
+    "digest='手改导读', digest_edited_at=9",
+    "body_override='手改正文'",
+    'removed_at=101',
+  ])('refuses a late result if the source changed during the call (%s)', async change => {
+    const library = db = openDb(':memory:')
+    seedSource(library, [{ id: 'c1', text: '第一条知识点。' }, { id: 'c2', text: '第二条知识点。' }])
+    const result = await generateDigest(library, 's1', options(fakeJson(validRaw(), () =>
+      library.run(`UPDATE source SET ${change} WHERE id='s1'`))))
+    expect(result).toBeNull()
+    expect(library.get('SELECT digest_model FROM source')).toMatchObject({ digest_model:null })
+    if (change.startsWith('digest')) expect(library.get('SELECT digest FROM source')).toMatchObject({ digest:'手改导读' })
+  })
+
+  it('does not replace an existing digest when the model fails', async () => {
+    db = openDb(':memory:')
+    seedSource(db, [{ id:'c1', text:'知识点一' }, { id:'c2', text:'知识点二' }])
+    const old = JSON.stringify(validRaw())
+    db.run("UPDATE source SET digest=?, digest_edited_at=7 WHERE id='s1'", old)
+    expect(await generateDigest(db, 's1', options(fakeJson(new Error('unavailable'))))).toBeNull()
+    expect(db.get('SELECT digest,digest_edited_at FROM source')).toEqual({ digest:old, digest_edited_at:7 })
+  })
+
   it('writes a validated digest and metadata on success', async () => {
     db = openDb(':memory:')
     seedSource(db, [

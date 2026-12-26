@@ -1,5 +1,5 @@
 import { Feedback } from './Feedback.js'
-import { exactExcerpt,citationSummary } from '../../shared/evidence.js'
+import { answerHeading, citationSummary, exactExcerpt, possibleContrast, type AnswerOrigin } from '../../shared/evidence.js'
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 
 import type {
@@ -12,11 +12,12 @@ import type { AskEvent } from '../../shared/protocol.js'
 import { TextArea } from './controls.js'
 import { InlineText, MarkdownAnswer } from './Markdown.js'
 import { EvidenceDrawer } from './ui.js'
-import { readError } from '../lib.js'
+import { readError, sourceLabel } from '../lib.js'
 
 const FOLLOW_UPS = ['这个结论有原文依据吗？', '有哪些相反的说法？', '还缺什么资料？']
 
 interface DoneInfo {
+  origin: AnswerOrigin
   sufficient: boolean
   missing: string
   elapsedMs: number
@@ -88,8 +89,13 @@ export function AnswerView({
   const [researchAdded, setResearchAdded] = useState<ResearchAddedSource[] | null>(null)
   const [researchError, setResearchError] = useState('')
   const [researchDepth, setResearchDepth] = useState(0)
+  const [feedbackBusy, setFeedbackBusy] = useState(false)
   const [feedbackValue, setFeedbackValue] = useState<-1 | 1 | null>(null)
 
+  const [stopping, setStopping] = useState(false)
+  const [stoppingResearch, setStoppingResearch] = useState(false)
+  const stopRequested = useRef(false)
+  const stopResearchRequested = useRef(false)
   const seqRef = useRef(0)
   const answerRef = useRef('')
   const researchSeqRef = useRef(0)
@@ -134,6 +140,51 @@ export function AnswerView({
   const scopeKey = JSON.stringify(scope ?? null)
   const compareKey = (compareIds ?? []).join(',')
 
+  async function stopAnswer() {
+    const seq = seqRef.current
+    setStopping(true)
+    stopRequested.current = true
+    if (!seq) return // 正在等主进程分配序号，拿到后再中止。
+    try {
+      const stopped = await window.kg.cancelAsk(seq)
+      if (seqRef.current !== seq) return
+      if (stopped) {
+        seqRef.current = -1
+        setStreaming(false)
+        setNotice('已停止回答，未写入研究记录')
+      }
+    } catch (err) {
+      if (seqRef.current === seq) setError(readError(err))
+    } finally {
+      stopRequested.current = false
+      setStopping(false)
+    }
+  }
+
+  async function stopResearch() {
+    const seq = researchSeqRef.current
+    setStoppingResearch(true)
+    stopResearchRequested.current = true
+    if (!seq) return
+    try {
+      const stopped = await window.kg.cancelResearch(seq)
+      if (researchSeqRef.current !== seq) return
+      if (stopped) {
+        researchSeqRef.current = -1
+        setResearching(false)
+        setResearchStage('')
+        setResearchIngest(null)
+        setResearchDepth(v => Math.max(0, v - 1))
+        setNotice('已停止后续研究，已开始的采集可能仍会完成')
+      }
+    } catch (err) {
+      if (seq === researchSeqRef.current) setResearchError(readError(err))
+    } finally {
+      stopResearchRequested.current = false
+      setStoppingResearch(false)
+    }
+  }
+
   // 先订阅，再由下面的 effect 发起流；避免事件早于订阅到达。
   useEffect(() => {
     const off = window.kg.onAskEvent((event: AskEvent) => {
@@ -164,12 +215,14 @@ export function AnswerView({
         answerRef.current = final
         setAnswer(final)
         setDone({
+          origin: event.origin,
           sufficient: event.sufficient,
           missing: event.missing,
           elapsedMs: event.elapsedMs,
           model: event.model,
         })
         setThreadId(event.threadId ?? null)
+        if (!event.threadId) setNotice('回答已生成，但未能保存到研究记录。可先另存为笔记。')
         setStreaming(false)
         return
       }
@@ -183,6 +236,11 @@ export function AnswerView({
   useEffect(() => {
     let cancelled = false
     seqRef.current = 0
+    researchSeqRef.current = 0
+    stopRequested.current = false
+    stopResearchRequested.current = false
+    setStopping(false)
+    setStoppingResearch(false)
     answerRef.current = ''
     setClaims([])
     setAnswer('')
@@ -207,17 +265,22 @@ export function AnswerView({
     autoResearchTriggered.current = false
 
     void (async () => {
+      // StrictMode 的第一次挂载会立即撤销，不能因此重复发起模型请求。
+      await Promise.resolve()
+      if (cancelled) return
       try {
         const seq =
           compareIds && compareIds.length > 0
             ? await window.kg.compareSources(compareIds)
             : await window.kg.askInScope(question, scope)
-        if (cancelled || seqRef.current === -1) void window.kg.cancelAsk(seq)
-        else seqRef.current = seq
+        if (cancelled) { await window.kg.cancelAsk(seq); return }
+        seqRef.current = seq
+        if (stopRequested.current) await stopAnswer()
       } catch (err) {
         if (!cancelled) {
           setError(readError(err))
           setStreaming(false)
+          setStopping(false)
         }
       }
     })()
@@ -231,6 +294,8 @@ export function AnswerView({
 
   const restart = useCallback(
     async (nextScope: AskScope | undefined, nextOnly: boolean) => {
+      stopRequested.current = false
+      setStopping(false)
       seqRef.current = 0
       answerRef.current = ''
       activeScopeRef.current = nextScope
@@ -248,6 +313,7 @@ export function AnswerView({
       try {
         const seq = await window.kg.askInScope(question, nextScope)
         seqRef.current = seq
+        if (stopRequested.current) await stopAnswer()
       } catch (err) {
         setError(readError(err))
         setStreaming(false)
@@ -293,6 +359,7 @@ export function AnswerView({
         setResearchIngest(null)
         const added = event.added ?? []
         setResearchAdded(added)
+        if (event.failed) setResearchError(`${event.failed} 份资料未能收下，成功收下 ${added.length} 份`)
         if (added.length > 0) {
           void restart(expandResearchScope(activeScopeRef.current, added), false)
         }
@@ -320,12 +387,19 @@ export function AnswerView({
 
   async function sendFeedback(value: -1 | 1) {
     if (!threadId) return
-    setFeedbackValue(value)
+    if (feedbackBusy) return
+    setFeedbackBusy(true)
+    setError('')
     try {
-      await window.kg.saveFeedback('thread', threadId, value)
+      if (!await window.kg.saveFeedback('thread', threadId, value)) {
+        throw new Error('内容已移走或不存在，评价未保存')
+      }
+      setFeedbackValue(value)
       setNotice(value === 1 ? '已记录：这个答案有帮助' : '已记录：这个答案不太有帮助')
     } catch (err) {
       setError(readError(err))
+    } finally {
+      setFeedbackBusy(false)
     }
   }
 
@@ -341,13 +415,15 @@ export function AnswerView({
     setResearchError('')
     try {
       researchSeqRef.current = 0
+      stopResearchRequested.current = false
+      setStoppingResearch(false)
       const seq = await window.kg.startResearch(
         question,
         activeScopeRef.current,
         done.missing || undefined,
       )
-      if (researchSeqRef.current === -1) void window.kg.cancelResearch(seq)
-      else researchSeqRef.current = seq
+      researchSeqRef.current = seq
+      if (stopResearchRequested.current) await stopResearch()
     } catch (err) {
       setResearching(false)
       setResearchError(readError(err))
@@ -361,6 +437,8 @@ export function AnswerView({
       isWrite ||
       !done ||
       done.sufficient ||
+      done.origin === 'interrupted' ||
+      done.origin === 'fallback' ||
       researchDepth > 0 ||
       researching ||
       streaming ||
@@ -404,7 +482,7 @@ export function AnswerView({
       }
       map.set(claim.sourceId, {
         sourceId: claim.sourceId,
-        title: claim.sourceTitle ?? claim.sourceUri,
+        title: claim.sourceTitle || sourceLabel(claim.sourceUri),
         relation: claim.scope === 'related' ? 'related' : 'primary',
         items: [claim],
       })
@@ -475,7 +553,7 @@ export function AnswerView({
 
       {!hasConnection && (
         <div className="panel today-model-banner">
-          <span>该功能需要先连接 AI 模型，连接后即可基于你的资料生成有出处的回答。</span>
+          <span>当前可检索已存资料。连接模型后，可根据这些依据生成综合回答。</span>
           {onOpenSettings && (
             <button className="btn btn-small btn-primary" onClick={onOpenSettings}>
               去连接模型
@@ -496,20 +574,21 @@ export function AnswerView({
       <div className={done ? 'panel answer-card answer-done' : 'panel answer-card'}>
         <div className="answer-head">
           <span className="answer-label" role="status">
-            {streaming ? answer ? '正在成文…' : claims.length ? '正在核对依据…' : '正在检索…' : done ? '结论' : '已停止'}
+            {streaming ? answer ? '正在成文…' : claims.length ? '正在核对依据…' : '正在检索…' : done ? answerHeading[done.origin] : '已停止'}
           </span>
-          {done && <span className="hint">{citationSummary(answer,claims,conflicts.length).label}</span>}
+          {done && <span className="hint">{citationSummary(answer, claims, conflicts.length, done.origin).label}</span>}
+          {done && (done.origin === 'interrupted' || done.origin === 'fallback') && (
+            <button className="btn btn-small btn-ghost" onClick={() => setRetryTick(value => value + 1)}>
+              重新生成
+            </button>
+          )}
           {streaming && (
             <button
               className="btn btn-small btn-ghost"
-              onClick={() => {
-                // 通知服务端中止生成，并把本地 seq 置为不匹配忽略后续事件
-                void window.kg.cancelAsk(seqRef.current)
-                seqRef.current = -1
-                setStreaming(false)
-              }}
+              disabled={stopping}
+              onClick={() => void stopAnswer()}
             >
-              停止
+              {stopping ? '正在停止…' : '停止'}
             </button>
           )}
         </div>
@@ -535,12 +614,16 @@ export function AnswerView({
           <div className="item-feedback answer-feedback">
             <span>这个答案有帮助吗？</span>
             <button
+              disabled={feedbackBusy}
+              aria-pressed={feedbackValue === 1}
               className={feedbackValue === 1 ? 'active' : ''}
               onClick={() => void sendFeedback(1)}
             >
               有帮助
             </button>
             <button
+              disabled={feedbackBusy}
+              aria-pressed={feedbackValue === -1}
               className={feedbackValue === -1 ? 'active' : ''}
               onClick={() => void sendFeedback(-1)}
             >
@@ -562,17 +645,10 @@ export function AnswerView({
             </div>
             <button
               className="btn btn-small"
-              disabled={!researching && (!done || streaming || researchDepth >= 2)}
-              onClick={() => {
-                if (!researching) return void startResearch()
-                if (researchSeqRef.current > 0) void window.kg.cancelResearch(researchSeqRef.current)
-                researchSeqRef.current = -1
-                setResearching(false)
-                setResearchDepth(v => Math.max(0, v - 1))
-                setNotice('已停止后续研究。正在执行的请求可能仍会完成。')
-              }}
+              disabled={stoppingResearch || (!researching && (!done || streaming || researchDepth >= 2))}
+              onClick={() => void (researching ? stopResearch() : startResearch())}
             >
-              {researching ? '停止研究' : researchDepth >= 2
+              {stoppingResearch ? '正在停止…' : researching ? '停止研究' : researchDepth >= 2
                 ? '已深挖两轮'
                 : researchAdded ? '继续深挖' : '深度研究'}
             </button>
@@ -645,27 +721,29 @@ export function AnswerView({
 
       {conflicts.length > 0 && (
         <div className="conflict-box">
-          <div className="conflict-title">收集到的说法不一致</div>
+          <div className="conflict-title">对照阅读</div>
           {conflicts.map((pair, index) => (
             <div className="conflict-row" key={`${pair.left.claimId}-${pair.right.claimId}-${index}`}>
               <div className="conflict-side">
                 <span className="conflict-badge">{badge(pair.left, scopeMode)}</span>
                 <p><InlineText text={pair.left.quote} /></p>
-                <div className="conflict-source">
-                  {pair.left.sourceTitle ?? pair.left.sourceUri}
-                </div>
+                <button className="conflict-source btn btn-ghost btn-small" onClick={() => setDrawer(pair.left)}>
+                  {pair.left.sourceTitle || sourceLabel(pair.left.sourceUri)}
+                  <span aria-hidden="true">↗</span>
+                </button>
               </div>
-              <div className="conflict-vs">VS</div>
+              <span className="conflict-vs" aria-hidden="true">与</span>
               <div className="conflict-side">
                 <span className="conflict-badge">{badge(pair.right, scopeMode)}</span>
                 <p><InlineText text={pair.right.quote} /></p>
-                <div className="conflict-source">
-                  {pair.right.sourceTitle ?? pair.right.sourceUri}
-                </div>
+                <button className="conflict-source btn btn-ghost btn-small" onClick={() => setDrawer(pair.right)}>
+                  {pair.right.sourceTitle || sourceLabel(pair.right.sourceUri)}
+                  <span aria-hidden="true">↗</span>
+                </button>
               </div>
             </div>
           ))}
-          <div className="conflict-note">这里只并列展示，不自动判断谁对。</div>
+          <div className="conflict-note">这些段落的措辞不同，可结合上下文核对含义。</div>
         </div>
       )}
 
@@ -812,30 +890,6 @@ function badge(
   return evidenceLabel(claim.scope === 'related' ? 'related' : 'primary', mode)
 }
 
-const NEGATION = /(不|没|无|非|未|没有|不会|不能|并非|不是)/
-
-function bigrams(text: string): Set<string> {
-  const clean = text.replace(/[^\p{Script=Han}A-Za-z0-9]/gu, '')
-  const grams = new Set<string>()
-  for (let index = 0; index < clean.length - 1; index++) {
-    grams.add(clean.slice(index, index + 2))
-  }
-  return grams
-}
-
-function overlapRatio(a: string, b: string): number {
-  const left = bigrams(a)
-  const right = bigrams(b)
-  if (left.size === 0 || right.size === 0) return 0
-  let shared = 0
-  for (const gram of left) if (right.has(gram)) shared++
-  return shared / Math.min(left.size, right.size)
-}
-
-/**
- * 第一版不做全量冲突扫描：只把检索到的高相似、但一正一反的说法并列出来。
- * 宁可漏报，也不制造假冲突。
- */
 function collectConflicts(claims: ClaimEvidence[]): ConflictPair[] {
   const pairs: ConflictPair[] = []
   for (let i = 0; i < claims.length; i++) {
@@ -843,8 +897,8 @@ function collectConflicts(claims: ClaimEvidence[]): ConflictPair[] {
       const left = claims[i]!
       const right = claims[j]!
       if (left.sourceId === right.sourceId) continue
-      if (overlapRatio(left.text, right.text) < 0.24) continue
-      if (NEGATION.test(left.text) === NEGATION.test(right.text)) continue
+      if (!exactExcerpt(left) || !exactExcerpt(right)) continue
+      if (!possibleContrast(left.quote, right.quote)) continue
       pairs.push({ left, right })
       if (pairs.length >= 3) return pairs
     }

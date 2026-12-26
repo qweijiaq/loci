@@ -10,14 +10,14 @@
   <header>
     <div>
       <div class="brand">Loci<span>忆所</span></div>
-      <div class="status" id="status">正在连接…</div>
+      <div class="status" id="status" role="status">正在连接…</div>
     </div>
     <span class="dot" id="dot"></span>
   </header>
 
   <section class="token-card" id="token-card" hidden>
-    <input id="token-input" type="text" placeholder="从桌面应用设置页复制访问 token 粘贴到这里" />
-    <button id="token-save">保存 token</button>
+    <input id="token-input" type="password" autocomplete="off" aria-label="访问口令" placeholder="粘贴访问口令" />
+    <button id="token-save">连接</button>
   </section>
 
   <section class="page-card">
@@ -26,13 +26,13 @@
   </section>
 
   <div class="actions">
-    <button id="save-page" class="primary">存整页</button>
+    <button id="save-page" disabled class="primary">存整页</button>
     <button id="save-selection" disabled>存选中文字</button>
   </div>
 
   <section class="latest" id="latest" hidden>
     <div class="latest-head">
-      <span>最近一条</span>
+      <span>资料导读</span>
       <span class="latest-worth" id="latest-worth"></span>
     </div>
     <div class="latest-title" id="latest-title"></div>
@@ -45,7 +45,7 @@
       <span>最近存入</span>
       <button id="refresh" class="link">刷新</button>
     </div>
-    <div id="recent-list" class="recent-list">
+    <div id="recent-list" class="recent-list" aria-live="polite">
       <div class="empty">还没有内容</div>
     </div>
   </section>

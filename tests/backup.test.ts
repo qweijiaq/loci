@@ -69,6 +69,18 @@ describe('backup and restore', () => {
     expect(left).toHaveLength(4)
   })
 
+  it('rejects invalid draft keys before changing the library or creating a sidecar', async () => {
+    const { home, db } = await setup()
+    const output = path.join(home, 'backup.zip')
+    await createBackup(db, home, output)
+    try {
+      await expect(restoreBackup(db, home, output, undefined, undefined, { 'kg.secret': 'not an edit' }))
+        .rejects.toThrow('未替换资料库')
+      expect(db.get('SELECT id FROM source')).toBeTruthy()
+      expect((await fs.readdir(home)).filter(name => name.includes('.bak-') || name.startsWith('.restore-'))).toEqual([])
+    } finally { db.close() }
+  })
+
   it('restores sources and rewrites raw paths', async () => {
     const { home, db } = await setup()
     const output = path.join(home, 'backup.zip')

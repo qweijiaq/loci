@@ -1,6 +1,6 @@
 import { Feedback } from './Feedback.js'
 import { History } from './History.js'
-import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
+import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react'
 
 import type {
   ArticleAudit,
@@ -78,18 +78,26 @@ function readSavedDraft(key: string, stored?:string|null): SavedDraft | null {
 
 export function WriteView(props:Omit<Parameters<typeof Editor>[0],'stored'>) {
   const key=savedDraftKey(props.sourceIds,!!props.brief,props.initialTopic)
-  const [stored,setStored]=useState<string|null>()
-  const [error,setError]=useState('')
-  useEffect(()=>{
-    let live=true
-    void window.kg.work('draft',{key}).then(value=>{
-      if(live)setStored(value ?? localStorage.getItem(key))
-    }).catch(e=>{if(live)setError(String(e))})
-    return ()=>{live=false}
-  },[key])
+  const [stored, setStored] = useState<string | null>()
+  const [error, setError] = useState('')
+  useEffect(() => {
+    let live = true
+    const local = localStorage.getItem(key)
+    const backup = readSavedDraft(key, local)
+    void window.kg.work('draft', { key }).then(value => {
+      if (!live) return
+      const saved = readSavedDraft(key, value)
+      setStored(backup && (!saved || backup.savedAt > saved.savedAt) ? local : value)
+    }).catch(err => {
+      if (!live) return
+      if (backup) setStored(local)
+      else setError(readError(err))
+    })
+    return () => { live = false }
+  }, [key])
   if(error)return <div role="alert">{error}<button className="btn" onClick={props.onBack}>返回</button></div>
   if(stored===undefined)return <div className="hint">正在读取草稿…</div>
-  return <Editor {...props} stored={stored}/>
+  return <Editor {...props} key={key} stored={stored} />
 }
 
 function Editor({
@@ -155,22 +163,50 @@ function Editor({
   const [suggestingHeadings, setSuggestingHeadings] = useState(false)
   const [materialsOpen, setMaterialsOpen] = useState(false)
   const [materialQuery, setMaterialQuery] = useState('')
-  const [materials, setMaterials] = useState<ClaimEvidence[]>([])
-  const [materialBusy, setMaterialBusy] = useState(false)
+  const materialTrigger = useRef<HTMLButtonElement>(null)
   const pendingSave = useRef<SavedDraft | null>(null)
   const checkpoint=useRef(false)
   const editingSession=useRef(false)
   const request=useRef('')
+  // These operations may finish after an edit, a history restore, or a discard.
+  const current = useRef({ draft, outline })
+  useLayoutEffect(() => { current.current = { draft, outline } }, [draft, outline])
+  const draftChanged = useCallback((before: Draft, plan?: ArticleOutline) => {
+    if (current.current.draft === before && (!plan || current.current.outline === plan)) return false
+    setNotice('内容已经变更，本次结果未应用。可基于新内容重试。')
+    return true
+  }, [])
+
   const [saveState,setSaveState]=useState(restored ? '已恢复草稿' : '草稿自动保存')
-  function persist(payload:SavedDraft) {
-    const value=JSON.stringify(payload)
-    try {localStorage.setItem(storageKey,value)} catch {/* SQLite is authoritative */}
-    const force=checkpoint.current
-    checkpoint.current=false
-    void window.kg.work('putDraft',{key:storageKey,value,checkpoint:force}).then(()=>{
-      if(!preview && localStorage.getItem(storageKey)===value)localStorage.removeItem(storageKey)
-      if(pendingSave.current===payload){pendingSave.current=null;setSaveState('已保存到资料库')}
-    }).catch(e=>{setSaveState('保存失败');setError(String(e))})
+  const writes = useRef(Promise.resolve())
+  const dispatched = useRef<SavedDraft | null>(null)
+  const [saveError, setSaveError] = useState('')
+  const [discarding, setDiscarding] = useState(false)
+  function persist(payload: SavedDraft) {
+    if (dispatched.current === payload) return
+    dispatched.current = payload
+    const value = JSON.stringify(payload)
+    let local = false
+    try { localStorage.setItem(storageKey, value); local = true } catch { /* 仍尝试写入资料库 */ }
+    const force = checkpoint.current
+    checkpoint.current = false
+    setSaveState('正在保存…')
+    setSaveError('')
+    // 写入串行化，只有最新一次提交可以更新保存提示。清空草稿也等待在途写入。
+    writes.current = writes.current.then(async () => {
+      await window.kg.work('putDraft', { key: storageKey, value, checkpoint: force })
+      if (local && !preview && localStorage.getItem(storageKey) === value) localStorage.removeItem(storageKey)
+      if (pendingSave.current === payload) {
+        pendingSave.current = null
+        setSaveState('已保存到资料库')
+        setSaveError('')
+      }
+    }).catch(err => {
+      if (pendingSave.current !== payload) return
+      dispatched.current = null
+      setSaveState('保存失败')
+      setSaveError((local ? '已保留本机副本。' : '请先复制正文再离开。') + readError(err))
+    })
   }
 
   useEffect(() => {
@@ -230,17 +266,24 @@ function Editor({
     setBusy('outline')
     setError('')
     setNotice('')
-    setEditingDraft(false)
-    setNoteSaved(false)
-    setAudit(null)
-    setTransitions([])
-    setHeadings([])
+    const before = current.current
     try {
       const next = await window.kg.outlineArticle(sourceIds, topic, template)
-      checkpoint.current=true
-      setDraft(null)
+      if (before !== current.current) {
+        setNotice('内容已经变更，保留当前大纲和正文。')
+        return
+      }
+      if (next.fallback && before.outline) {
+        setError('模型未完成大纲，已保留当前内容。请检查连接后重试。')
+        return
+      }
+      checkpoint.current = true
       setOutline(next)
-      setNotice('大纲已生成，可以修改后再写正文')
+      setTransitions([])
+      setHeadings([])
+      setNoteSaved(false)
+      setNotice(next.fallback ? '模型未完成，已按资料整理出大纲。'
+        : before.draft ? '已更新大纲，现有正文已保留。' : '大纲已生成，可以修改后再写正文')
     } catch (err) {
       setError(readError(err))
     } finally {
@@ -259,13 +302,19 @@ function Editor({
     setDraft({ markdown: '', claims: [] })
     try {
       request.current=crypto.randomUUID()
-      const next = await window.kg.draftArticle(sourceIds, outline,request.current)
-      checkpoint.current=true
+      const next = await window.kg.draftArticle(sourceIds, outline, request.current)
+      if (current.current.outline !== outline || (next.fallback && previousDraft?.markdown.trim())) {
+        setDraft(previousDraft)
+        setError(next.fallback ? '模型未完成正文，原稿已保留。请检查连接后重试。'
+          : '大纲已经修改，未应用旧大纲生成的正文。')
+        return
+      }
+      checkpoint.current = true
       setDraft(next)
       setNoteSaved(false)
       setTransitions([])
       setHeadings([])
-      setNotice('正文已生成，可以审稿或保存为笔记')
+      setNotice(next.fallback ? '模型未完成正文，已按大纲列出要点。可编辑或重试。' : '正文已生成，可以审稿或保存为笔记')
     } catch (err) {
       setDraft(previousDraft)
       setError(readError(err))
@@ -275,27 +324,13 @@ function Editor({
     }
   }, [sourceIds, outline, draft])
 
-  useEffect(() => {
-    if (!materialsOpen) return
-    const query = materialQuery.trim()
-    if (query.length < 2) {
-      setMaterials([])
-      setMaterialBusy(false)
-      return
-    }
-    const timer = window.setTimeout(() => {
-      setMaterialBusy(true)
-      void window.kg
-        .searchMaterials(query)
-        .then((items) => setMaterials(items))
-        .catch(() => setMaterials([]))
-        .finally(() => setMaterialBusy(false))
-    }, 250)
-    return () => window.clearTimeout(timer)
-  }, [materialsOpen, materialQuery])
+  function closeMaterials() {
+    setMaterialsOpen(false)
+    materialTrigger.current?.focus()
+  }
 
   function insertMaterial(claim: ClaimEvidence) {
-    if (!draft) return
+    if (!draft || draftChanged(draft)) return
     const block = `\n\n> ${claim.quote.replace(/\n/g, '\n> ')}\n\n[claim:${claim.claimId}]\n`
     setDraft({
       markdown: `${draft.markdown.trimEnd()}${block}`,
@@ -330,13 +365,15 @@ function Editor({
     setNotice('')
     try {
       const next = await window.kg.auditArticle(sourceIds, draft.markdown)
+      if (draftChanged(draft)) return
       setAudit(next)
+      if (next.fallback) setNotice('模型审稿未完成，以下仅为本地引用检查。')
     } catch (err) {
       setError(readError(err))
     } finally {
       setBusy(null)
     }
-  }, [sourceIds, draft])
+  }, [sourceIds, draft, draftChanged])
 
   async function suggestTransitionsForDraft() {
     if (!draft || !outline) return
@@ -345,6 +382,7 @@ function Editor({
     setNotice('')
     try {
       const next = await window.kg.suggestTransitions(sourceIds, outline, draft.markdown)
+      if (draftChanged(draft, outline)) return
       setTransitions(next)
       if (next.length === 0) setNotice('这次没有生成过渡句建议')
     } catch (err) {
@@ -373,6 +411,7 @@ function Editor({
     setNotice('')
     try {
       const next = await window.kg.suggestHeadings(sourceIds, outline, draft.markdown)
+      if (draftChanged(draft, outline)) return
       setHeadings(next)
       if (next.length === 0) setNotice('这次没有生成小标题建议')
     } catch (err) {
@@ -409,6 +448,7 @@ function Editor({
         selectedDraft,
         mode,
       )
+      if (draftChanged(draft)) return
       const updated = replaceParagraphRange(draft.markdown, selectedDraft, next.markdown)
       if (!updated) {
         setError('没有定位到选中的段落，请选中完整的一段再试')
@@ -445,6 +485,7 @@ function Editor({
     setNotice('')
     try {
       const next = await window.kg.rewriteSection(sourceIds, outlineSection, target.body)
+      if (draftChanged(draft, outline)) return
       const updated = {
         ...parsed,
         sections: parsed.sections.map((section, position) =>
@@ -476,6 +517,10 @@ function Editor({
         body: withReferences(draft.markdown, draft.claims),
         sourceIds,
       })
+      if (current.current.draft !== draft || current.current.outline !== outline) {
+        setNotice('已把刚才的版本存为笔记。最新修改仍在草稿中。')
+        return
+      }
       setSavedNoteId(id)
       setNotice('')
       setNoteSaved(true)
@@ -486,15 +531,20 @@ function Editor({
     }
   }
 
+  const [exporting, setExporting] = useState(false)
   async function exportDocument(format: 'markdown' | 'docx' | 'pdf') {
-    if (!draft || !outline) return
+    if (!draft || !outline || exporting || busy) return
+    setExporting(true)
     setError('')
+    setNotice('')
     try {
       const content = withReferences(draft.markdown, draft.claims)
       const result = await window.kg.exportDocument(format, outline.title, content)
-      if (result.ok) setNotice(`已导出到 ${result.path ?? '文件'}`)
+      setNotice(result.ok ? `已导出到 ${result.path ?? '文件'}` : '已取消导出')
     } catch (err) {
       setError(readError(err))
+    } finally {
+      setExporting(false)
     }
   }
 
@@ -509,15 +559,25 @@ function Editor({
   }
 
   async function discardDraft() {
-    const previous=pendingSave.current
-    pendingSave.current=null
+    if (discarding || busy) return
+    setDiscarding(true)
+    const previous = pendingSave.current
+    pendingSave.current = null
     try {
-      await window.kg.work('putDraft',{key:storageKey,value:null})
+      await writes.current
+      await window.kg.work('putDraft', { key: storageKey, value: null })
       localStorage.removeItem(storageKey)
-    } catch(e){
-      if(previous)persist(previous)
-      setError(readError(e));return
-    }
+    } catch (err) {
+      if (previous) {
+        pendingSave.current = previous
+        dispatched.current = null
+        persist(previous)
+      }
+      setError(readError(err))
+      return
+    } finally { setDiscarding(false) }
+    setSaveError('')
+    setSaveState('草稿自动保存')
     setFocused(false)
     setEditingDraft(false)
     setOutline(null)
@@ -608,8 +668,33 @@ function Editor({
     })
   }
 
+  const history = !busy && (
+    <History
+      kind="draft"
+      target={storageKey}
+      onUse={(raw) => {
+        const v = readSavedDraft(storageKey, raw)
+        if (v) {
+          if (pendingSave.current) persist(pendingSave.current)
+          checkpoint.current = true
+          setTopic(v.topic)
+          setTemplate(v.template)
+          setDraft(v.draft)
+          setOutline(v.outline)
+          setAudit(null)
+          setTransitions([])
+          setHeadings([])
+          setNoteSaved(false)
+          setFocused(false)
+          setEditingDraft(false)
+          setNotice('已载入历史版本，替换前的内容仍可找回')
+        }
+      }}
+    />
+  )
+
   return (
-    <div className="main-inner write-view" data-focused={focused && !!draft}>
+    <div className="main-inner write-view" data-focused={focused && !!draft} inert={discarding} aria-busy={discarding}>
       <div className="page-head">
         <div>
           <h1 className="page-title">
@@ -621,13 +706,14 @@ function Editor({
           </div>
         </div>
         <div className="item-head-actions">
+          {focused && history}
           {!busy &&
             (outline || draft) &&
             (confirmDiscard ? (
               <span className="inline-confirm">
                 <span>清空这篇草稿和所有历史版本？</span>
                 <button className="btn btn-small btn-danger" onClick={discardDraft}>
-                  确认清空
+                  {discarding ? '清空中…' : '确认清空'}
                 </button>
                 <button className="btn btn-small" onClick={() => setConfirmDiscard(false)}>
                   取消
@@ -661,39 +747,22 @@ function Editor({
           <span className={draft && !audit ? 'active' : draft ? 'done' : ''}>3 写正文</span>
           <span className={audit ? 'active' : ''}>4 审稿</span>
         </div>
-        {!busy && (
-          <History
-            kind="draft"
-            target={storageKey}
-            onUse={(raw) => {
-              const v = readSavedDraft(storageKey, raw)
-              if (v) {
-                if (pendingSave.current) persist(pendingSave.current)
-                checkpoint.current = true
-                setTopic(v.topic)
-                setTemplate(v.template)
-                setDraft(v.draft)
-                setOutline(v.outline)
-                setAudit(null)
-                setTransitions([])
-                setHeadings([])
-                setNoteSaved(false)
-                setFocused(false)
-                setEditingDraft(false)
-                setNotice('已载入历史版本，替换前的内容仍可找回')
-              }
-            }}
-          />
-        )}
+        {!focused && history}
       </div>
       {!draft && <Feedback message={notice} />}
-      {error && <div className="error">{error}</div>}
+      {error && <div className="error" role="alert">{error}</div>}
+      {saveError && <div className="error write-save-error" role="alert"><span>{saveError}</span>
+        <button className="btn btn-small" onClick={() => {
+          if (pendingSave.current) persist(pendingSave.current)
+        }}>重试保存</button>
+      </div>}
 
       <div className="panel write-topic">
         <label className="write-topic-label">
           想写什么
           <TextField
             value={topic}
+            disabled={!!busy}
             onChange={setTopic}
             placeholder="留空则根据资料自动定角度，例如：AI 到底改变了开发者的什么"
           />
@@ -702,6 +771,7 @@ function Editor({
           {TEMPLATES.map((item) => (
             <button
               key={item.value}
+              disabled={!!busy}
               className={template === item.value ? 'active' : ''}
               onClick={() => setTemplate(item.value)}
             >
@@ -733,10 +803,10 @@ function Editor({
 
       {outline && (
         <div className="write-layout">
-          <div className="panel write-outline">
+          <div className="panel write-outline" inert={busy === 'draft'}>
             <div className="write-outline-head">
               <h2>大纲</h2>
-              <span className="hint">可以直接改标题和要点</span>
+              <span className="hint">{outline.fallback ? '按资料整理，可修改' : '可以直接改标题和要点'}</span>
             </div>
 
             <label className="write-field">
@@ -887,7 +957,7 @@ function Editor({
               )}
               {(outline || draft) && (
                 <span className="hint write-autosave" role="status">
-                  {busy === 'draft' ? '正在生成，保留原稿' : noteSaved ? '已保存为笔记' : saveState}
+                  {busy === 'draft' ? '正在生成，保留原稿' : saveError ? '保存失败' : noteSaved ? '已保存为笔记' : saveState}
                 </span>
               )}
               {draft && (
@@ -907,7 +977,7 @@ function Editor({
                     )
                   ) : (
                     <button
-                      className="btn btn-small btn-primary"
+                      className={editingDraft ? 'btn btn-small btn-ghost' : 'btn btn-small btn-primary'}
                       disabled={noteBusy || !!busy || !draft.markdown.trim()}
                       onClick={() => void saveAsNote()}
                     >
@@ -929,8 +999,10 @@ function Editor({
                     {editingDraft ? '完成编辑' : '编辑正文'}
                   </button>
                   <button
-                    className={materialsOpen ? 'btn btn-small btn-primary' : 'btn btn-small'}
-                    onClick={() => setMaterialsOpen((value) => !value)}
+                    ref={materialTrigger}
+                    aria-expanded={materialsOpen}
+                    className="btn btn-small"
+                    onClick={() => materialsOpen ? closeMaterials() : setMaterialsOpen(true)}
                   >
                     素材
                   </button>
@@ -938,21 +1010,24 @@ function Editor({
                     复制 Markdown
                   </button>
                   <span className="write-export-group">
-                    <span className="write-tool-label">导出</span>
+                    <span className="write-tool-label">{exporting ? '导出中…' : '导出'}</span>
                     <button
                       className="btn btn-small btn-ghost"
+                      disabled={exporting || !!busy || !draft.markdown.trim()}
                       onClick={() => void exportDocument('markdown')}
                     >
                       存为 .md
                     </button>
                     <button
                       className="btn btn-small btn-ghost"
+                      disabled={exporting || !!busy || !draft.markdown.trim()}
                       onClick={() => void exportDocument('docx')}
                     >
                       Word
                     </button>
                     <button
                       className="btn btn-small btn-ghost"
+                      disabled={exporting || !!busy || !draft.markdown.trim()}
                       onClick={() => void exportDocument('pdf')}
                     >
                       PDF
@@ -989,45 +1064,9 @@ function Editor({
             </div>
 
             {draft && <Feedback message={notice} />}
-            {materialsOpen && draft && (
-              <div className="write-materials">
-                <div className="write-materials-head">
-                  <span className="section-label" style={{ margin: 0 }}>
-                    素材搜索
-                  </span>
-                  <button className="btn btn-small btn-ghost" onClick={() => setMaterialsOpen(false)}>
-                    收起
-                  </button>
-                </div>
-                <TextField
-                  value={materialQuery}
-                  onChange={setMaterialQuery}
-                  placeholder="搜原文里的关键词，找到后插入正文…"
-                />
-                {materialBusy && <div className="hint">正在搜索…</div>}
-                {!materialBusy && materialQuery.trim().length >= 2 && materials.length === 0 && (
-                  <div className="hint">没有找到匹配的原文片段。</div>
-                )}
-                {materials.length > 0 && (
-                  <div className="write-material-list">
-                    {materials.map((claim) => (
-                      <div className="write-material" key={claim.claimId}>
-                        <span className="write-material-quote">
-                          <InlineText text={claim.quote} />
-                        </span>
-                        <div className="write-material-actions">
-                          <span className="write-material-source">
-                            {claim.sourceTitle ?? claim.sourceUri}
-                          </span>
-                          <button className="btn btn-small" onClick={() => insertMaterial(claim)}>
-                            插入
-                          </button>
-                        </div>
-                      </div>
-                    ))}
-                  </div>
-                )}
-              </div>
+            {materialsOpen && draft && busy !== 'draft' && (
+              <MaterialSearch value={materialQuery} onChange={setMaterialQuery} disabled={busy !== null}
+                close={closeMaterials} insert={insertMaterial} />
             )}
 
             {hasConnection && selectedDraft && draft && !editingDraft && (
@@ -1079,8 +1118,7 @@ function Editor({
                       placeholder="直接编辑 Markdown 正文…"
                     />
                     <div className="write-editor-hint">
-                      直接改文字即可；保留 [claim:…]
-                      引用标记，导出时会自动编号并附依据。修改会自动保存在本机。
+                      {draft.claims.length ? '保留正文中的引用标记，导出时将自动编号并附上依据。' : '支持 Markdown，修改会自动保存。'}
                     </div>
                   </div>
                 ) : (
@@ -1135,7 +1173,7 @@ function Editor({
                     <div className="write-transition-actions">
                       <button
                         className="btn btn-small"
-                        onClick={() => void navigator.clipboard.writeText(suggestion.title)}
+                        onClick={() => void navigator.clipboard.writeText(suggestion.title).then(() => setNotice('已复制建议'), () => setError('无法写入剪贴板，请手动复制'))}
                       >
                         复制
                       </button>
@@ -1164,7 +1202,7 @@ function Editor({
                     <div className="write-transition-actions">
                       <button
                         className="btn btn-small"
-                        onClick={() => void navigator.clipboard.writeText(suggestion.text)}
+                        onClick={() => void navigator.clipboard.writeText(suggestion.text).then(() => setNotice('已复制建议'), () => setError('无法写入剪贴板，请手动复制'))}
                       >
                         复制
                       </button>
@@ -1438,3 +1476,97 @@ const AUDIT_LABELS: Record<string, string> = {
   repetition: '重复',
 }
 
+
+function MaterialSearch({ value, onChange, disabled, close, insert }: {
+  value: string
+  onChange: (value: string) => void
+  disabled: boolean
+  close: () => void
+  insert: (claim: ClaimEvidence) => void
+}) {
+  const input = useRef<HTMLInputElement>(null)
+  const query = value.trim()
+  useEffect(() => { input.current?.focus() }, [])
+  return (
+    <div className="write-materials" role="search" aria-label="写作素材" onKeyDown={event => {
+      if (event.key !== 'Escape' || event.nativeEvent.isComposing || event.keyCode === 229) return
+      event.preventDefault()
+      event.stopPropagation()
+      close()
+    }}>
+      <div className="write-materials-head">
+        <span className="section-label" style={{ margin: 0 }}>素材搜索</span>
+        <button className="btn btn-small btn-ghost" onClick={close}>收起</button>
+      </div>
+      <TextField value={value} onChange={onChange} inputRef={input}
+        placeholder="搜原文里的关键词，找到后插入正文…" />
+      {query.length < 2 ? <div className="hint">输入至少两个字，查找原文片段。</div> :
+        <MaterialResults key={query} query={query} disabled={disabled} insert={insert} />}
+    </div>
+  )
+}
+
+// 更换词、关闭搜索时同步卸掉旧结果及其插入操作。不能用返回先后顺序判断当前关键词。
+function MaterialResults({ query, disabled, insert }: {
+  query: string
+  disabled: boolean
+  insert: (claim: ClaimEvidence) => void
+}) {
+  const [items, setItems] = useState<ClaimEvidence[] | null>(null)
+  const [error, setError] = useState('')
+  const [checking, setChecking] = useState('')
+  const [retry, setRetry] = useState(0)
+  const active = useRef(false)
+  useLayoutEffect(() => {
+    active.current = true
+    const timer = window.setTimeout(() => {
+      void window.kg.searchMaterials(query).then(results => {
+        if (active.current) setItems(results)
+      }).catch(err => { if (active.current) setError(readError(err)) })
+    }, 250)
+    return () => { active.current = false; window.clearTimeout(timer) }
+  }, [query, retry])
+
+  async function verify(snapshot: ClaimEvidence) {
+    if (checking || disabled) return
+    setChecking(snapshot.claimId)
+    try {
+      const claim = await window.kg.claim(snapshot.claimId)
+      if (!active.current) return
+      if (!claim || claim.quote !== snapshot.quote || claim.sourceId !== snapshot.sourceId) {
+        setError('原文已变化或移走，未插入引用。')
+        return
+      }
+      insert(claim)
+    } catch (err) {
+      if (active.current) setError(readError(err))
+    } finally {
+      if (active.current) setChecking('')
+    }
+  }
+
+  if (error) return <div role="alert" className="error">{error}
+    <button className="btn btn-small" onClick={() => {
+      setError('')
+      setItems(null)
+      setRetry(n => n + 1)
+    }}>重新搜索</button>
+  </div>
+  return <>
+    <div role="status" className="hint">
+      {!items ? '正在搜索…' : !items.length ? '没有找到匹配的原文片段。' : `找到 ${items.length} 条原文片段`}
+    </div>
+    {!!items?.length && <div className="write-material-list">
+      {items.map(claim => (
+        <div className="write-material" key={claim.claimId}>
+          <span className="write-material-quote"><InlineText text={claim.quote} /></span>
+          <div className="write-material-actions">
+            <span className="write-material-source">{claim.sourceTitle ?? claim.sourceUri}</span>
+            <button className="btn btn-small" disabled={!!checking || disabled}
+              onClick={() => void verify(claim)}>{checking === claim.claimId ? '核对中…' : '插入'}</button>
+          </div>
+        </div>
+      ))}
+    </div>}
+  </>
+}

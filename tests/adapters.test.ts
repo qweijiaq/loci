@@ -6,7 +6,7 @@ import { afterEach, describe, expect, it } from 'vitest'
 
 import { parseHtmlFile } from '../src/core/ingest/markup.js'
 import { extractWechat } from '../src/core/ingest/web.js'
-import { isVideoUrl, youtubeVideoId } from '../src/core/ingest/video-link.js'
+import { isVideoUrl, parseVideoUrl, youtubeVideoId } from '../src/core/ingest/video-link.js'
 
 const dirs: string[] = []
 
@@ -23,6 +23,25 @@ afterEach(async () => {
 })
 
 describe('platform adapters', () => {
+  it('renders a shared Xiaohongshu video once and keeps its token out of the CDN referrer', async () => {
+    let renders = 0
+    const requests: unknown[] = []
+    const media = 'https://sns-video.xhscdn.com/stream/test.mp4?b=1&sign=test'
+    await expect(parseVideoUrl('https://www.xiaohongshu.com/discovery/item/test?xsec_token=private', {
+      fetchHtml: async () => {
+        renders++
+        return `<meta property="og:video" content="${media.replace('&', '&amp;')}">`
+      },
+      asr: { apiKey: 'test' },
+      fetchMedia: async (...args) => {
+        requests.push(args)
+        throw new Error('stop before transcription')
+      },
+    })).rejects.toThrow('stop before transcription')
+    expect(requests).toEqual([[media, 'https://www.xiaohongshu.com/']])
+    expect(renders).toBe(1)
+  })
+
   it('extracts a WeChat-like article with Chinese text and code', async () => {
     const file = await tempFile(
       'wechat.html',

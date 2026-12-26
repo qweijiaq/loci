@@ -5,6 +5,9 @@ import path from 'node:path'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 
 import { openDb, type Db } from '../src/core/db/db.js'
+import { retrieve } from '../src/core/query/ask.js'
+import { claimById, graphStats, listClaims, searchMaterials } from '../src/core/query/read.js'
+import { outlineArticle } from '../src/core/writing/article.js'
 import { listInbox } from '../src/core/query/inbox.js'
 import {
   listDeleted,
@@ -60,6 +63,43 @@ afterEach(async () => {
 })
 
 describe('soft delete', () => {
+  it('excludes removed evidence from both material search paths and brings it back on restore', () => {
+    const ids = () => searchMaterials(db, '正文内容').map(item => item.claimId)
+    expect(ids()).toEqual(['c1'])
+    softDeleteResource(db, 's1')
+    expect(ids()).toEqual([])
+    const fallback: Db = Object.create(db, { ftsAvailable: { value: false } })
+    expect(searchMaterials(fallback, '正文内容')).toEqual([])
+    expect(claimById(db, 'c1')).toBeNull()
+    expect(listClaims(db)).toEqual([])
+    expect(graphStats(db).sources).toBe(0)
+    restoreSource(db, 's1')
+    expect(ids()).toEqual(['c1'])
+    expect(searchMaterials(fallback, '正文内容').map(item => item.claimId)).toEqual(['c1'])
+    expect(claimById(db, 'c1')?.sourceId).toBe('s1')
+    expect(listClaims(db)).toHaveLength(1)
+    expect(graphStats(db).sources).toBe(1)
+  })
+
+  it('never retrieves removed claims for an answer, scope fallback or comparison', () => {
+    expect(retrieve(db, '正文内容').map(item => item.claimId)).toEqual(['c1'])
+    softDeleteResource(db, 's1')
+    expect(retrieve(db, '正文内容')).toEqual([])
+    expect(retrieve(db, '不相关', {sourceId: 's1'})).toEqual([])
+    expect(retrieve(db, '对比', {sourceIds: ['s1', 'unavailable']})).toEqual([])
+    restoreSource(db, 's1')
+    expect(retrieve(db, '正文内容').map(item => item.claimId)).toEqual(['c1'])
+  })
+
+  it('rejects stale writing sources before sending their text to a model', async () => {
+    const generateJson = vi.fn(async () => { throw new Error('must not run') })
+    softDeleteResource(db, 's1')
+    await expect(outlineArticle(db, ['s1'], '', {
+      runtime: { connections: [] }, modelRef: 'offline', generateJson,
+    })).rejects.toThrow(/移走|不存在/)
+    expect(generateJson).not.toHaveBeenCalled()
+  })
+
   it('hides the source from the library but keeps the rows and the raw file', async () => {
     await softDeleteResource(db, 's1')
     expect(db.get<{ removed_at: number | null }>('SELECT removed_at FROM source WHERE id = ?', 's1')?.removed_at).toBeGreaterThan(0)

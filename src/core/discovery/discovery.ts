@@ -500,12 +500,12 @@ export function discoveryCandidateById(
   }
 }
 
-export function setDiscoveryCandidateIgnored(db: Db, id: string, ignored: boolean): void {
-  db.run(
+export function setDiscoveryCandidateIgnored(db: Db, id: string, ignored: boolean): boolean {
+  return db.run(
     'UPDATE discovery_candidate SET ignored = ? WHERE id = ?',
     ignored ? 1 : 0,
     id,
-  )
+  ).changes > 0
 }
 
 export function markDiscoveryCandidate(

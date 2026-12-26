@@ -313,7 +313,7 @@ app.whenReady().then(async () => {
     startWeeklyScheduler()
     startBackupScheduler()
     startTranslationScheduler()
-    void embedMissingClaims(db, getRuntime()).catch(() => {})
+    if (!readSettings().demoMode) void embedMissingClaims(db, getRuntime()).catch(() => {})
     void restartCaptureServer()
     void startLegacyUpgrade()
     void startExtractiveRepair()

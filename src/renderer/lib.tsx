@@ -1,7 +1,12 @@
 import type { ReactNode } from 'react'
 
 export function readError(error: unknown): string {
-  if (error instanceof Error) return error.message
+  if (error instanceof Error) {
+    if (/ENOSPC|disk full/i.test(error.message)) return '磁盘空间不足，请清理后重试'
+    if (/EISDIR|ENOTDIR|EROFS|EACCES|EPERM/.test(error.message)) return '无法读写文件，请检查目录和权限后重试'
+    if (/ENOENT/.test(error.message)) return '文件已移走或不存在，请重新选择'
+    return error.message.replace(/^Error invoking remote method '[^']+':\s*(?:Error:\s*)?/i, '')
+  }
   return String(error).replace(/^Error invoking remote method '[^']+':\s*/i, '')
 }
 
@@ -26,6 +31,24 @@ export function fullDateTime(timestamp: number): string {
     minute: '2-digit',
     second: '2-digit',
   })
+}
+
+export function readingScrollBehavior(): ScrollBehavior {
+  return window.matchMedia('(prefers-reduced-motion: reduce)').matches ? 'instant' : 'smooth'
+}
+
+export function sourceLabel(uri: string): string {
+  if (uri.startsWith('paste://')) return '粘贴的文字'
+  if (uri.startsWith('synthesis://')) return '资料综合'
+  if (uri.startsWith('starter://')) return '内置示例'
+  if (/^https?:/i.test(uri)) {
+    try { return new URL(uri).hostname.replace(/^www\./, '') } catch { return '网页' }
+  }
+  if (uri.startsWith('file://') || uri.startsWith('/')) {
+    const filename = uri.split('/').pop() || '本地文件'
+    try { return decodeURIComponent(filename) } catch { return filename }
+  }
+  return uri || '本地资料'
 }
 
 export function middleEllipsis(text: string, maxLength = 46): string {

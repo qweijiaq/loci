@@ -146,10 +146,10 @@ ${transcript.slice(0, 12000)}
     return true
   })
   const merged = [...lockedSafe, ...fresh]
-  db.run(
-    `UPDATE source SET meta = json_set(COALESCE(meta, '{}'), '$.termCorrections', json(?)) WHERE id = ?`,
+  const update = db.run(
+    `UPDATE source SET meta = json_set(COALESCE(meta, '{}'), '$.termCorrections', json(?)) WHERE id=? AND removed_at IS NULL`,
     JSON.stringify(merged),
     sourceId,
   )
-  return merged.length
+  return update.changes ? merged.length : 0
 }

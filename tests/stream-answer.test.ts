@@ -1,15 +1,22 @@
-import { beforeEach, describe, expect, it, vi } from 'vitest'
-import { z } from 'zod'
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
+import type { StreamEvent } from '../src/core/query/ask.js'
 
 import { openDb, type Db } from '../src/core/db/db.js'
 import { searchText } from '../src/core/util/tokenize.js'
 
 // 流式在吐出一半后断开：应该明确提示“答案可能不完整”，而不是静默当成完整答案
+const scenario = vi.hoisted(() => ({ mode: 'reset' }))
 vi.mock('ai', () => ({
   streamText: () => ({
+    finishReason: Promise.resolve(scenario.mode === 'length' ? 'length' : 'stop'),
     textStream: (async function* () {
+      if (scenario.mode === 'offline') throw new Error('connection refused')
+      if (scenario.mode === 'complete') {
+        yield '正文 [claim:cA]'
+        return
+      }
       yield '这是前半段答案。'
-      throw new Error('connection reset')
+      if (scenario.mode === 'reset') throw new Error('connection reset')
     })(),
   }),
   generateText: async () => ({ text: '', finishReason: 'stop' }),
@@ -20,6 +27,7 @@ const { streamAnswer } = await import('../src/core/query/ask.js')
 let db: Db
 
 beforeEach(() => {
+  scenario.mode = 'reset'
   db = openDb(':memory:')
   const now = Date.now()
   db.run(
@@ -48,21 +56,41 @@ beforeEach(() => {
   )
 })
 
-describe('streamAnswer truncation feedback', () => {
-  it('emits a notice when the stream breaks after partial output', async () => {
-    const events: Array<{ type: string; message?: string; answer?: string }> = []
-    await streamAnswer(
-      '注意力 位置编码',
-      {
-        db,
-        runtime: { connections: [{ name: 'mock', provider: 'openai', apiKey: 'sk' }] },
-        fastModel: 'mock:fast',
-        strongModel: 'mock:strong',
-        demoMode: false,
-      },
-      (event) => events.push(event as { type: string; message?: string; answer?: string }),
-    )
+afterEach(() => db.close())
 
+const runtime = { connections: [{ name: 'mock', provider: 'openai' as const, apiKey: 'sk' }] }
+const getAnswer = async () => {
+  const events: StreamEvent[] = []
+  await streamAnswer('注意力 位置编码', {
+    db, runtime, fastModel: 'mock:fast', strongModel: 'mock:strong', demoMode: false,
+  }, event => events.push(event))
+  return events
+}
+
+describe('streamAnswer truncation feedback', () => {
+  it('marks a normal answer separately from a model failure', async () => {
+    scenario.mode = 'complete'
+    expect((await getAnswer()).at(-1)).toMatchObject({ type: 'done', origin: 'model', answer: '正文 [claim:cA]' })
+    scenario.mode = 'offline'
+    expect((await getAnswer()).at(-1)).toMatchObject({ type: 'done', origin: 'fallback', sufficient: false })
+  })
+
+  it('does not mark a length-limited answer as complete', async () => {
+    scenario.mode = 'length'
+    const events = await getAnswer()
+    expect(events.at(-1)).toMatchObject({ type: 'done', origin: 'interrupted', sufficient: false, answer: '这是前半段答案。' })
+    expect(events.filter(event => event.type === 'delta')).toHaveLength(1)
+  })
+
+  it('does not count a length-limited article as a finished draft', async () => {
+    const { streamMarkdown } = await import('../src/core/ai/llm.js')
+    scenario.mode = 'length'
+    await expect(streamMarkdown({ db, runtime, modelRef: 'mock:fast', prompt: '写一段话' })).rejects.toThrow(/截断|TRUNCATED|上限/)
+  })
+
+  it('emits a notice when the stream breaks after partial output', async () => {
+    const events = await getAnswer()
+    expect(events.at(-1)).toMatchObject({ type: 'done', origin: 'interrupted', sufficient: false })
     expect(events.some((event) => event.type === 'delta')).toBe(true)
     expect(
       events.some((event) => event.type === 'notice' && /中断|不完整/.test(event.message ?? '')),

@@ -1,3 +1,4 @@
+import type { DownloadInfo } from './checkpoint.js'
 import fs from 'node:fs/promises'
 import os from 'node:os'
 import path from 'node:path'
@@ -11,25 +12,31 @@ const UA =
   'Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/128.0 Safari/537.36'
 
 export interface VideoLinkOptions {
+  demoMode?: boolean
   fetchHtml?: (url: string) => Promise<string>
   asr?: AsrConfig
+  fetchVideo?: typeof fetch
   fetchMedia?: (url: string, referer?: string) => Promise<Buffer>
 }
 
 const VIDEO_HOSTS =
-  /(bilibili\.com|b23\.tv|youtube\.com|youtu\.be|xiaohongshu\.com|xhslink\.com|douyin\.com|vimeo\.com|ixigua\.com|weibo\.com\/tv)/i
+  /(^|\.)(bilibili\.com|b23\.tv|youtube\.com|youtu\.be|xiaohongshu\.com|xhslink\.com|douyin\.com|vimeo\.com|ixigua\.com)$/i
 
 export function isVideoUrl(url: string): boolean {
-  return VIDEO_HOSTS.test(url)
+  try {
+    const { protocol, hostname, pathname } = new URL(url)
+    return /^https?:$/.test(protocol) && (VIDEO_HOSTS.test(hostname) ||
+      (/(^|\.)weibo\.com$/i.test(hostname) && pathname.startsWith('/tv')))
+  } catch { return false }
 }
 
 export function youtubeVideoId(url: string): string | null {
   try {
     const parsed = new URL(url)
-    if (/youtu\.be$/i.test(parsed.hostname)) {
+    if (/(^|\.)youtu\.be$/i.test(parsed.hostname)) {
       return parsed.pathname.split('/').filter(Boolean)[0] ?? null
     }
-    if (/youtube\.com$/i.test(parsed.hostname.replace(/^www\./i, ''))) {
+    if (/(^|\.)youtube\.com$/i.test(parsed.hostname)) {
       if (parsed.searchParams.get('v')) return parsed.searchParams.get('v')
       const match = /\/(shorts|embed|live)\/([^/?#]+)/i.exec(parsed.pathname)
       return match?.[2] ?? null
@@ -41,17 +48,23 @@ export function youtubeVideoId(url: string): string | null {
 }
 
 export async function parseVideoUrl(url: string, options: VideoLinkOptions): Promise<ParsedDoc> {
-  if (/bilibili\.com|b23\.tv/i.test(url)) return parseBilibili(url, options)
-  if (/youtube\.com|youtu\.be/i.test(url)) return parseYouTube(url)
-  if (/xiaohongshu\.com|xhslink\.com/i.test(url)) return parseXiaohongshu(url, options)
-  if (/douyin\.com/i.test(url)) {
-    try {
-      return await parseGenericVideo(url, options)
-    } catch {
-      // 抖音图文（无视频流）回退网页解析
-      const { parseWeb } = await import('./web.js')
-      return parseWeb(url, { fetchHtml: options.fetchHtml })
+  if (options.asr?.apiKey && options.asr.checkpoint) {
+    const saved = await options.asr.checkpoint.savedMedia(url)
+    if (saved) return decodeDownload(url, saved.data, saved.info, options.asr)
+  }
+  const host = new URL(url).hostname
+  if (/bilibili\.com|b23\.tv/i.test(host)) return parseBilibili(url, options)
+  if (/youtube\.com|youtu\.be/i.test(host)) return parseYouTube(url, options.fetchVideo)
+  if (/xiaohongshu\.com|xhslink\.com/i.test(host)) return parseXiaohongshu(url, options)
+  if (/douyin\.com/i.test(host)) {
+    const html = await options.fetchHtml?.(url)
+    const media = html && extractMediaUrl(html, url)
+    if (media) return parseVideoStream(url, media, options)
+    if (new URL(url).pathname.includes('/video/')) {
+      throw new UnsupportedInputError('未找到抖音视频流，请检查登录状态或导入本地文件')
     }
+    const { parseWeb, parseRenderedHtml } = await import('./web.js')
+    return html ? parseRenderedHtml(html, url) : parseWeb(url)
   }
   return parseGenericVideo(url, options)
 }
@@ -78,10 +91,17 @@ function decodeOne(value: string): string {
 /** 小红书图文笔记：正文在 __INITIAL_STATE__ 的 desc / meta description，图在 imageList。 */
 async function parseXiaohongshu(url: string, options: VideoLinkOptions): Promise<ParsedDoc> {
   const finalUrl = /xhslink\.com/i.test(url) ? await followRedirect(url) : url
-  const html = options.fetchHtml ? await options.fetchHtml(finalUrl).catch(() => '') : ''
+  const html = options.fetchHtml ? await options.fetchHtml(finalUrl) : ''
 
   // 视频笔记：页面里有可下载流就按视频处理
-  if (html && extractMediaUrl(html, finalUrl)) return parseGenericVideo(finalUrl, options)
+  if (/<title[^>]*>[^<]*(登录|安全验证|访问受限)/i.test(html)) {
+    throw new UnsupportedInputError('小红书需要登录或验证，请在浏览器打开笔记，使用扩展收录正文')
+  }
+  const mediaUrl = html && extractMediaUrl(html, finalUrl)
+  if (mediaUrl) {
+    const title = metaContent(html, 'og:title')?.replace(XHS_PUNCT_TITLE, '').trim()
+    return parseVideoStream(finalUrl, mediaUrl, options, title, url)
+  }
 
   let desc: string | undefined
   const stateMatch = /"desc":"((?:[^"\\]|\\.)*)"/.exec(html || '')
@@ -126,22 +146,26 @@ async function parseXiaohongshu(url: string, options: VideoLinkOptions): Promise
   }
 }
 
-async function parseYouTube(url: string): Promise<ParsedDoc> {
+async function parseYouTube(url: string, request: typeof fetch = fetch): Promise<ParsedDoc> {
   const id = youtubeVideoId(url)
   if (!id) throw new UnsupportedInputError('没有从链接里识别出 YouTube 视频 ID')
 
+  // Route subtitle requests through the desktop network stack (including system proxy).
+  const timeout = AbortSignal.timeout(30_000)
+  const fetchTrack: typeof fetch = (input, init) => request(input, { ...init, signal: timeout })
   const { fetchTranscript } = await import('youtube-transcript')
   let cues: Array<{ text: string; offset: number; duration: number }> = []
   let lastError: unknown
   for (const lang of [undefined, 'zh-Hans', 'zh', 'en']) {
     try {
-      const result = await fetchTranscript(id, lang ? { lang } : undefined)
+      const result = await fetchTranscript(id, { lang, fetch: fetchTrack })
       if (result.length > 0) {
         cues = result
         break
       }
     } catch (error) {
       lastError = error
+      if (timeout.aborted || (error instanceof Error && /fetch failed|net::ERR_/i.test(error.message))) break
     }
   }
 
@@ -154,8 +178,8 @@ async function parseYouTube(url: string): Promise<ParsedDoc> {
   let title = `YouTube ${id}`
   let author: string | undefined
   try {
-    const response = await fetch(
-      `https://www.youtube.com/oembed?url=${encodeURIComponent(url)}&format=json`,
+    const response = await request(
+      `https://www.youtube.com/oembed?url=${encodeURIComponent('https://www.youtube.com/watch?v=' + id)}&format=json`,
       { signal: AbortSignal.timeout(10_000) },
     )
     if (response.ok) {
@@ -167,11 +191,14 @@ async function parseYouTube(url: string): Promise<ParsedDoc> {
     /* 标题拿不到就用 ID */
   }
 
+  // youtube-transcript parses srv3 in milliseconds and classic XML in seconds.
+  // Choose one scale for the whole track, including its first ten seconds.
+  const durations = cues.map(c => c.duration).filter(n => n > 0).sort((a, b) => a - b)
+  const scale = (durations[Math.floor(durations.length / 2)] ?? 0) >= 100 ? 1000 : 1
   const flat = cues
     .map((cue) => ({
-      start: cue.offset > 10_000 ? cue.offset / 1000 : cue.offset,
-      end:
-        (cue.offset > 10_000 ? (cue.offset + cue.duration) / 1000 : cue.offset + cue.duration),
+      start: cue.offset / scale,
+      end: (cue.offset + cue.duration) / scale,
       text: cue.text,
     }))
     .filter((cue) => cue.text.trim())
@@ -216,7 +243,9 @@ async function parseBilibili(url: string, options: VideoLinkOptions): Promise<Pa
   }
 
   const data = view.data
-  const cid = data.pages?.[0]?.cid
+  const part = Number(new URL(finalUrl).searchParams.get('p') || '1')
+  const cid = data.pages?.[part - 1]?.cid
+  if (part !== 1 && !cid) throw new UnsupportedInputError('未找到所选 B 站分 P，请核对链接')
   const meta = {
     bvid,
     cid,
@@ -242,37 +271,27 @@ async function parseBilibili(url: string, options: VideoLinkOptions): Promise<Pa
   }
 
   // 没有字幕：下载音轨转写
+  if (options.demoMode) throw new UnsupportedInputError('演示模式不调用语音转写。请关闭演示模式后重试，或直接导入字幕文件。')
   if (!options.asr?.apiKey) {
     throw new UnsupportedInputError(
-      `这个 B 站视频没有公开字幕。语音转写需要先在「设置 → API 连接」里添加阿里云百炼，然后重试。`,
+      `这个 B 站视频没有公开字幕。语音转写需要先在「设置 → 模型与服务」里添加阿里云百炼，然后重试。`,
     )
   }
   if (!cid) throw new UnsupportedInputError('B 站接口没有返回分 P 信息')
 
-  const audioUrl = await fetchBilibiliAudio(bvid, cid, headers)
-  if (!audioUrl) throw new UnsupportedInputError('没有拿到可下载的音轨（可能需要登录或该视频受限）')
-
-  const buffer = options.fetchMedia
-    ? await options.fetchMedia(audioUrl, 'https://www.bilibili.com')
-    : await plainDownload(audioUrl, 'https://www.bilibili.com')
-
-  const temp = path.join(await fs.mkdtemp(path.join(os.tmpdir(), 'kg-bili-')), 'audio.m4a')
-  let media: ParsedDoc
-  try {
-    await fs.writeFile(temp, buffer)
-    media = await parseMedia(temp, options.asr)
-  } finally {
-    await fs.rm(path.dirname(temp), { recursive: true, force: true }).catch(() => {})
+  const download = async () => {
+    const audioUrl = await fetchBilibiliAudio(bvid, cid, headers)
+    if (!audioUrl) throw new UnsupportedInputError('没有拿到可下载的音轨（可能需要登录或该视频受限）')
+    return (options.fetchMedia ?? plainDownload)(audioUrl, 'https://www.bilibili.com/')
   }
-
-  return {
-    ...media,
-    kind: 'video',
-    title: data.title ?? bvid,
-    author: data.owner?.name,
+  const info = {
+    audioOnly: true, bvid, cid, title: data.title ?? bvid, author: data.owner?.name,
     publishedAt: data.pubdate ? data.pubdate * 1000 : undefined,
-    meta: { ...meta, source: 'asr' },
   }
+  const buffer = options.asr.checkpoint
+    ? await options.asr.checkpoint.download(url, download, info)
+    : await download()
+  return decodeDownload(url, buffer, info, options.asr)
 }
 
 interface Cue {
@@ -318,10 +337,8 @@ async function fetchBilibiliAudio(
   headers: Record<string, string>,
 ): Promise<string | null> {
   const url = `https://api.bilibili.com/x/player/playurl?bvid=${bvid}&cid=${cid}&qn=16&fnval=16&fourk=0`
-  const response = await fetch(url, { headers, signal: AbortSignal.timeout(15_000) }).catch(
-    () => null,
-  )
-  if (!response?.ok) return null
+  const response = await fetch(url, { headers, signal: AbortSignal.timeout(15_000) })
+  if (!response.ok) throw new UnsupportedInputError(`B 站音轨请求失败 HTTP ${response.status}`)
   const json = (await response.json()) as {
     data?: { dash?: { audio?: Array<{ baseUrl?: string; base_url?: string; bandwidth?: number }> } }
   }
@@ -338,7 +355,13 @@ async function followRedirect(url: string): Promise<string> {
     headers: { 'user-agent': UA },
     signal: AbortSignal.timeout(15_000),
   })
-  return response.url || url
+  if (!response.ok) throw new UnsupportedInputError(`短链接访问失败 HTTP ${response.status}`)
+  const target = new URL(response.url || url)
+  const expected = new URL(url).hostname.endsWith('b23.tv') ? 'bilibili.com' : 'xiaohongshu.com'
+  if (target.hostname !== expected && !target.hostname.endsWith('.' + expected)) {
+    throw new UnsupportedInputError('短链接没有跳转到原平台，请复制完整分享链接')
+  }
+  return target.href
 }
 
 // ---------------------------------------------------------------- generic
@@ -354,23 +377,61 @@ async function parseGenericVideo(url: string, options: VideoLinkOptions): Promis
       '没有在页面里找到可下载的视频流。可能需要登录、或平台对下载做了限制。可以先把视频下载到本地再拖进来。',
     )
   }
+  return parseVideoStream(url, mediaUrl, options)
+}
+
+async function parseVideoStream(
+  url: string, mediaUrl: string, options: VideoLinkOptions, title?: string, original = url,
+): Promise<ParsedDoc> {
   if (/\.m3u8(\?|$)/i.test(mediaUrl)) {
     throw new UnsupportedInputError('这个平台给的是 HLS 切片流，暂不支持直接拉取。请先下载成 mp4 再拖进来。')
   }
+  if (options.demoMode) throw new UnsupportedInputError('演示模式不调用语音转写。请关闭演示模式后重试，或直接导入字幕文件。')
   if (!options.asr?.apiKey) {
     throw new UnsupportedInputError(
-      '找到视频流了，但语音转写需要先在「设置 → API 连接」里添加阿里云百炼。',
+      '找到视频流了，但语音转写需要先在「设置 → 模型与服务」里添加阿里云百炼。',
     )
   }
 
-  const buffer = options.fetchMedia
-    ? await options.fetchMedia(mediaUrl, url)
-    : await plainDownload(mediaUrl, url)
+  // Chromium 会拒绝跨站携带完整分享链接的请求，尤其不能把分享令牌传给 CDN。
+  const page = new URL(url)
+  const target = new URL(mediaUrl)
+  const referer = page.protocol === 'https:' && target.protocol === 'http:'
+    ? undefined
+    : page.origin === target.origin ? url : page.origin + '/'
+  if (!/^https?:$/.test(target.protocol)) throw new UnsupportedInputError('无法下载此视频流，请导入本地文件')
+  const download = () => (options.fetchMedia ?? plainDownload)(mediaUrl, referer)
+  const info = { audioOnly: false, title }
+  const buffer = options.asr.checkpoint
+    ? await options.asr.checkpoint.download(original, download, info)
+    : await download()
+  return decodeDownload(original, buffer, info, options.asr)
+}
 
-  const temp = path.join(await fs.mkdtemp(path.join(os.tmpdir(), 'kg-video-')), 'media.mp4')
-  await fs.writeFile(temp, buffer)
-  const doc = await parseMedia(temp, options.asr)
-  return { ...doc, kind: 'video', meta: { ...doc.meta, url, mediaUrl } }
+async function decodeDownload(url: string, buffer: Buffer, info: DownloadInfo, asr: AsrConfig): Promise<ParsedDoc> {
+  const folder = await fs.mkdtemp(path.join(os.tmpdir(), 'kg-video-'))
+  const temp = path.join(folder, info.audioOnly ? 'audio.m4a' : 'media.mp4')
+  const cleanup = () => fs.rm(folder, { recursive: true, force: true }).catch(() => {})
+  try {
+    await fs.writeFile(temp, buffer)
+    const doc = await parseMedia(temp, asr)
+    // Bilibili keeps the transcript as the original. Other platforms archive the MP4 in saveRaw.
+    if (info.audioOnly) await cleanup()
+    return {
+      ...doc, kind: 'video', title: info.title || doc.title, author: info.author, publishedAt: info.publishedAt,
+      meta: {
+        ...(info.audioOnly ? { platform: 'bilibili', bvid: info.bvid, cid: info.cid } : doc.meta),
+        durationMs: doc.meta.durationMs, url, source: 'asr',
+      },
+      cleanup: info.audioOnly ? undefined : cleanup,
+    }
+  } catch (error) {
+    await cleanup()
+    if (error instanceof Error && error.message.startsWith('ffmpeg 处理失败')) {
+      await asr.checkpoint?.discardDownload(url)
+    }
+    throw error
+  }
 }
 
 function extractMediaUrl(html: string, pageUrl: string): string | null {
@@ -387,7 +448,9 @@ function extractMediaUrl(html: string, pageUrl: string): string | null {
     const match = pattern.exec(html)
     if (match?.[1]) {
       try {
-        return new URL(match[1].replace(/\\u002F/g, '/'), pageUrl).toString()
+        // outerHTML 会把属性中的 & 编码为 &amp;，脚本里的 JSON 则保留原值。
+        const raw = match[0].startsWith('<') ? decodeEntities(match[1]) : match[1]
+        return new URL(raw.replace(/\\u002F/g, '/'), pageUrl).toString()
       } catch {
         /* ignore */
       }
@@ -425,9 +488,9 @@ function groupCues(cues: Cue[]): ParsedDoc['blocks'] {
   return blocks
 }
 
-async function plainDownload(url: string, referer: string): Promise<Buffer> {
+async function plainDownload(url: string, referer?: string): Promise<Buffer> {
   const response = await fetch(url, {
-    headers: { 'user-agent': UA, referer },
+    headers: { 'user-agent': UA, ...(referer ? { referer } : {}) },
     signal: AbortSignal.timeout(180_000),
   })
   if (!response.ok) throw new UnsupportedInputError(`视频下载失败：HTTP ${response.status}`)

@@ -53,47 +53,33 @@ export function editFlags(db: Db, sourceId: string): EditFlags {
   }
 }
 
+// 编辑窗口可能在资料被移走、合并或重新整理后才提交。只为真正写入的记录返回编辑状态。
+function updateEdit(db: Db, sourceId: string, field: 'body_override' | 'digest' | 'report', value: string | null) {
+  const stamp = field === 'body_override' ? 'body' : field
+  const result = db.run(
+    `UPDATE source SET ${field} = ?, ${stamp}_edited_at = ? WHERE id = ? AND removed_at IS NULL`,
+    value, value === null ? null : Date.now(), sourceId,
+  )
+  if (!result.changes) throw new Error('资料已移走或不存在，未能保存。请保留编辑内容后刷新。')
+  return editFlags(db, sourceId)
+}
+
 /** 保存用户手改的正文。空串表示清除覆盖、回到模型整理稿/原始片段。 */
 export function saveBodyOverride(db: Db, sourceId: string, text: string): EditFlags {
-  const trimmed = text.trim()
-  if (trimmed.length === 0) {
-    db.run(
-      'UPDATE source SET body_override = NULL, body_edited_at = NULL WHERE id = ?',
-      sourceId,
-    )
-  } else {
-    db.run(
-      'UPDATE source SET body_override = ?, body_edited_at = ? WHERE id = ?',
-      trimmed,
-      Date.now(),
-      sourceId,
-    )
-  }
-  return editFlags(db, sourceId)
+  if (typeof text !== 'string') throw new Error('正文格式不正确，未修改原文')
+  return updateEdit(db, sourceId, 'body_override', text.trim() || null)
 }
 
 /** 保存用户手改的导读（整体 JSON 覆盖）。结构非法时拒绝写入，避免刷新后渲染白屏。 */
 export function saveDigestEdit(db: Db, sourceId: string, digest: SourceDigest): EditFlags {
   const parsed = DigestSchema.safeParse(digest)
   if (!parsed.success) throw new Error('导读结构不完整，请检查是否有字段被删改')
-  db.run(
-    'UPDATE source SET digest = ?, digest_edited_at = ? WHERE id = ?',
-    JSON.stringify(parsed.data),
-    Date.now(),
-    sourceId,
-  )
-  return editFlags(db, sourceId)
+  return updateEdit(db, sourceId, 'digest', JSON.stringify(parsed.data))
 }
 
 /** 保存用户手改的精读报告（整体 JSON 覆盖）。结构非法时拒绝写入。 */
 export function saveReportEdit(db: Db, sourceId: string, report: ReportDoc): EditFlags {
   const parsed = ReportSchema.safeParse(report)
   if (!parsed.success) throw new Error('精读报告结构不完整，请检查小节与段落是否完整')
-  db.run(
-    'UPDATE source SET report = ?, report_edited_at = ? WHERE id = ?',
-    JSON.stringify(parsed.data),
-    Date.now(),
-    sourceId,
-  )
-  return editFlags(db, sourceId)
+  return updateEdit(db, sourceId, 'report', JSON.stringify(parsed.data))
 }

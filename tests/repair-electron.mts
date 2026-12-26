@@ -6,10 +6,14 @@ import os from 'node:os'
 import { openDb } from '../src/core/db/db.js'
 import { inspectBackup, maintainLibrary, restoreBackup } from '../src/main/backup.js'
 
-const home = fs.mkdtempSync(path.join(os.tmpdir(), 'loci-fts-'))
+const home = fs.mkdtempSync(path.join(process.env.KG_FTS_TEST_PARENT || os.tmpdir(), 'loci-fts-'))
 const file = path.join(home, 'kg.db')
-let db = openDb(file)
+const start = performance.now()
+const stage = (name: string) => console.log(name, Math.round(performance.now() - start), 'ms')
+let db: ReturnType<typeof openDb> | undefined
 try {
+  db = openDb(file)
+  stage('INITIALIZED')
   assert(db.ftsAvailable)
   db.exec(`
     INSERT INTO source(id,uri,kind,fetched_at,content_hash,raw_path,created_at)
@@ -24,15 +28,17 @@ try {
   const first = await maintainLibrary(db, home)
   assert.equal(first.status, 'repaired', first.error)
   assert.equal(first.indexes, 1)
+  stage('FTS_REBUILT')
   const preview = await inspectBackup(first.backup!)
   assert(preview.manifest.needsRepair)
-  const exists = (term: string) => !!db.get('SELECT 1 FROM passage_fts WHERE passage_fts MATCH ?', term)
+  const exists = (term: string) => !!db?.get('SELECT 1 FROM passage_fts WHERE passage_fts MATCH ?', term)
   assert(!exists('coffee') && exists('tea'))
   db.run("UPDATE passage SET search_text='espresso'")
   assert(!exists('tea') && exists('espresso'))
   db = (await restoreBackup(db, home, first.backup!, preview.digest)).db
   assert(!exists('coffee') && exists('tea'))
   assert.equal((await maintainLibrary(db, home)).status, 'healthy')
+  stage('RESTORED')
   // 模拟曾经禁用外键的旧库，并确认预写日志里的新数据也进入快照。
   db.exec(`PRAGMA foreign_keys=OFF;
     INSERT INTO claim(id,passage_id,run_id,quote,quote_start,quote_end,text,search_text,kind,fingerprint,created_at)
@@ -46,7 +52,8 @@ try {
   assert(db.get("SELECT 1 FROM sqlite_master WHERE name GLOB 'loci_archive_*_claim_fts'"))
   assert.equal(db.get('PRAGMA integrity_check')?.integrity_check, 'ok')
   assert.equal(db.all('PRAGMA foreign_key_check').length, 0)
+  stage('REPAIR_INTEGRITY_OK')
 } finally {
-  db.close()
-  fs.rmSync(home, { recursive: true, force: true })
+  try { db?.close() }
+  finally { fs.rmSync(home, { recursive: true, force: true }) }
 }

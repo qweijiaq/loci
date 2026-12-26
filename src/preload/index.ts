@@ -1,3 +1,4 @@
+import { answerHeading } from '../shared/evidence.js'
 import type { InboxOptions } from '../shared/models.js'
 import { contextBridge, ipcRenderer, webUtils } from 'electron'
 
@@ -12,19 +13,128 @@ import {
 } from '../shared/protocol.js'
 import type { AskScope, ReportDoc, SourceDigest } from '../shared/models.js'
 
-/** 剥掉 Electron 对远端方法失败的包装前缀，渲染层只看到业务错误信息 */
-function invoke<T = unknown>(channel: string, ...args: unknown[]): Promise<T> {
-  return ipcRenderer.invoke(channel, ...args).catch((error: unknown) => {
+import type { ResearchEvent } from '../shared/protocol.js'
+import { describeOperation, failureHint, outcome, type Activity } from '../shared/operations.js'
+
+const observers = new Set<(event: Activity) => void>()
+function publish(event: Activity) {
+  for (const observer of observers) {
+    try { observer(event) } catch { /* 窗口销毁时，观察者不应改变真实操作的结果 */ }
+  }
+}
+ipcRenderer.on(IPC.activity, (_event, activity: Activity) => publish(activity))
+
+// 问答和研究的 invoke 只返回序号，必须等同序号流的终态。即使结果先于 invoke 到达也不能丢失。
+const streams = new Map<string, Activity>()
+const earlyResults = new Map<string, Pick<Activity, 'phase' | 'detail'>>()
+function endStream(key: string, result: Pick<Activity, 'phase' | 'detail'>) {
+  const active = streams.get(key)
+  if (!active) {
+    earlyResults.set(key, result)
+    if (earlyResults.size > 32) earlyResults.delete(earlyResults.keys().next().value!)
+    return
+  }
+  streams.delete(key)
+  publish({ ...active, ...result, time: Date.now() })
+}
+ipcRenderer.on(IPC.askEvent, (_event, event: AskEvent) => {
+  if (event.type === 'error') endStream('ask:' + event.seq, { phase: 'failed', detail: failureHint(event.message) })
+  if (event.type === 'done') {
+    const incomplete = event.origin === 'interrupted' || event.origin === 'fallback'
+    endStream('ask:' + event.seq, {
+      phase: incomplete || !event.threadId ? 'partial' : 'done',
+      detail: answerHeading[event.origin] + (event.threadId ? '，已存入研究记录' : '，未写入研究记录'),
+    })
+  }
+})
+ipcRenderer.on(IPC.researchEvent, (_event, event: ResearchEvent) => {
+  const key = 'research:' + event.seq
+  if (event.type === 'error') endStream(key, { phase: 'failed', detail: failureHint(event.message) })
+  if (event.type === 'done') endStream(key, {
+    phase: event.failed ? event.added?.length ? 'partial' : 'failed' : 'done',
+    detail: `新增 ${event.added?.length ?? 0} 份，跳过 ${event.skipped ?? 0} 份，失败 ${event.failed ?? 0} 份`,
+  })
+  if (event.type === 'ingest' && streams.has(key) && event.total) {
+    publish({ ...streams.get(key)!, detail: `整理资料 ${event.index ?? 0} / ${event.total}` })
+  }
+})
+
+// 不把草稿标题、来源 ID 和查询词写入操作记录。只在预加载进程内维护有界的序号表。
+const targets = new Map<string, number>()
+let lastTarget = 0
+function targetFor(key: string, args: unknown[]) {
+  let value: unknown
+  switch (key) {
+    case 'putDraft': case 'draft':
+      value = (args[1] as { key?: string })?.key
+      break
+    case 'updateNote': case 'saveReadingState': case 'claim': case 'itemDetail':
+    case 'regenerateDigest': case 'saveJudgment': case 'saveBody': case 'generateReportNow':
+    case 'cancelAsk': case 'cancelResearch':
+      value = args[0]
+      break
+    default: return
+  }
+  if (typeof value !== 'string' && typeof value !== 'number') return
+  const id = key + ':' + value
+  const target = targets.get(id) ?? ++lastTarget
+  targets.delete(id)
+  targets.set(id, target)
+  if (targets.size > 128) targets.delete(targets.keys().next().value!)
+  return target
+}
+
+let sequence = 0
+async function invoke<T = unknown>(channel: string, ...args: unknown[]): Promise<T> {
+  const op = describeOperation(channel, args)
+  const id = 'invoke:' + ++sequence
+  const quiet = op.mode === 'read' || op.mode === 'auto'
+  const activity: Activity = { id, title: op.title, operation: op.key, target: targetFor(op.key, args), phase: 'running', time: Date.now(), quiet }
+  let visible = false
+  // 发现任务由主进程从开始到完成持续推送同一条进度。
+  const discovery = channel === IPC.runDiscovery || channel === IPC.researchTopicGap
+  const timer = discovery ? undefined : setTimeout(() => {
+    visible = true
+    publish(activity)
+  }, quiet ? 450 : 160)
+  try {
+    const withProgress = channel === IPC.generateReportNow || channel === IPC.backfillReports
+    const result: T = await ipcRenderer.invoke(channel, ...(withProgress ? [...args, id] : args))
+    if (op.mode === 'stream') {
+      const key = (channel === IPC.startResearch ? 'research:' : 'ask:') + result
+      streams.set(key, activity)
+      const early = earlyResults.get(key)
+      if (early) {
+        earlyResults.delete(key)
+        endStream(key, early)
+      } else publish(activity)
+    } else {
+      if ((channel === IPC.cancelAsk || channel === IPC.cancelResearch) && result === true) {
+        endStream((channel === IPC.cancelAsk ? 'ask:' : 'research:') + args[0], { phase: 'cancelled' })
+      }
+      const status = outcome(op, result)
+      // 入队后的实际结果、长任务结束由主进程推送。静默回执也可解除先前失败的提醒。
+      const handedOff = op.mode === 'queue' || discovery
+      if (visible || status.phase !== 'done' || !handedOff) {
+        publish({ ...activity, ...status, time: Date.now(), quiet: quiet && status.phase === 'done' })
+      }
+    }
+    return result
+  } catch (error) {
     const raw = error instanceof Error ? error.message : String(error)
-    const cleaned = raw.replace(
-      /^Error invoking remote method '[^']+':\s*(?:Error:\s*)?/,
-      '',
-    )
+    const cleaned = raw.replace(/^Error invoking remote method '[^']+':\s*(?:Error:\s*)?/, '')
+    publish({ ...activity, phase: 'failed', detail: failureHint(cleaned), time: Date.now(), quiet: false })
     throw new Error(cleaned || raw)
-  }) as Promise<T>
+  } finally {
+    clearTimeout(timer)
+  }
 }
 
 const api: KgApi = {
+  onOperation: callback => {
+    observers.add(callback)
+    return () => { observers.delete(callback) }
+  },
   work: (action,input) => invoke(IPC.work,action,input),
   health: () => invoke(IPC.health),
   saveSettings: (patch: SettingsPatch) => invoke(IPC.saveSettings, patch),
@@ -32,11 +142,16 @@ const api: KgApi = {
   deleteConnection: (id: string) => invoke(IPC.deleteConnection, id),
   ingest: (input: IngestInput) => invoke(IPC.ingest, input),
   retrySource: (id: string) => invoke(IPC.retrySource, id),
+  onJobProgress: callback => {
+    const listener = (_event: unknown, payload: Parameters<typeof callback>[0]) => callback(payload)
+    ipcRenderer.on(IPC.jobProgress, listener)
+    return () => { ipcRenderer.removeListener(IPC.jobProgress, listener) }
+  },
   onJobs: (callback) => {
     const listener = (_event: unknown, payload: import('../shared/protocol.js').IngestJobState) =>
       callback(payload)
     ipcRenderer.on(IPC.jobs, listener)
-    return () => ipcRenderer.removeListener(IPC.jobs, listener)
+    return () => { ipcRenderer.removeListener(IPC.jobs, listener) }
   },
   ask: (question: string) => invoke(IPC.ask, question),
   inbox: (options?: InboxOptions) =>
@@ -64,7 +179,7 @@ const api: KgApi = {
   exportDocument: (format: 'markdown' | 'docx' | 'pdf', title: string, markdown: string) =>
     invoke(IPC.exportDocument, format, title, markdown),
   backupLibrary: () => invoke(IPC.backupLibrary),
-  restoreLibrary: token => invoke(IPC.restoreLibrary,token),
+  restoreLibrary: (token, drafts) => invoke(IPC.restoreLibrary, token, drafts),
   chooseBackupDir: () => invoke(IPC.chooseBackupDir),
   backupToAutoDir: () => invoke(IPC.backupToAutoDir),
   rewriteSection: (sourceIds: string[], section, current: string, mode?) =>
@@ -113,12 +228,12 @@ const api: KgApi = {
   onAskEvent: (callback) => {
     const listener = (_event: unknown, payload: AskEvent) => callback(payload)
     ipcRenderer.on(IPC.askEvent, listener)
-    return () => ipcRenderer.removeListener(IPC.askEvent, listener)
+    return () => { ipcRenderer.removeListener(IPC.askEvent, listener) }
   },
   onWriteEvent: (callback) => {
     const listener = (_event: unknown, payload: WriteStreamEvent) => callback(payload)
     ipcRenderer.on(IPC.writeEvent, listener)
-    return () => ipcRenderer.removeListener(IPC.writeEvent, listener)
+    return () => { ipcRenderer.removeListener(IPC.writeEvent, listener) }
   },
   discoveryOverview: () => invoke(IPC.discoveryOverview),
   runDiscovery: () => invoke(IPC.runDiscovery),
@@ -138,12 +253,12 @@ const api: KgApi = {
     const listener = (_event: unknown, payload: import('../shared/protocol.js').ResearchEvent) =>
       callback(payload)
     ipcRenderer.on(IPC.researchEvent, listener)
-    return () => ipcRenderer.removeListener(IPC.researchEvent, listener)
+    return () => { ipcRenderer.removeListener(IPC.researchEvent, listener) }
   },
   onDiscoveryChanged: (callback: () => void) => {
     const listener = () => callback()
     ipcRenderer.on(IPC.discoveryChanged, listener)
-    return () => ipcRenderer.removeListener(IPC.discoveryChanged, listener)
+    return () => { ipcRenderer.removeListener(IPC.discoveryChanged, listener) }
   },
   generateWeeklyBrief: () => invoke(IPC.generateWeeklyBrief),
   topicOverview: () => invoke(IPC.topicOverview),

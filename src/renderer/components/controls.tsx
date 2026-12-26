@@ -1,5 +1,5 @@
 import { Icon } from './Icon.js'
-import { useId, useEffect, useRef, useState } from 'react'
+import { useId, useEffect, useLayoutEffect, useRef, useState, type RefObject } from 'react'
 
 /* ------------------------------------------------------------------ */
 /* 自定义控件：统一外观，不依赖原生下拉 / 数字步进器                      */
@@ -12,6 +12,8 @@ export function TextField({
   type = 'text',
   className = '',
   onKeyDown,
+  disabled,
+  inputRef,
   mono,
   label,
 }: {
@@ -20,6 +22,8 @@ export function TextField({
   placeholder?: string
   type?: 'text' | 'password'
   className?: string
+  disabled?: boolean
+  inputRef?: React.Ref<HTMLInputElement>
   onKeyDown?: (event: React.KeyboardEvent<HTMLInputElement>) => void
   mono?: boolean
   label?: string
@@ -33,6 +37,8 @@ export function TextField({
       placeholder={placeholder}
       onChange={(event) => onChange(event.target.value)}
       onKeyDown={(event) => { if (!event.nativeEvent.isComposing) onKeyDown?.(event) }}
+      ref={inputRef}
+      disabled={disabled}
       spellCheck={false}
     />
   )
@@ -45,12 +51,16 @@ export function TextArea({
   className = '',
   minHeight,
   onKeyDown,
+  disabled,
+  inputRef,
 }: {
   value: string
   onChange: (value: string) => void
   placeholder?: string
   className?: string
   minHeight?: number
+  disabled?: boolean
+  inputRef?: React.Ref<HTMLTextAreaElement>
   onKeyDown?: (event: React.KeyboardEvent<HTMLTextAreaElement>) => void
 }) {
   return (
@@ -62,6 +72,8 @@ export function TextArea({
       onKeyDown={(event) => { if (!event.nativeEvent.isComposing) onKeyDown?.(event) }}
       aria-label={placeholder}
       style={minHeight ? { minHeight } : undefined}
+      ref={inputRef}
+      disabled={disabled}
       spellCheck={false}
     />
   )
@@ -73,13 +85,46 @@ export interface SelectOption {
   group?: string
 }
 
+// 菜单根据触发器和实际滚动容器重新测量。窗口缩放、页面滚动时保持在视口内。
+export function useMenuPlacement(trigger: RefObject<HTMLButtonElement | null>, open: boolean, preferred: number) {
+  const [placement, setPlacement] = useState({ up: false, height: preferred })
+  useLayoutEffect(() => {
+    const target = trigger.current
+    if (!open || !target) return
+    const viewport = target.closest('.main, [role=dialog]')
+    const update = () => {
+      const rect = target.getBoundingClientRect()
+      const container = viewport?.getBoundingClientRect()
+      const below = Math.min(window.innerHeight, container?.bottom ?? window.innerHeight) - rect.bottom
+      const above = rect.top - Math.max(0, container?.top ?? 0)
+      const up = below < preferred + 14 && above > below
+      const height = Math.max(0, Math.min(preferred, (up ? above : below) - 14))
+      setPlacement(prev => prev.up === up && prev.height === height ? prev : { up, height })
+    }
+    const observer = new ResizeObserver(update)
+    observer.observe(target)
+    if (viewport) observer.observe(viewport)
+    update()
+    window.addEventListener('resize', update)
+    document.addEventListener('scroll', update, true)
+    return () => {
+      window.removeEventListener('resize', update)
+      document.removeEventListener('scroll', update, true)
+      observer.disconnect()
+    }
+  }, [open, preferred, trigger])
+  return placement
+}
+
 export function Select({
   value,
   options,
   onChange,
   placeholder,
   className = '',
+  disabled = false,
 }: {
+  disabled?: boolean
   value: string
   options: SelectOption[]
   onChange: (value: string) => void
@@ -88,10 +133,15 @@ export function Select({
 }) {
   const listId = useId()
   const [open, setOpen] = useState(false)
-  const [up, setUp] = useState(false)
   const [highlighted, setHighlighted] = useState(0)
   const ref = useRef<HTMLDivElement>(null)
   const triggerRef = useRef<HTMLButtonElement>(null)
+  const { up, height } = useMenuPlacement(triggerRef, open, Math.min(280, options.length * 40 + 16))
+  const inactive = disabled || !options.length
+  useEffect(() => {
+    if (inactive) setOpen(false)
+    setHighlighted(index => Math.max(0, Math.min(index, options.length - 1)))
+  }, [inactive, options.length])
 
   useEffect(() => {
     if (!open) return
@@ -116,16 +166,14 @@ export function Select({
   function openMenu() {
     const index = Math.max(0, options.findIndex((option) => option.value === value))
     setHighlighted(index)
-    // 视口底部空间不足时向上展开，避免被截断
-    const rect = ref.current?.getBoundingClientRect()
-    if (rect) setUp(window.innerHeight - rect.bottom < 240 && rect.top > 240)
+    triggerRef.current?.focus({ preventScroll: true })
     setOpen(true)
   }
 
   function choose(option: SelectOption) {
     onChange(option.value)
     setOpen(false)
-    triggerRef.current?.focus()
+    triggerRef.current?.focus({ preventScroll: true })
   }
 
   function move(delta: number) {
@@ -141,6 +189,7 @@ export function Select({
       <button
         type="button"
         ref={triggerRef}
+        disabled={inactive}
         className="ui-select-trigger"
         role="combobox"
         aria-label={placeholder ?? current?.label ?? '选择'}
@@ -155,6 +204,11 @@ export function Select({
           if (event.key === 'Escape' && open) {
             event.stopPropagation()
             setOpen(false)
+            return
+          }
+          if (open && (event.key === 'Home' || event.key === 'End')) {
+            event.preventDefault()
+            setHighlighted(event.key === 'Home' ? 0 : options.length - 1)
             return
           }
           if (event.key === 'ArrowDown') {
@@ -181,7 +235,7 @@ export function Select({
         <span className="ui-caret"><Icon name="down" /></span>
       </button>
       {open && (
-        <div className={up ? 'ui-select-popover up' : 'ui-select-popover'} role="listbox" id={listId} onMouseDown={(event) => event.preventDefault()}>
+        <div className={up ? 'ui-select-popover up' : 'ui-select-popover'} role="listbox" id={listId} style={{ maxHeight: height }} onMouseDown={(event) => event.preventDefault()}>
           {options.map((option, index) => {
             const header = option.group && option.group !== lastGroup ? option.group : null
             lastGroup = option.group ?? lastGroup
@@ -197,7 +251,7 @@ export function Select({
                   aria-selected={active}
                   tabIndex={-1}
                   className={`ui-option ${active ? 'active' : ''} ${hovering ? 'highlighted' : ''}`.trim()}
-                  onMouseEnter={() => setHighlighted(options.findIndex((item) => item.value === option.value))}
+                  onPointerMove={e => { if (e.pointerType === 'mouse') setHighlighted(index) }}
                   onClick={() => choose(option)}
                 >
                   {option.label}
@@ -213,61 +267,63 @@ export function Select({
 }
 
 export function NumberField({
-  value,
-  onChange,
-  min,
-  max,
+  value, onChange, min, max, disabled = false, label = '数值',
 }: {
   value: number
   onChange: (value: number) => void
   min: number
   max: number
+  disabled?: boolean
+  label?: string
 }) {
-  const clamp = (next: number) => Math.max(min, Math.min(max, Math.round(next)))
-  const [draft, setDraft] = useState(String(value))
-
-  useEffect(() => {
-    setDraft(String(value))
-  }, [value])
-
-  function commit(raw: string) {
-    const parsed = Number.parseInt(raw.replace(/\D/g, ''), 10)
-    const next = Number.isFinite(parsed) ? clamp(parsed) : min
-    onChange(next)
-    setDraft(String(next))
+  // 回车统一由失焦提交，避免 Enter 和 blur 各写一次。清空或输入非法内容时恢复原值。
+  const [draft, setDraft] = useState<string | null>(null)
+  const raw = draft?.normalize('NFKC').trim()
+  const parsed = raw && /^-?\d+$/.test(raw) ? Number(raw) : value
+  const clamp = (n: number) => Math.min(max, Math.max(min, n))
+  const current = clamp(parsed)
+  function commit(next: number) {
+    setDraft(null)
+    const result = clamp(next)
+    if (!disabled && result !== value) onChange(result)
   }
-
   return (
     <div className="ui-number">
-      <button type="button" onClick={() => onChange(clamp(value - 1))} disabled={value <= min}>
-        −
-      </button>
+      <button type="button" onMouseDown={e => e.preventDefault()} aria-label={'减少' + label}
+        onClick={() => commit(current - 1)} disabled={disabled || current <= min}>−</button>
       <input
-        className="ui-input"
-        inputMode="numeric"
-        value={draft}
-        onChange={(event) => setDraft(event.target.value.replace(/\D/g, ''))}
-        onBlur={() => commit(draft)}
-        onKeyDown={(event) => {
-          if (event.nativeEvent.isComposing) return
+        className="ui-input" inputMode="numeric" role="spinbutton"
+        aria-label={label} aria-valuemin={min} aria-valuemax={max} aria-valuenow={current}
+        disabled={disabled} value={draft ?? String(value)}
+        onChange={event => setDraft(event.target.value)}
+        onBlur={() => commit(current)}
+        onKeyDown={event => {
+          if (event.nativeEvent.isComposing || event.keyCode === 229) return
           if (event.key === 'Enter') {
-            commit(draft)
+            event.preventDefault()
             event.currentTarget.blur()
+          } else if (event.key === 'Escape') {
+            event.stopPropagation()
+            setDraft(null)
+          } else if (event.key === 'ArrowUp' || event.key === 'ArrowDown') {
+            event.preventDefault()
+            commit(current + (event.key === 'ArrowUp' ? 1 : -1))
           }
         }}
       />
-      <button type="button" onClick={() => onChange(clamp(value + 1))} disabled={value >= max}>
-        +
-      </button>
+      <button type="button" onMouseDown={e => e.preventDefault()} aria-label={'增加' + label}
+        onClick={() => commit(current + 1)} disabled={disabled || current >= max}>+</button>
     </div>
   )
 }
 
 export function ChipInput({
+  disabled,
   value,
   onChange,
   placeholder,
 }: {
+  disabled?: boolean
   value: string[]
   onChange: (value: string[]) => void
   placeholder?: string
@@ -288,6 +344,7 @@ export function ChipInput({
           {item}
           <button
             type="button"
+            disabled={disabled}
             onClick={() => onChange(value.filter((existing) => existing !== item))}
             aria-label={`移除 ${item}`}
           >
@@ -299,6 +356,8 @@ export function ChipInput({
         <input
           className="ui-input"
           value={text}
+          disabled={disabled}
+          aria-label={placeholder ?? '模型 ID'}
           placeholder={placeholder ?? '输入模型名，回车添加'}
           onChange={(event) => setText(event.target.value)}
           onKeyDown={(event) => {

@@ -391,12 +391,13 @@ export function TopicsView({
       )}
 
       {selectedId ? (
-        detailLoading || !detail ? (
-          <div className="panel topic-loading">
-            {error ? '没能读取这个主题。' : '正在读取主题…'}
+        !detail || detail.concept.conceptId !== selectedId ? (
+          <div className="panel topic-loading" role="status">
+            {error ? '没能读取这个主题。' : detailLoading ? '正在读取主题…' : '这个主题已不存在，可以返回主题列表。'}
           </div>
         ) : (
           <TopicDetail
+            key={detail.concept.conceptId}
             detail={detail}
             onOpenItem={onOpenItem}
             onSelectRelated={setSelectedId}
@@ -501,42 +502,13 @@ function TopicDetail({
   const { concept } = detail
   const [gapBusy, setGapBusy] = useState<CoverageSlot | null>(null)
   const [gapNotice, setGapNotice] = useState('')
-  const aliveRef = useRef(true)
   const runIdRef = useRef(0)
-  useEffect(
-    () => () => {
-      aliveRef.current = false
-    },
-    [],
-  )
-
-  /** 等 discoveryChanged 事件说“这轮跑完了”，超时兜底；不再每 2.5s 盲轮询。 */
-  function waitDiscoveryIdle(timeoutMs: number): Promise<void> {
-    return new Promise((resolve) => {
-      let done = false
-      const finish = () => {
-        if (done) return
-        done = true
-        off()
-        clearTimeout(timer)
-        resolve()
-      }
-      const timer = setTimeout(finish, timeoutMs)
-      const off = window.kg.onDiscoveryChanged(() => {
-        void window.kg
-          .discoveryOverview()
-          .then((overview) => {
-            if (!overview.running) finish()
-          })
-          .catch(finish)
-      })
-    })
-  }
+  useEffect(() => () => { ++runIdRef.current }, [])
 
   function cancelGap() {
     runIdRef.current += 1
     setGapBusy(null)
-    setGapNotice('已取消，后台这一轮跑完后结果仍会保留')
+    setGapNotice('已停止等待，后台仍在查找。可在操作记录中查看进度。')
   }
 
   async function researchGap(slot: CoverageSlot) {
@@ -545,26 +517,19 @@ function TopicDetail({
     setGapBusy(slot)
     setGapNotice('')
     try {
-      const started = await window.kg.researchTopicGap(concept.conceptId, slot)
-      if (!started.started) {
-        setGapNotice(started.message ?? '暂时不能开始')
-        setGapBusy(null)
+      const result = await window.kg.researchTopicGap(concept.conceptId, slot)
+      if (runId !== runIdRef.current) return
+      if (!result.started || result.message) {
+        setGapNotice(result.message ?? '暂时不能开始')
         return
       }
-      await new Promise((resolve) => setTimeout(resolve, 2500))
-      const initial = await window.kg.discoveryOverview()
-      if (!initial.running) {
-        // 已经跑完了，跳过等待
-      } else {
-        await waitDiscoveryIdle(4 * 60_000)
-      }
-      if (!aliveRef.current || runId !== runIdRef.current) return
       const refreshed = await window.kg.conceptDetail(concept.conceptId)
-      if (!aliveRef.current || runId !== runIdRef.current) return
+      if (runId !== runIdRef.current) return
       setGapNotice(
         refreshed?.concept.filled.includes(slot)
           ? `已补上「${SLOT_LABELS[slot]}」`
-          : `这一轮没有找到能补「${SLOT_LABELS[slot]}」的资料`,
+          : result.failed ? `有 ${result.failed} 份资料未能收录，请稍后再试`
+            : `这一轮没有找到能补「${SLOT_LABELS[slot]}」的资料`,
       )
       onGapFinished()
     } catch (err) {

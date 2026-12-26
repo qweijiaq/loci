@@ -89,7 +89,11 @@ export function ThreadsView({
     }
   }, [selectedId])
 
+  const [deleting, setDeleting] = useState(false)
   async function removeThread(id: string) {
+    if (deleting) return
+    setDeleting(true)
+    setError('')
     try {
       const ok = await window.kg.deleteThread(id)
       if (!ok) throw new Error('这条研究记录已经不在了')
@@ -98,7 +102,7 @@ export function ThreadsView({
       setConfirmDelete(false)
     } catch (err) {
       setError(readError(err))
-    }
+    } finally { setDeleting(false) }
   }
 
   if (selectedId) {
@@ -133,7 +137,7 @@ export function ThreadsView({
                 <span>删除这条研究记录？</span>
                 <button
                   className="btn btn-small btn-danger"
-                  onClick={() => void removeThread(selectedId)}
+                  disabled={deleting} onClick={() => void removeThread(selectedId)}
                 >
                   确认删除
                 </button>

@@ -143,7 +143,7 @@ export async function listConnectionModels(
     }
     return {
       provider: connection.name,
-      models: Array.from(new Set([...connection.models ?? [], ...live, ...fallback])),
+      models: Array.from(new Set([...live, ...fallback])),
       source: 'live',
     }
   } catch (error) {
@@ -220,7 +220,6 @@ async function fetchLiveModels(providerId: string, key: string, customBase?: str
     .filter((id) => id.length > 0)
     .map((id) => id.replace(/^models\//, ''))
     .filter((id) => !/embed|whisper|tts|audio|image|rerank|moderation|asr/i.test(id))
-    .slice(0, 300)
 }
 
 function explain(error: unknown): string {

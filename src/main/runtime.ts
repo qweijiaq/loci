@@ -1,10 +1,12 @@
-import { storeTask, readTasks, failTask, failureKind } from '../core/tasks.js'
+import { failureHint, type Phase } from '../shared/operations.js'
+import { CaptureCheckpoint } from '../core/ingest/checkpoint.js'
+import { storeTask, readTasks, failTask, failureKind, validateCapture } from '../core/tasks.js'
 import type { Work } from '../shared/desk.js'
 // 主进程运行时：采集队列、模型上下文、发现/研究、后台调度等可变状态与服务。
 import path from 'node:path'
 import fs from 'node:fs'
 import http from 'node:http'
-import { createHash } from 'node:crypto'
+import { randomBytes } from 'node:crypto'
 import {
   BrowserWindow,
   Notification as ElectronNotification,
@@ -68,7 +70,8 @@ import { mostRecentWeeklyRun, runWeeklyBrief } from '../core/writing/weekly.js'
 import { buildDocx, buildExportHtml } from './export.js'
 import { buildPdf } from './pdf.js'
 import { exportLibraryMarkdown } from './library-export.js'
-import { buildImportPreview, detectAndParse } from '../core/import/collections.js'
+import type { CollectionImportItem } from '../shared/models.js'
+import { buildImportPreview } from '../core/import/collections.js'
 import {
   createBackup,
   createScheduledBackup,
@@ -189,9 +192,10 @@ import {
 import { listConnectionModels, testConnection } from './connectivity.js'
 import {
   CAPTURE_PORT,
-  captureUrl,
   lanAddress,
-  startCaptureServer,
+  type CapturePhase,
+  type CaptureRequest,
+  startCaptureEndpoints,
   type CaptureServer,
 } from './capture-server.js'
 export const backgroundTimers: NodeJS.Timeout[] = []
@@ -239,18 +243,20 @@ export function persistAnswerThread(
   model?: string,
 ): string | undefined {
   try {
-    const threadId = createThread(db, {
-      title: question,
-      sourceId: singleScopeSourceId(scope),
+    return db.tx(() => {
+      const threadId = createThread(db, {
+        title: question,
+        sourceId: singleScopeSourceId(scope),
+      })
+      appendMessage(db, threadId, { role: 'user', content: question })
+      appendMessage(db, threadId, {
+        role: 'assistant',
+        content: answer,
+        citations: claims,
+        model,
+      })
+      return threadId
     })
-    appendMessage(db, threadId, { role: 'user', content: question })
-    appendMessage(db, threadId, {
-      role: 'assistant',
-      content: answer,
-      citations: claims,
-      model,
-    })
-    return threadId
   } catch {
     return undefined
   }
@@ -259,7 +265,7 @@ export function persistAnswerThread(
 export async function executeIngest(
   input: IngestInput,
   onProgress: (event: ProgressEvent) => void,
-  options: { quickDigest?: boolean; maxPassages?: number; replacementFor?: string } = {},
+  options: { quickDigest?: boolean; maxPassages?: number; replacementFor?: string; taskId?: string } = {},
 ): Promise<IngestBatchResult> {
   const context = modelContext()
   const visionRef = pickVisionModel(context.runtime)
@@ -270,6 +276,7 @@ export async function executeIngest(
     strongModel: context.strongModel,
     demoMode: context.demoMode,
     fetchHtml: renderPage,
+    fetchVideo: (input, init) => net.fetch(input instanceof URL ? input.href : input, init),
     fetchMedia,
     asr: asrConfig(),
     digest: options.quickDigest
@@ -277,11 +284,12 @@ export async function executeIngest(
       : undefined,
     maxPassages: options.maxPassages,
     replacementFor: options.replacementFor,
+    taskId: options.taskId,
     concurrency: {
       docs: context.concurrency.docs,
       extracts: context.concurrency.extracts,
     },
-    visual: visionRef
+    visual: !context.demoMode && visionRef
       ? {
           runtime: context.runtime,
           modelRef: visionRef,
@@ -292,24 +300,30 @@ export async function executeIngest(
   })
 }
 
-/** 入库后为每篇新资料找「相反说法」，静默进行，失败不影响主流程。 */
+let linking = 0
+/** 关联失败不影响采集回执，单独报告已处理篇数。 */
 export async function linkSources(batch: IngestBatchResult): Promise<void> {
+  const stored = readSettings()
+  if (!stored.autoLink || stored.demoMode || restoring || isShuttingDown) return
+  const context = modelContext()
+  const items = batch.receipts.filter(item => !item.duplicate && item.claimsKept > 0)
+  if (!items.length || !hasUsableConnection(context.runtime)) return
+  const update = backgroundTask('关联资料')
+  linking++
+  let failed = 0
   try {
-    const stored = readSettings()
-    if (!stored.autoLink || stored.demoMode) return
-    const context = modelContext()
-    if (!hasUsableConnection(context.runtime)) return
-    for (const receipt of batch.receipts) {
-      if (receipt.duplicate || receipt.claimsKept === 0) continue
-      await detectContradictions(db, receipt.sourceId, {
-        runtime: context.runtime,
-        modelRef: context.strongModel,
-      })
+    for (const receipt of items) {
+      try {
+        await detectContradictions(db, receipt.sourceId, {
+          runtime: context.runtime,
+          modelRef: context.strongModel,
+        })
+      } catch { failed++ }
     }
+    update(failed ? failed === items.length ? 'failed' : 'partial' : 'done',
+      `已检查 ${items.length - failed} 篇，失败 ${failed} 篇`)
     broadcastDiscovery()
-  } catch {
-    /* 连接是锦上添花，失败静默 */
-  }
+  } finally { linking-- }
 }
 
 interface InternalJob extends QueueJob {
@@ -351,6 +365,20 @@ export function jobSnapshotWithBatch(): IngestJobState {
   return { ...jobSnapshot(), lastBatch }
 }
 
+// 后台任务没有等待它的 invoke。只推送阶段与计数，避免把 URL、原文和底层报错写进活动列表。
+function backgroundTask(title: string) {
+  const id = 'background:' + ulid()
+  const update = (phase: Phase, detail?: string) => {
+    for (const win of BrowserWindow.getAllWindows()) {
+      if (!win.isDestroyed() && !win.webContents.isDestroyed()) {
+        win.webContents.send(IPC.activity, { id, title, phase, detail, time: Date.now() })
+      }
+    }
+  }
+  update('running')
+  return update
+}
+
 export function broadcastDiscovery(): void {
   for (const window of BrowserWindow.getAllWindows()) {
     if (!window.isDestroyed()) window.webContents.send(IPC.discoveryChanged)
@@ -360,7 +388,7 @@ export function broadcastDiscovery(): void {
 export function broadcastJobs(): void {
   const snapshot = jobSnapshot()
   for (const window of BrowserWindow.getAllWindows()) {
-    if (!window.isDestroyed()) window.webContents.send(IPC.jobs, snapshot)
+    if (!window.isDestroyed() && !window.webContents.isDestroyed()) window.webContents.send(IPC.jobs, snapshot)
   }
 }
 
@@ -383,12 +411,15 @@ export function jobLabel(input: IngestInput): string {
 
 export function enqueueIngest(
   input: IngestInput,
-  label = jobLabel(input),
+  label?: string,
   replacementFor?: string,
 ): { jobId: string } {
+  validateCapture(input)
+  if (replacementFor && [runningJob, ...pendingJobs].some(job => job?.replacementFor === replacementFor))
+    throw new Error('这份资料已在整理队列中')
   const job: InternalJob = {
     id: ulid(),
-    label,
+    label: label || jobLabel(input),
     status: 'queued',
     input,
     replacementFor,
@@ -400,17 +431,48 @@ export function enqueueIngest(
   }
   pendingJobs.push(job)
   broadcastJobs()
-  void pumpJobs()
+  setImmediate(() => void pumpJobs())
   return { jobId: job.id }
 }
 
+export function collectionUrls() {
+  const known = new Set(db.all<{uri:string}>("SELECT uri FROM source WHERE uri LIKE 'http%'")
+    .map(row => canonicalizeUrl(row.uri)))
+  for (const job of [runningJob, ...pendingJobs]) {
+    if (job?.input.kind === 'url') known.add(canonicalizeUrl(job.input.url))
+  }
+  return known
+}
+
+export function enqueueCollection(items: CollectionImportItem[], onlyUnread: boolean) {
+  if (restoring || isShuttingDown) throw new Error('资料库暂不可用，请稍后再试')
+  const selected = onlyUnread ? items.filter(item => item.status === 'unread') : items
+  const preview = buildImportPreview('urls', selected, collectionUrls())
+  if (preview.omitted) throw new Error('每次最多导入一万条，请分批导入')
+  const jobs: InternalJob[] = preview.items.map(item => ({
+    id:ulid(), persistent:true, status:'queued', label:(item.title || item.url).slice(0,100),
+    input:{kind:'url',url:item.url},
+  }))
+  if (jobs.length) {
+    // 先保证整批持久化，再更新内存和发一次快照，避免半批入队和重复广播。
+    db.tx(() => { for (const job of jobs) storeTask(db,job) })
+    pendingJobs.push(...jobs)
+    broadcastJobs()
+    setImmediate(() => void pumpJobs())
+  }
+  return { queued:jobs.length, skipped:preview.invalid + preview.duplicates,
+    duplicates:preview.duplicates, invalid:preview.invalid }
+}
+
 let userPaused=false
-let restoring=false
-export function setRestoring(value:boolean) { restoring=value }
+let restoring = false
+export function isRestoring() { return restoring }
+export function setRestoring(value: boolean) { restoring = value }
 export function resumeTasks() {
   userPaused=db.get<{value:string}>("SELECT value FROM workspace_pref WHERE key='paused'")?.value==='1'
+  const loaded = new Set([...pendingJobs,...finishedJobs,runningJob].map(job=>job?.id))
   for (const row of readTasks(db)) {
-    if (pendingJobs.some(j=>j.id===row.id)||runningJob?.id===row.id||finishedJobs.some(j=>j.id===row.id)) continue
+    if (loaded.has(row.id)) continue
     const job:InternalJob={...row,persistent:true,status:row.error?'failed':'queued'}
     if(row.error){job.error=failureKind(row.error)+' · '+row.error;finishedJobs.push(job)}
     else pendingJobs.push(job)
@@ -418,34 +480,69 @@ export function resumeTasks() {
   broadcastJobs()
   void pumpJobs()
 }
-export function manageTasks({action,id}:Work['tasks'][0]) {
-  if(restoring) throw new Error('正在恢复资料库')
-  if(action==='pause'||action==='resume'){
-    userPaused=action==='pause'
-    db.run("INSERT OR REPLACE INTO workspace_pref VALUES('paused',?)",userPaused?'1':'0')
-  } else if(action==='cancel'||action==='cancelPending'){
-    const discard = (j:InternalJob)=>j.persistent && (action==='cancelPending'?j.status==='queued':j.id===id)
-    const remove = [...pendingJobs,...finishedJobs].filter(discard)
-    db.tx(()=>{for(const j of remove)db.run('DELETE FROM capture_task WHERE id=?',j.id)})
-    pendingJobs=pendingJobs.filter(j=>!discard(j))
-    finishedJobs=finishedJobs.filter(j=>!discard(j))
-  } else if(action==='retry'||action==='retryAll'){
-    for(const job of [...finishedJobs]) {
-      if(!job.persistent || job.status!=='failed' || (action==='retry'&&job.id!==id)) continue
-      db.run("UPDATE capture_task SET error=NULL,state='queued',attempts=0 WHERE id=?",job.id)
-      finishedJobs=finishedJobs.filter(j=>j!==job)
-      pendingJobs.push({id:job.id,label:job.label,input:job.input,status:'queued',persistent:true})
+export function manageTasks({ action, id }: Work['tasks'][0]): Work['tasks'][1] {
+  if (restoring) throw new Error('正在恢复资料库，请稍后重试')
+  let affected = 0
+  let skipped = 0
+  if (action === 'pause' || action === 'resume') {
+    const paused = action === 'pause'
+    if (paused === userPaused) return { affected: 0, skipped: 0 }
+    db.run("INSERT OR REPLACE INTO workspace_pref VALUES('paused',?)", paused ? '1' : '0')
+    affected = 1
+    userPaused = paused
+  } else if (action === 'cancel' || action === 'cancelPending') {
+    const remove = new Set([...pendingJobs, ...finishedJobs].filter(job =>
+      (job.status === 'queued' || (job.persistent && job.status === 'failed')) &&
+      (action === 'cancelPending' ? job.status === 'queued' : job.id === id),
+    ))
+    if (!remove.size) throw new Error('任务已开始或已结束，无法取消')
+    db.tx(() => {
+      for (const job of remove) {
+        if (job.persistent) db.run('DELETE FROM capture_task WHERE id=?', job.id)
+      }
+    })
+    // 仅处理已落盘的缓存，避免取消大批收藏时同时发起数千次文件操作。
+    void (async () => {
+      for (const job of remove) if (job.persistent) await new CaptureCheckpoint(job.id).clear()
+    })()
+    pendingJobs = pendingJobs.filter(job => !remove.has(job))
+    finishedJobs = finishedJobs.filter(job => !remove.has(job))
+    affected = remove.size
+  } else if (action === 'retry' || action === 'retryAll') {
+    const failed = finishedJobs.filter(job =>
+      job.persistent && job.status === 'failed' && (action === 'retryAll' || job.id === id),
+    )
+    if (!failed.length) throw new Error('没有可重试的失败任务')
+    const retry = new Set(failed.filter(job => job.input.kind !== 'paths' || job.input.paths.length))
+    if (!retry.size) throw new Error('任务记录损坏，请移除后重新导入原件')
+    db.tx(() => {
+      for (const job of retry) {
+        if (!db.run("UPDATE capture_task SET error=NULL,state='queued',attempts=0 WHERE id=?", job.id).changes)
+          throw new Error('任务记录已变化，请重新导入')
+      }
+    })
+    finishedJobs = finishedJobs.filter(job => !retry.has(job))
+    for (const job of retry) {
+      pendingJobs.push({ id: job.id, label: job.label, input: job.input, status: 'queued', persistent: true })
     }
+    affected = retry.size
+    skipped = failed.length - affected
+  } else {
+    throw new Error('无法识别的队列操作')
   }
   broadcastJobs()
   void pumpJobs()
+  return { affected, skipped }
 }
+
 export async function pumpJobs(): Promise<void> {
   if (queuePaused || userPaused || runningJob || pendingJobs.length === 0) return
   const job = pendingJobs.shift()!
   runningJob = job
   job.status = 'running'
   job.startedAt = Date.now()
+  job.finishedAt = undefined
+  job.message = undefined
   currentProgress = { stage: 'resolve', message: `准备处理「${job.label}」…` }
   broadcastJobs()
 
@@ -454,11 +551,20 @@ export async function pumpJobs(): Promise<void> {
       "SELECT 1 FROM source WHERE id=? AND removed_at IS NULL AND status<>'processing'", job.replacementFor,
     )) throw new Error('资料状态已变化，请刷新后重试')
     const batch = await executeIngest(job.input, (event) => {
+      if (runningJob?.id !== job.id) return
       job.message = event.message
       emitProgress(event)
-      broadcastJobs()
-    }, { replacementFor: job.replacementFor })
-    if(!batch.receipts.length && batch.failures.length) throw new Error(batch.failures[0]!.message)
+      // 文件下载和模型进度可能一秒更新多次。队列结构没变时仅推送当前任务的增量。
+      if (event.stage === 'done' || event.stage === 'error') return
+      for (const win of BrowserWindow.getAllWindows()) {
+        if (!win.isDestroyed() && !win.webContents.isDestroyed())
+          win.webContents.send(IPC.jobProgress, { id: job.id, progress: event })
+      }
+    }, { replacementFor: job.replacementFor, taskId: job.persistent ? job.id : undefined })
+    if (!batch.receipts.length) throw new Error(batch.failures[0]?.message || '未找到可导入的内容')
+    job.duplicates = batch.receipts.filter(receipt => receipt.duplicate).length
+    job.saved = batch.receipts.length - job.duplicates
+    job.failed = batch.failures.length
     job.batch = batch
     job.resultSourceId = batch.receipts[0]?.sourceId
     job.claims = batch.receipts.reduce((total, receipt) => total + receipt.claimsKept, 0)
@@ -466,7 +572,7 @@ export async function pumpJobs(): Promise<void> {
     if (job.persistent && batch.failures.length) {
       job.input={kind:'paths', paths:batch.failures.map(f=>f.uri)}
       db.run('UPDATE capture_task SET payload=? WHERE id=?',JSON.stringify(job.input),job.id)
-      throw new Error(`已保存 ${batch.receipts.length} 份，${batch.failures.length} 份失败。${batch.failures[0]?.message}`)
+      throw new Error(`已保存 ${job.saved} 份，已有 ${job.duplicates} 份，${batch.failures.length} 份失败。${batch.failures[0]?.message}`)
     }
     job.status = 'done'
     lastBatch = batch
@@ -499,21 +605,30 @@ export async function pumpJobs(): Promise<void> {
     }
   } finally {
     job.finishedAt = Date.now()
-    if(job.persistent && job.status==='failed'){
-      const error=job.error||'处理失败'
-      if(failTask(db,job.id,error,job.attempts??0)){
-        job.status='queued'
-        job.attempts=(job.attempts??0)+1
-        job.error=undefined
-        pendingJobs.push(job)
-      } else job.error=failureKind(error)+' · '+error
-    } else if(job.persistent) db.run('DELETE FROM capture_task WHERE id=?',job.id)
+    // 写入队列表失败也必须释放 runningJob，实际已经入库的资料不能再次提示采集失败。
+    try {
+      if (job.persistent && job.status === 'failed') {
+        const error = job.error || '处理失败'
+        if (failTask(db, job.id, error, job.attempts ?? 0)) {
+          job.status = 'queued'
+          job.attempts = (job.attempts ?? 0) + 1
+          job.error = undefined
+          pendingJobs.push(job)
+        } else job.error = failureKind(error) + ' · ' + error
+      } else if (job.persistent) {
+        db.run('DELETE FROM capture_task WHERE id=?', job.id)
+        await new CaptureCheckpoint(job.id).clear()
+      }
+    } catch {
+      job.error = [job.error, '队列状态未写入，重启后可能再次处理，请检查磁盘空间'].filter(Boolean).join('。')
+    }
     if(job.status!=='queued') finishedJobs.push(job)
     if (finishedJobs.length > 50) {
       const i=finishedJobs.findIndex(j=>j.status==='done')
       if(i>=0) finishedJobs.splice(i,1)
     }
     runningJob = null
+    clearProgress()
     broadcastJobs()
     if(job.status==='queued') setTimeout(()=>void pumpJobs(),1000*(job.attempts??1))
     else void pumpJobs()
@@ -585,16 +700,21 @@ export const MEDIA_UA =
 /** 用 Electron 的 net.fetch 下载媒体，自动带上默认会话的 Cookie。 */
 export async function fetchMedia(url: string, referer?: string): Promise<Buffer> {
   const response = await net.fetch(url, {
+    signal: AbortSignal.timeout(180_000),
     headers: {
       'user-agent': MEDIA_UA,
       ...(referer ? { referer } : {}),
     },
   })
   if (!response.ok) throw new Error(`媒体下载失败：HTTP ${response.status}`)
+  if (/text\/html|application\/json/i.test(response.headers.get('content-type') ?? '')) {
+    throw new Error('媒体地址返回了网页，请检查登录状态或重新复制分享链接')
+  }
   return Buffer.from(await response.arrayBuffer())
 }
 
 export function asrConfig(): { apiKey: string; baseUrl?: string; model?: string } | undefined {
+  if (readSettings().demoMode) return undefined
   const model = readSettings().asrModel || 'qwen3-asr-flash'
   const runtime = getRuntime()
   const connection = runtime.connections.find(
@@ -658,7 +778,7 @@ export function translationStats(): {
     translate_attempts: number | null
   }>(
     `SELECT title, summary, translated_at, translate_attempts FROM source
-     WHERE status <> 'processing'`,
+     WHERE status <> 'processing' AND removed_at IS NULL`,
   )
   const foreign = rows.filter(
     (row) => needsChinese(row.title ?? '') || needsChinese(row.summary ?? ''),
@@ -676,29 +796,42 @@ export function translationStats(): {
   }
 }
 
-export async function translateSources(limit = 4, force = false): Promise<number> {
-  if (isShuttingDown) return 0
-  if (translationRunning) return 0
-  const stored = readSettings()
-  if (!force && !stored.autoTranslate) return 0
-  const context = modelContext()
-  if (context.demoMode || !hasUsableConnection(context.runtime)) return 0
-  translationRunning = true
-  if (force) {
-    db.run(
-      'UPDATE source SET translate_attempts = 0 WHERE translated_at IS NULL',
-    )
+export async function translateSources(limit = 4, force = false) {
+  const empty = { processed: 0, attempted: 0 }
+  if (isShuttingDown || restoring) return empty
+  if (translationRunning) {
+    if (force) throw new Error('翻译尚未结束，请等待当前任务完成')
+    return empty
   }
+  const stored = readSettings()
+  if (!force && !stored.autoTranslate) return empty
+  const context = modelContext()
+  if (context.demoMode || !hasUsableConnection(context.runtime)) {
+    if (force) throw new Error('请先退出演示模式并配置可用的翻译模型')
+    return empty
+  }
+  translationRunning = true
+  let update: ReturnType<typeof backgroundTask> | undefined
+  let attempted = 0
+  let failure: string | undefined
   try {
-    return await translatePendingSources({
-      db,
-      runtime: context.runtime,
-      modelRef: context.fastModel,
-      limit,
+    if (force) db.run('UPDATE source SET translate_attempts=0 WHERE translated_at IS NULL AND removed_at IS NULL')
+    const processed = await translatePendingSources({
+      db, runtime: context.runtime, modelRef: context.fastModel, limit,
+      onAttempt: count => {
+        attempted = count
+        if (!force) update = backgroundTask('自动翻译')
+      },
+      onFailure: error => { failure = failureHint(error) },
     })
+    if (failure) throw new Error('翻译未完成。' + failure)
+    update?.(processed === attempted ? 'done' : processed ? 'partial' : 'failed',
+      `已翻译 ${processed} / ${attempted} 篇`)
+    return { processed, attempted }
   } catch (error) {
-    console.warn('[translate] failed', error)
-    return 0
+    if (force) throw error
+    ;(update ?? backgroundTask('自动翻译'))('failed', failureHint(error))
+    return empty
   } finally {
     translationRunning = false
   }
@@ -730,8 +863,9 @@ export function discoveryDue(stored: ReturnType<typeof readSettings>, now = Date
 export async function executeDiscovery(
   trigger: 'scheduled' | 'manual',
   forcedSeed?: import('../shared/models.js').DiscoverySeed,
-): Promise<void> {
-  if (discoveryRunning) return
+): Promise<{ started: boolean; added?: number; failed?: number; message?: string }> {
+  if (discoveryRunning) return { started: false, message: '正在查找资料，请稍候' }
+  if (restoring || isShuttingDown) return { started: false, message: '资料库暂不可用，请稍后重试' }
   const stored = readSettings()
   const seed =
     forcedSeed ??
@@ -745,20 +879,20 @@ export async function executeDiscovery(
     null
   if (!seed) {
     patchSettings({ lastDiscoveryAt: Date.now() })
-    return
+    return { started: false, message: '暂无需要补充的主题' }
   }
 
+  const activity = backgroundTask(forcedSeed ? '补充主题资料' : '寻找资料')
   discoveryRunning = true
-  broadcastDiscovery()
-  const started = Date.now()
-  const context = modelContext()
-  const useModel = hasUsableConnection(context.runtime) && !context.demoMode
-  const queries: string[] = []
-  let ranked: ResearchCandidate[] = []
-  let selected: ResearchCandidate[] = []
-  const attempted = new Set<string>()
-
   try {
+    broadcastDiscovery()
+    const started = Date.now()
+    const context = modelContext()
+    const useModel = hasUsableConnection(context.runtime) && !context.demoMode
+    const queries: string[] = []
+    let ranked: ResearchCandidate[] = []
+    let selected: ResearchCandidate[] = []
+    const attempted = new Set<string>()
     const result = await runResearch({
       question: seed.question,
       missing: seed.reason,
@@ -823,6 +957,7 @@ export async function executeDiscovery(
         if (event.type === 'selected') selected = event.candidates ?? []
         if (event.type === 'ingest' && event.candidate) {
           attempted.add(canonicalizeUrl(event.candidate.url))
+          activity('running', `正在整理第 ${attempted.size} 份资料`)
         }
       },
       maxQueries: 4,
@@ -852,17 +987,6 @@ export async function executeDiscovery(
         return true
       })
       .slice(0, 6)
-    const runId = recordDiscoveryRun(db, {
-      trigger,
-      seed,
-      queries,
-      candidateCount: kept.length,
-      ingestedCount: result.added.filter((item) => !item.duplicate).length,
-      failedCount: result.failed,
-      elapsedMs,
-      now: Date.now(),
-    })
-
     const addedByUrl = new Map(
       result.added.map((item) => [canonicalizeUrl(item.url), item]),
     )
@@ -887,22 +1011,39 @@ export async function executeDiscovery(
         sourceId: added?.sourceId,
       }
     })
-    recordDiscoveryCandidates(db, runId, inserts)
+    db.tx(() => {
+      const runId = recordDiscoveryRun(db, {
+        trigger,
+        seed,
+        queries,
+        candidateCount: kept.length,
+        ingestedCount: result.added.filter((item) => !item.duplicate).length,
+        failedCount: result.failed,
+        elapsedMs,
+        now: Date.now(),
+      })
+      recordDiscoveryCandidates(db, runId, inserts)
+    })
     patchSettings({ lastDiscoveryAt: Date.now() })
 
     const fresh = result.added.filter((item) => !item.duplicate)
+    activity(result.failed ? fresh.length ? 'partial' : 'failed' : 'done',
+      `新增 ${fresh.length} 份，跳过 ${result.skipped} 份，失败 ${result.failed} 份`)
     if (trigger === 'scheduled') {
-      new ElectronNotification({
-        title: fresh.length > 0 ? 'AI 发现：新增资料' : 'AI 发现：今天没有合适的新资料',
-        body:
-          fresh.length > 0
-            ? `${fresh.length} 篇 · ${fresh.map((item) => item.title).slice(0, 2).join('；')}`
-            : seed.reason,
-      }).show()
+      try {
+        new ElectronNotification({
+          title: fresh.length ? '发现新资料' : result.failed ? '寻找资料未完成' : '今天没有合适的新资料',
+          body: fresh.length ? `新增 ${fresh.length} 篇资料`
+            : result.failed ? '请在操作记录中查看结果' : seed.reason,
+        }).show()
+      } catch { /* 系统通知不可用不改变入库结果 */ }
     }
+    return { started: true, added: fresh.length, failed: result.failed }
   } catch (error) {
+    activity('failed', failureHint(error))
     console.error('[discovery] failed', error)
     discoveryCooldownUntil = Date.now() + 10 * 60_000
+    return { started: true, failed: 1, message: '查找资料未完成。' + failureHint(error) }
   } finally {
     discoveryRunning = false
     broadcastDiscovery()
@@ -914,8 +1055,10 @@ export function startDiscovery(trigger: 'scheduled' | 'manual'): { started: bool
   if (trigger === 'scheduled' && Date.now() < discoveryCooldownUntil) {
     return { started: false, message: '上次失败，稍后再试' }
   }
-  setImmediate(() => {
-    void executeDiscovery(trigger)
+  // executeDiscovery 在第一个 await 前占用执行状态，防止同一帧连续点击获得两个成功回执。
+  void executeDiscovery(trigger).catch(error => {
+    discoveryRunning = false
+    backgroundTask('寻找资料')('failed', failureHint(error))
   })
   return { started: true }
 }
@@ -924,6 +1067,44 @@ export function startDiscovery(trigger: 'scheduled' | 'manual'): { started: bool
  * 修复旧版本留下的降级导读：之前模型把输出预算全花在 reasoning 上，
  * 正文为空，导读被写成了「直接摘自原文」。这里用修好的调用方式补一遍。
  */
+const digestJobs = new Set<string>()
+let digestBatches = 0
+export function libraryJobsRunning() {
+  return Boolean(digestJobs.size || digestBatches || linking || translationRunning || weeklyBriefRunning || backupRunning)
+}
+
+export async function runDigestForSource<T>(id: string, run: () => Promise<T>): Promise<T> {
+  if (restoring) throw new Error('正在恢复资料库，请稍后重试')
+  if (digestJobs.has(id)) throw new Error('这份资料正在生成导读，请稍后再试')
+  digestJobs.add(id)
+  try { return await run() } finally { digestJobs.delete(id) }
+}
+
+async function digestBatch(
+  title: string, sources: { id: string }[], generate: (id: string) => Promise<boolean>, interval = 0,
+) {
+  const update = backgroundTask(title)
+  digestBatches++
+  let done = 0, failed = 0
+  try {
+    for (const [i, source] of sources.entries()) {
+      if (isShuttingDown || restoring) break
+      update('running', `正在处理第 ${i + 1} / ${sources.length} 篇`)
+      try {
+        if (await runDigestForSource(source.id, () => generate(source.id))) done++
+        else failed++
+      } catch { failed++ }
+      if (interval && i + 1 < sources.length) await new Promise(resolve => setTimeout(resolve, interval))
+    }
+    update(done + failed < sources.length ? 'cancelled' : failed ? done ? 'partial' : 'failed' : 'done',
+      `已生成 ${done} 篇，未更新 ${failed} 篇`)
+    return done
+  } finally {
+    digestBatches--
+    broadcastJobs()
+  }
+}
+
 export async function startExtractiveRepair(): Promise<void> {
   const stored = readSettings()
   if (stored.demoMode) return
@@ -937,6 +1118,7 @@ export async function startExtractiveRepair(): Promise<void> {
   const pending = db.all<{ id: string; title: string | null }>(
     `SELECT id, title FROM source
      WHERE digest_model IN ('extractive', 'extractive-quick') AND status = 'ready'
+       AND digest_edited_at IS NULL AND removed_at IS NULL
      ORDER BY fetched_at ASC LIMIT 20`,
   )
   if (pending.length === 0) {
@@ -944,26 +1126,15 @@ export async function startExtractiveRepair(): Promise<void> {
     return
   }
 
-  for (const [index, source] of pending.entries()) {
-    emitProgress({
-      stage: 'persist',
-      message: `重新生成导读（${index + 1}/${pending.length}）：${source.title ?? source.id}`,
-      done: index,
-      total: pending.length,
-    })
-    try {
-      await generateDigest(db, source.id, {
-        runtime: context.runtime,
-        modelRef: context.fastModel,
-      })
-    } catch {
-      /* 单篇失败不影响其他，下一轮再补 */
-    }
-    await new Promise((resolve) => setTimeout(resolve, 800))
-  }
-  clearProgress()
-  broadcastJobs()
+  await digestBatch('补全导读', pending, id => completeDigest(id, context), 800)
   patchSettings({ digestRepairedAt: Date.now() })
+}
+
+async function completeDigest(id: string, context: ReturnType<typeof modelContext>) {
+  // 排队期间也可能发生手改，模型调用之前再确认一次。
+  if (!db.get(`SELECT 1 FROM source WHERE id=? AND removed_at IS NULL AND digest_edited_at IS NULL
+    AND (digest IS NULL OR digest_model IN ('extractive','extractive-quick'))`, id)) return false
+  return Boolean(await generateDigest(db, id, { runtime: context.runtime, modelRef: context.fastModel }))
 }
 
 let digestQueue: Promise<void> = Promise.resolve()
@@ -971,16 +1142,17 @@ let digestQueue: Promise<void> = Promise.resolve()
 /** 快速入库后，后台补完整导读；不阻塞发现和阅读。 */
 export function queueDigest(sourceId: string): void {
   const context = modelContext()
-  if (context.demoMode) return
-  digestQueue = digestQueue
-    .then(() =>
-      generateDigest(db, sourceId, {
-        runtime: context.runtime,
-        modelRef: context.fastModel,
-      }),
-    )
-    .then(() => undefined)
-    .catch(() => undefined)
+  if (context.demoMode || !hasUsableConnection(context.runtime)) return
+  const update = backgroundTask('补充导读')
+  update('waiting', '等待整理')
+  digestBatches++
+  digestQueue = digestQueue.then(async () => {
+    if (isShuttingDown) { update('cancelled'); return }
+    update('running')
+    const ok = await runDigestForSource(sourceId, () => completeDigest(sourceId, context))
+    update(ok ? 'done' : 'skipped', ok ? '已补充完整导读' : '未更新，保留原有内容')
+    if (ok) broadcastJobs()
+  }).catch(error => update('failed', failureHint(error))).finally(() => { digestBatches-- })
 }
 
 export function startDiscoveryScheduler(): void {
@@ -1024,7 +1196,7 @@ export async function exportWeeklyBrief(
 
 export async function maybeRunWeeklyBrief(): Promise<void> {
   const stored = readSettings()
-  if (!stored.weeklyBriefEnabled || weeklyBriefRunning) return
+  if (restoring || stored.demoMode || !stored.weeklyBriefEnabled || weeklyBriefRunning) return
   if (Date.now() < weeklyCooldownUntil) return
 
   const due = mostRecentWeeklyRun(Date.now(), stored.weeklyBriefDay, stored.weeklyBriefHour)
@@ -1034,6 +1206,7 @@ export async function maybeRunWeeklyBrief(): Promise<void> {
   if (!runtime.connections.some(isConnectionUsable)) return
 
   weeklyBriefRunning = true
+  const update = backgroundTask('自动周报')
   try {
     const result = await runWeeklyBrief(db, {
       runtime,
@@ -1043,6 +1216,7 @@ export async function maybeRunWeeklyBrief(): Promise<void> {
     if (result) {
       const dir = stored.autoBackupDir || defaultBackupDir()
       let exported: string[] = []
+      let exportFailed = false
       try {
         exported = await exportWeeklyBrief(
           result.title,
@@ -1051,6 +1225,7 @@ export async function maybeRunWeeklyBrief(): Promise<void> {
           dir,
         )
       } catch (error) {
+        exportFailed = true
         console.error('[weekly-brief] export failed', error)
       }
       if (exported.length > 0) {
@@ -1060,14 +1235,16 @@ export async function maybeRunWeeklyBrief(): Promise<void> {
           console.error('[weekly-brief] reveal failed', error)
         }
       }
+      update(exportFailed ? 'partial' : 'done', exportFailed ? '已存入笔记，但未能导出文件' : '已存入笔记')
       new ElectronNotification({
         title: '本周简报已生成',
         body: `${result.sources} 篇资料 · 已保存到笔记${
           exported.length > 0 ? ` · 已导出 ${exported.length} 个文件` : ''
         }`,
       }).show()
-    }
+    } else update('skipped', '近期没有可回顾的内容')
   } catch (error) {
+    update('failed', failureHint(error))
     console.error('[weekly-brief] failed', error)
     weeklyCooldownUntil = Date.now() + 10 * 60_000
   } finally {
@@ -1077,7 +1254,7 @@ export async function maybeRunWeeklyBrief(): Promise<void> {
 
 export async function maybeRunAutoBackup(): Promise<void> {
   const stored = readSettings()
-  if (!stored.autoBackupEnabled || backupRunning) return
+  if (restoring || !stored.autoBackupEnabled || backupRunning) return
   if (Date.now() < backupCooldownUntil) return
   if (
     stored.lastAutoBackupAt &&
@@ -1087,16 +1264,19 @@ export async function maybeRunAutoBackup(): Promise<void> {
   }
 
   backupRunning = true
+  const update = backgroundTask('自动备份')
   try {
     const dir = stored.autoBackupDir || defaultBackupDir()
     const result = await createScheduledBackup(db, kgHome(), dir)
     await pruneBackups(dir, 4)
     patchSettings({ lastAutoBackupAt: Date.now() })
+    update('done', `已备份 ${result.manifest.sources} 篇资料`)
     new ElectronNotification({
       title: '自动备份完成',
       body: `${result.manifest.sources} 篇资料 · ${result.path}`,
     }).show()
   } catch (error) {
+    update('failed', failureHint(error))
     console.error('[auto-backup] failed', error)
     backupCooldownUntil = Date.now() + 30 * 60_000
   } finally {
@@ -1126,8 +1306,23 @@ export function startWeeklyScheduler(): void {
 let captureRestartTail: Promise<void> = Promise.resolve()
 
 export function restartCaptureServer(): Promise<void> {
-  captureRestartTail = captureRestartTail.then(doRestartCaptureServer)
+  captureRestartTail = captureRestartTail.then(doRestartCaptureServer, doRestartCaptureServer)
   return captureRestartTail
+}
+
+export function captureStatus(id: string): CapturePhase | undefined {
+  if (runningJob?.id === id) return 'running'
+  if (pendingJobs.some(job => job.id === id)) return userPaused ? 'paused' : 'queued'
+  const job = finishedJobs.find(item => item.id === id)
+  if (!job) return undefined
+  if (job.status === 'failed') return 'failed'
+  return job.duplicates && !job.saved ? 'duplicate' : 'done'
+}
+
+export function enqueueCaptureRequest(request: CaptureRequest) {
+  return request.kind === 'url'
+    ? enqueueIngest({ kind: 'url', url: request.url }, request.title || request.url)
+    : enqueueIngest({ kind: 'text', text: request.text, title: request.title || '手机保存' }, request.title || '手机保存')
 }
 
 export async function doRestartCaptureServer(): Promise<void> {
@@ -1137,16 +1332,15 @@ export async function doRestartCaptureServer(): Promise<void> {
     /* ignore */
   }
   captureServer = null
-  const stored = readSettings()
-  let token = stored.captureToken
-  if (!token) {
-    token = createHash('sha256').update(`${Date.now()}-${Math.random()}`).digest('hex').slice(0, 32)
-    patchSettings({ captureToken: token })
-  }
   try {
-    captureServer = await startCaptureServer({
+    const stored = readSettings()
+    let token = stored.captureToken
+    if (!token) {
+      token = randomBytes(16).toString('hex')
+      patchSettings({ captureToken: token })
+    }
+    captureServer = await startCaptureEndpoints({
       port: CAPTURE_PORT,
-      host: stored.lanCapture ? (lanAddress() ?? '127.0.0.1') : '127.0.0.1',
       token,
       recent: () =>
         listInbox(db, { limit: 5 }).map((item) => ({
@@ -1163,26 +1357,22 @@ export async function doRestartCaptureServer(): Promise<void> {
               }
             : undefined,
         })),
-      onCapture: (request) => {
-        if (request.kind === 'url') {
-          enqueueIngest({ kind: 'url', url: request.url }, request.title || request.url)
+      status: captureStatus,
+      onCapture: request => {
+        const receipt = enqueueCaptureRequest(request)
+        try {
           new ElectronNotification({
-            title: '已存入资料库',
-            body: request.title || request.url,
+            title: '已加入采集队列',
+            body: request.title || (request.kind === 'url' ? '网页链接' : '文字笔记'),
           }).show()
-        } else {
-          enqueueIngest(
-            { kind: 'text', text: request.text, title: request.title || '手机保存' },
-            request.title || '手机保存',
-          )
-          new ElectronNotification({
-            title: '已存入资料库',
-            body: request.title || request.text.slice(0, 80),
-          }).show()
-        }
+        } catch { /* 通知不可用不影响成功排队的回执 */ }
+        return receipt
       },
-    })
+    }, stored.lanCapture ? lanAddress() : null)
+    if (stored.lanCapture && !captureServer.lanUrl)
+      backgroundTask('启动手机采集')('failed', '本机可用，请检查局域网连接和端口')
   } catch (error) {
+    backgroundTask('启动采集服务')('failed', '服务未启动，请检查端口和网络')
     console.error('[capture-server] failed to start', error)
   }
 }
@@ -1241,27 +1431,15 @@ export async function startLegacyUpgrade(): Promise<void> {
     throw new Error('未配置可用模型')
   }
 
-  let ok = 0
-  for (const [index, source] of pending.entries()) {
-    emitProgress({
-      stage: 'persist',
-      message: `升级旧数据（${index + 1}/${pending.length}）：${source.title ?? source.id}`,
-      done: index,
-      total: pending.length,
-    })
-    const done = await upgradeLegacySource(db, source.id, {
+  const ok = await digestBatch('整理旧资料', pending, async id => {
+    if (!db.get('SELECT 1 FROM source WHERE id=? AND removed_at IS NULL AND digest IS NULL', id)) return false
+    return upgradeLegacySource(db, id, {
       runtime,
       modelRef: stored.fastModel,
       ...(canModel ? {} : { generateJson: noModel }),
     })
-    if (done) ok++
-  }
-
-  if (ok === pending.length) {
-    patchSettings({ legacyUpgradedAt: Date.now() })
-  }
-  clearProgress()
-  broadcastJobs()
+  })
+  if (ok === pending.length) patchSettings({ legacyUpgradedAt: Date.now() })
 }
 
 export let researchSequence = 0

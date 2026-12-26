@@ -6,7 +6,17 @@ import { useEffect, useRef, useState } from 'react'
 import type { NoteSummary } from '../../shared/models.js'
 import { ArticleMarkdown } from './ArticleMarkdown.js'
 import { TextArea, TextField } from './controls.js'
-import { fullDateTime, readError, relativeTime } from '../lib.js'
+import { fullDateTime, readError, readingScrollBehavior, relativeTime } from '../lib.js'
+
+const draftKey = (id: string) => 'kg.edit.note.' + id
+
+function draftOf(id: string): { title: string; body: string } | null {
+  try {
+    const parsed = JSON.parse(sessionStorage.getItem(draftKey(id)) ?? 'null')
+    if (typeof parsed?.title === 'string' && typeof parsed.body === 'string') return parsed
+  } catch { /* 损坏的临时草稿不影响已保存的笔记 */ }
+  return null
+}
 
 export function NotesView({
   modeSwitch,
@@ -34,12 +44,16 @@ export function NotesView({
   const importer=useRef<HTMLDivElement>(null)
   useEffect(()=>{if(importOpen)importer.current?.querySelector('textarea')?.focus()},[importOpen])
   async function importNotes(files:File[]){
+    if (importing) return
     setError('');wait(true)
     try{
       const rows=files.length?await Promise.all(files.filter(f=>/\.(md|markdown)$/i.test(f.name)).map(async f=>({name:f.name,body:await f.text()}))):[{name:'导入笔记.md',body:pasted}]
       if(!rows.length)throw new Error('请选择 .md 或 .markdown 文件')
       const n=await window.kg.work('importNotes',rows)
-      if(n)setNotes(await window.kg.notes())
+      if (n) {
+        setSearch('')
+        setNotes(await window.kg.notes())
+      }
       setNotice('已导入 '+n+' 条笔记'+(n<rows.length?'，跳过 '+(rows.length-n)+' 条空白或重复笔记':''))
       setPasted('');toggleImport(false);trigger.current?.focus()
     }catch(e){setError(readError(e))}finally{wait(false)}
@@ -65,6 +79,37 @@ export function NotesView({
   const [error, setError] = useState('')
   const [search, setSearch] = useState('')
   const [creating, setCreating] = useState(false)
+  const titleRef = useRef<HTMLInputElement>(null)
+  const [unsaved, setUnsaved] = useState(() => new Set(Object.keys(sessionStorage)
+    .filter(key => key.startsWith('kg.edit.note.')).map(key => key.slice('kg.edit.note.'.length))))
+  function forgetDraft(id: string) {
+    sessionStorage.removeItem(draftKey(id))
+    setUnsaved(current => {
+      if (!current.has(id)) return current
+      const next = new Set(current)
+      next.delete(id)
+      return next
+    })
+  }
+  useEffect(() => {
+    if (!editingId || expandedId !== editingId) return
+    const title = titleRef.current
+    title?.focus({ preventScroll: true })
+    title?.select()
+    title?.closest('.note-edit')?.scrollIntoView({ block: 'nearest' })
+  }, [editingId, expandedId])
+  useEffect(() => {
+    if (!editingId) return
+    const saved = notes.find(entry => entry.id === editingId)
+    if (saved && saved.title === draftTitle && saved.body === draftBody) {
+      forgetDraft(editingId)
+      return
+    }
+    try {
+      sessionStorage.setItem(draftKey(editingId), JSON.stringify({ title: draftTitle, body: draftBody }))
+      setUnsaved(current => current.has(editingId) ? current : new Set(current).add(editingId))
+    } catch { setError('无法暂存编辑内容，请先保存笔记再离开') }
+  }, [editingId, draftTitle, draftBody, notes])
   const focusHandled = useRef<string | null>(null)
 
   useEffect(() => {
@@ -109,10 +154,9 @@ export function NotesView({
     focusHandled.current = focusNoteId
     setExpandedId(note.id)
     if (startEditing) {
-      setEditingId(note.id)
-      setDraftTitle(note.title)
-      setDraftBody(note.body)
-      setNotice('已新建笔记，可以继续补充内容')
+      setSearch('')
+      startEdit(note)
+      if (!draftOf(note.id)) setNotice('已新建笔记，可以继续补充内容')
     } else {
       setEditingId(null)
       setNotice('')
@@ -121,21 +165,24 @@ export function NotesView({
     const timer = window.setTimeout(() => {
       document
         .querySelector(`[data-note-id="${note.id}"]`)
-        ?.scrollIntoView({ block: 'center', behavior: 'smooth' })
+        ?.scrollIntoView({ block: 'center', behavior: readingScrollBehavior() })
     }, 120)
     return () => window.clearTimeout(timer)
   }, [focusNoteId, notes, startEditing])
 
   function startEdit(note: NoteSummary) {
     setSavedId(null)
+    const draft = draftOf(note.id)
     setEditingId(note.id)
-    setDraftTitle(note.title)
-    setDraftBody(note.body)
+    setDraftTitle(draft?.title ?? note.title)
+    setDraftBody(draft?.body ?? note.body)
     setConfirmingId(null)
-    setNotice('')
+    setError('')
+    setNotice(draft ? '已恢复本次未保存的编辑' : '')
   }
 
   async function saveEdit(note: NoteSummary) {
+    if (saving) return
     setSaving(true)
     setError('')
     try {
@@ -151,6 +198,7 @@ export function NotesView({
             : item,
         ),
       )
+      forgetDraft(note.id)
       setEditingId(null)
       setNotice('')
       setSavedId(note.id)
@@ -162,16 +210,21 @@ export function NotesView({
   }
 
   async function remove(note: NoteSummary) {
+    if (saving) return
+    setSaving(true)
     setError('')
     try {
       const ok = await window.kg.deleteNote(note.id)
       if (!ok) throw new Error('笔记不存在了')
+      forgetDraft(note.id)
       setNotes((current) => current.filter((item) => item.id !== note.id))
       setConfirmingId(null)
       setExpandedId(null)
       setNotice('笔记已删除')
     } catch (err) {
       setError(readError(err))
+    } finally {
+      setSaving(false)
     }
   }
 
@@ -191,6 +244,8 @@ export function NotesView({
       const id = await window.kg.saveNote({ title: '未命名笔记', body: '' })
       const now = Date.now()
       const note: NoteSummary = { id, title: '未命名笔记', body: '', sourceIds: [], threadId: null, updatedAt: now }
+      setSearch('')
+      setConfirmingId(null)
       setNotes((current) => [note, ...current])
       setExpandedId(id)
       setEditingId(id)
@@ -237,7 +292,7 @@ export function NotesView({
         )}
         <button
           className="btn btn-small btn-primary"
-          disabled={creating}
+          disabled={creating || saving || loading || importing}
           onClick={() => void createBlankNote()}
         >
           {creating ? '新建中…' : '新建笔记'}
@@ -295,6 +350,9 @@ export function NotesView({
           {filteredNotes.map((note) => {
             const expanded = expandedId === note.id
             const editing = editingId === note.id
+            const excerpt = note.body.slice(0, 600).split(/\n+/)
+              .map(line => line.replace(/^\s*[-#>*]+\s*/, '').trim())
+              .find(line => line && line !== note.title)
             return (
               <div
                 className={expanded ? 'note-row expanded' : 'note-row'}
@@ -304,6 +362,7 @@ export function NotesView({
                 <button
                   type="button"
                   className="note-row-head"
+                  disabled={saving || creating}
                   aria-expanded={expanded}
                   onClick={() => {
                     setExpandedId(expanded ? null : note.id)
@@ -311,9 +370,12 @@ export function NotesView({
                   }}
                 >
                   <Icon name="notes" size={16} />
-                  <span className="note-title">{note.title}</span>
+                  <span className="note-heading">
+                    <span className="note-title">{note.title}</span>
+                    {!expanded && excerpt && <span className="note-excerpt">{excerpt}</span>}
+                  </span>
                   <span className="note-meta" data-tip={fullDateTime(note.updatedAt)}>
-                    {savedId === note.id ? (
+                    {unsaved.has(note.id) ? <span>未保存</span> : savedId === note.id ? (
                       <span className="note-saved" role="status"><Icon name="check" size={14} />已保存</span>
                     ) : relativeTime(note.updatedAt)}
                     {note.sourceIds.length > 0 ? ` · 基于 ${note.sourceIds.length} 篇原文` : ''}
@@ -326,11 +388,14 @@ export function NotesView({
                     {editing ? (
                       <div className="note-edit">
                         <TextField
+                          inputRef={titleRef}
+                          disabled={saving}
                           value={draftTitle}
                           onChange={setDraftTitle}
                           placeholder="笔记标题"
                         />
                         <TextArea
+                          disabled={saving}
                           value={draftBody}
                           onChange={setDraftBody}
                           minHeight={180}
@@ -346,7 +411,13 @@ export function NotesView({
                           </button>
                           <button
                             className="btn btn-small"
-                            onClick={() => setEditingId(null)}
+                            disabled={saving}
+                            onClick={() => {
+                              forgetDraft(note.id)
+                              setEditingId(null)
+                              setError('')
+                              setNotice('')
+                            }}
                           >
                             取消
                           </button>
@@ -356,7 +427,7 @@ export function NotesView({
                       <>
                         <ArticleMarkdown
                           text={note.body}
-                          onOpenLink={(url) => void window.kg.openExternal(url)}
+                          onOpenLink={(url) => void window.kg.openExternal(url).catch(err => setError(readError(err)))}
                         />
                         <div className="note-sources">
                           <span className="note-sources-label">引用</span>
@@ -418,16 +489,17 @@ export function NotesView({
                             className="btn btn-small"
                             onClick={() => startEdit(note)}
                           >
-                            编辑
+                            {unsaved.has(note.id) ? '继续编辑' : '编辑'}
                           </button>
                           <button className="btn btn-small" onClick={() => void copy(note)}>
                             复制 Markdown
                           </button>
                           {confirmingId === note.id ? (
                             <span className="inline-confirm">
-                              <span>删除这条笔记？</span>
+                              <span>{unsaved.has(note.id) ? '删除笔记和未保存的编辑？' : '删除这条笔记？'}</span>
                               <button
                                 className="btn btn-small btn-danger"
+                                disabled={saving}
                                 onClick={() => void remove(note)}
                               >
                                 确认删除

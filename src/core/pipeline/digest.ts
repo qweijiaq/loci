@@ -357,23 +357,40 @@ function extractiveDigest(claims: DigestClaimRow[]): SourceDigest {
   }
 }
 
+interface DigestSource {
+  title: string | null
+  digest: string | null
+  digest_edited_at: number | null
+  body_override: string | null
+  transcript_clean: string | null
+}
+
+/** 网络请求期间用户可能移走资料、修改导读或调整正文，旧结果不能覆盖更新的内容。 */
+export function digestSource(db: Db, sourceId: string) {
+  return db.get<DigestSource>(
+    `SELECT title, digest, digest_edited_at, body_override, transcript_clean
+     FROM source WHERE id=? AND removed_at IS NULL`, sourceId)
+}
+
 export function persistDigest(
   db: Db,
   sourceId: string,
   digest: SourceDigest,
   model: string,
   version: string,
-): void {
-  db.run(
+  before: DigestSource,
+): boolean {
+  return db.run(
     `UPDATE source
      SET digest = ?, digest_model = ?, digest_version = ?, processed_at = ?, digest_edited_at = NULL
-     WHERE id = ?`,
+     WHERE id=? AND removed_at IS NULL AND digest IS ? AND digest_edited_at IS ?
+       AND body_override IS ? AND transcript_clean IS ? AND title IS ?`,
     JSON.stringify(digest),
     model,
     version,
     Date.now(),
-    sourceId,
-  )
+    sourceId, before.digest, before.digest_edited_at, before.body_override, before.transcript_clean, before.title,
+  ).changes > 0
 }
 
 /** 不走模型的快速导读：抽取式要点，合并/研究场景可以立刻可读。 */
@@ -389,8 +406,9 @@ export function quickDigest(db: Db, sourceId: string): SourceDigest | null {
   const claims = stratifyClaims(rows, MAX_CLAIMS)
   if (claims.length < 2) return null
   const digest = extractiveDigest(claims)
-  persistDigest(db, sourceId, digest, 'extractive-quick', 'digest-quick@v1')
-  return digest
+  const source = digestSource(db, sourceId)
+  if (!source || source.digest) return null
+  return persistDigest(db, sourceId, digest, 'extractive-quick', 'digest-quick@v1', source) ? digest : null
 }
 
 /** 为单篇资料生成结构化导读；模型失败时降级为原文要点。 */
@@ -401,10 +419,7 @@ export async function generateDigest(
 ): Promise<SourceDigest | null> {
   if (options.demoMode) return null
 
-  const source = db.get<{ title: string | null }>(
-    'SELECT title FROM source WHERE id = ?',
-    sourceId,
-  )
+  const source = digestSource(db, sourceId)
   if (!source) return null
 
   const rows = db.all<DigestClaimRow & { seq: number }>(
@@ -437,33 +452,29 @@ export async function generateDigest(
     })
   }
 
+  const extract = () => {
+    // 仅在没有旧版导读时降级。已有内容不能因模型临时失败而被覆盖。
+    if (source.digest) return null
+    const fallback = extractiveDigest(claims)
+    return persistDigest(db, sourceId, fallback, 'extractive', 'digest-extractive@v1', source) ? fallback : null
+  }
+
   let raw: unknown
   try {
     raw = await callDigest(claims)
   } catch (error) {
     const message = error instanceof Error ? error.message : String(error)
-    if (message.includes('EMPTY_MODEL_OUTPUT')) {
-      const fallback = extractiveDigest(claims)
-      persistDigest(db, sourceId, fallback, 'extractive', 'digest-extractive@v1')
-      return fallback
-    }
-    /* 第一次输出可能被截断；用更短的输入重试一次 */
+    if (message.includes('EMPTY_MODEL_OUTPUT')) return extract()
+    // 输出截断时缩短输入重试一次。
     try {
       raw = await callDigest(claims.slice(0, 12))
     } catch {
-      const fallback = extractiveDigest(claims)
-      persistDigest(db, sourceId, fallback, 'extractive', 'digest-extractive@v1')
-      return fallback
+      return extract()
     }
   }
 
   const digest = validateDigest(new Set(claims.map((claim) => claim.id)), raw)
-  if (!digest) {
-    const fallback = extractiveDigest(claims)
-    persistDigest(db, sourceId, fallback, 'extractive', 'digest-extractive@v1')
-    return fallback
-  }
-
-  persistDigest(db, sourceId, digest, options.modelRef, DIGEST_VERSION)
+  if (!digest) return extract()
+  if (!persistDigest(db, sourceId, digest, options.modelRef, DIGEST_VERSION, source)) return null
   return digest
 }

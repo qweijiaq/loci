@@ -1,7 +1,7 @@
 import { agenda, anchors, desk, getDraft, putDraft, revisions, saveAnchor, saveProject, saveReview, setBudget } from '../core/desk.js'
 import { inspectBackup, libraryHealth, lastRepair, maintainLibrary, pendingRepair } from './backup.js'
 import { searchPage } from '../core/query/inbox.js'
-import { manageTasks, resumeTasks, setRestoring } from './runtime.js'
+import { isRestoring, manageTasks, resumeTasks, setRestoring } from './runtime.js'
 import type { Work } from '../shared/desk.js'
 import type { InboxOptions } from '../shared/models.js'
 // IPC 通道注册：从 index.ts 拆出；运行时函数来自 runtime.ts，可变单例来自 state/runtime。
@@ -40,7 +40,8 @@ import {
   saveJudgment,
 } from '../core/query/judgments.js'
 import { detectContradictions, sourceLinks } from '../core/query/links.js'
-import { generateReport } from '../core/report/report.js'
+import { runReportBatch } from '../core/report/batch.js'
+import { reportRunning, generateReport } from '../core/report/report.js'
 import {
   decideThesis,
   discoverTheses,
@@ -51,7 +52,7 @@ import {
 import { ingest } from '../core/pipeline/ingest.js'
 import { cleanRawArticle } from '../core/ingest/clean.js'
 import { extractPassage } from '../core/pipeline/extract.js'
-import { generateDigest, quickDigest } from '../core/pipeline/digest.js'
+import { digestSource } from '../core/pipeline/digest.js'
 import { translatePendingSources } from '../core/pipeline/source-translate.js'
 import { translatePassages } from '../core/pipeline/passage-translate.js'
 import {
@@ -215,7 +216,6 @@ import {
 import { listConnectionModels, previewProviderModels, testConnection } from './connectivity.js'
 import {
   CAPTURE_PORT,
-  captureUrl,
   lanAddress,
   startCaptureServer,
   type CaptureServer,
@@ -223,11 +223,15 @@ import {
 import {
   askContext,
   isDiscoveryRunning,
+  libraryJobsRunning,
+  runDigestForSource,
   broadcastDiscovery,
   broadcastJobs,
   clearQueueState,
   COMPARE_QUESTION,
   enqueueIngest,
+  enqueueCollection,
+  collectionUrls,
   executeDiscovery,
   feedPrefetch,
   getCaptureServer,
@@ -236,6 +240,7 @@ import {
   jobSnapshotWithBatch,
   knownSourceUrls,
   maybeRunAutoBackup,
+  asrConfig,
   modelContext,
   persistAnswerThread,
   pumpJobs,
@@ -254,7 +259,25 @@ import {
 import { db, rebindDb } from './state.js'
 
 export function registerMainIpc(startServices: () => void): void {
-  ipcMain.handle(IPC.health, () => ({
+  // A restore must be exclusive from validation through rebinding. Otherwise a successful
+  // write can land in the retired database while the replacement archive is being unpacked.
+  let pendingCalls = 0
+  const handle: typeof ipcMain.handle = (channel, listener) => {
+    ipcMain.handle(channel, async (event, ...args) => {
+      if (isRestoring()) throw new Error('正在恢复资料库，请完成后再试')
+      if (channel === IPC.restoreLibrary && pendingCalls) {
+        throw new Error('仍有操作在使用资料库，请等操作完成后再恢复')
+      }
+      pendingCalls++
+      try {
+        return await listener(event, ...args)
+      } finally {
+        pendingCalls--
+      }
+    })
+  }
+
+  handle(IPC.health, () => ({
     ok: true,
     dbPath: dbPath(),
     fts: db.ftsAvailable,
@@ -269,28 +292,34 @@ export function registerMainIpc(startServices: () => void): void {
     providers: providerStatuses(),
     stats: graphStats(db),
     capturePort: getCaptureServer()?.port ?? CAPTURE_PORT,
-    captureUrl: captureUrl(getCaptureServer()?.port ?? CAPTURE_PORT, readSettings().lanCapture),
+    captureReady: Boolean(getCaptureServer()),
+    captureUrl: getCaptureServer()?.lanUrl ?? '',
     lanCapture: readSettings().lanCapture,
     embeddingModel: pickEmbeddingProvider(getRuntime())?.modelRef ?? null,
   }))
 
-  ipcMain.handle(IPC.saveSettings, (_event, patch: SettingsPatch) => {
+  handle(IPC.saveSettings, async (_event, patch: SettingsPatch) => {
     const next = patchSettings(patch)
-    if (typeof patch.lanCapture === 'boolean') {
-      void restartCaptureServer()
+    if (typeof patch.lanCapture === 'boolean' || typeof patch.captureToken === 'string') {
+      await restartCaptureServer()
+      const server = getCaptureServer()
+      const captureWarning = !server ? '设置已保存，采集服务未启动，请检查端口'
+        : next.lanCapture && !server.lanUrl ? '设置已保存，手机尚未连通，请检查局域网和端口' : undefined
+      if (patch.autoBackupEnabled === true) void maybeRunAutoBackup()
+      return { ...publicSettings(), captureWarning }
     }
     if (patch.autoBackupEnabled === true) {
       void maybeRunAutoBackup()
     }
     return next
   })
-  ipcMain.handle(IPC.saveConnection, (_event, input) => saveConnection(input))
-  ipcMain.handle(IPC.deleteConnection, (_event, id: string) => deleteConnection(id))
+  handle(IPC.saveConnection, (_event, input) => saveConnection(input))
+  handle(IPC.deleteConnection, (_event, id: string) => deleteConnection(id))
 
-  ipcMain.handle(IPC.ingest, (_event, input: IngestInput) => enqueueIngest(input))
+  handle(IPC.ingest, (_event, input: IngestInput) => enqueueIngest(input))
 
   function inputFromSource(row: { uri: string; kind: string; raw_path: string }): IngestInput {
-    if (row.kind === 'web') return { kind: 'url', url: row.uri }
+    if (/^https?:\/\//i.test(row.uri)) return { kind: 'url', url: row.uri }
     if (row.uri.startsWith('paste://')) {
       return { kind: 'text', text: fs.readFileSync(row.raw_path, 'utf8') }
     }
@@ -305,64 +334,32 @@ export function registerMainIpc(startServices: () => void): void {
     return enqueueIngest(inputFromSource(row), row.title || row.uri, id)
   }
 
-  ipcMain.handle(IPC.retrySource, (_event, id: string) => reingestById(id))
+  handle(IPC.retrySource, (_event, id: string) => reingestById(id))
 
   let askSequence = 0
   const answerControllers = new Map<number, AbortController>()
-  ipcMain.handle(IPC.cancelAsk, (_event, seq: number) => {
+  handle(IPC.cancelAsk, (_event, seq: number) => {
     const controller = answerControllers.get(seq)
     if (!controller) return false
     controller.abort()
     answerControllers.delete(seq)
     return true
   })
-  ipcMain.handle(IPC.ask, (event, question: string) => {
-    const seq = ++askSequence
-    const sender = event.sender
-    const context = modelContext()
-    const controller = new AbortController()
-    answerControllers.set(seq, controller)
-
-    // 先让 invoke 返回 seq，再开始推流，避免事件早于 seq 到达被丢弃
-    setImmediate(() => {
-      void streamAnswer(
-        question,
-        {
-          db,
-          runtime: context.runtime,
-          fastModel: context.fastModel,
-          strongModel: context.strongModel,
-          demoMode: context.demoMode,
-        },
-        (streamEvent) => {
-          if (streamEvent.type === 'done') answerControllers.delete(seq)
-          if (!sender.isDestroyed()) sender.send(IPC.askEvent, { seq, ...streamEvent })
-        },
-        undefined,
-        controller.signal,
-      ).catch((error: unknown) => {
-        answerControllers.delete(seq)
-        if (!sender.isDestroyed()) {
-          sender.send(IPC.askEvent, {
-            seq,
-            type: 'error',
-            message: error instanceof Error ? error.message : String(error),
-          })
-        }
-      })
-    })
-
-    return seq
+  handle(IPC.ask, (event, question: string) => {
+    const context = askContext()
+    return startAnswerStream(event.sender, question, undefined, (onEvent, signal) =>
+      streamAnswer(question, context, onEvent, undefined, signal),
+    )
   })
 
   const researchControllers = new Map<number, AbortController>()
-  ipcMain.handle(IPC.cancelResearch, (_event, seq: number) => {
+  handle(IPC.cancelResearch, (_event, seq: number) => {
     const controller = researchControllers.get(seq)
-    if (!controller) return false
+    if (!controller || controller.signal.aborted) return false
     controller.abort()
     return true
   })
-  ipcMain.handle(
+  handle(
     IPC.startResearch,
     (event, question: string, _scope?: AskScope, missing?: string) => {
       const seq = nextResearchSequence()
@@ -371,10 +368,10 @@ export function registerMainIpc(startServices: () => void): void {
       const sender = event.sender
       setImmediate(() => {
         void (async () => {
-          const context = modelContext()
-          const useModel =
-            hasUsableConnection(context.runtime) && !context.demoMode
           try {
+            if (controller.signal.aborted) return
+            const context = modelContext()
+            const useModel = hasUsableConnection(context.runtime) && !context.demoMode
             await runResearch({
               signal: controller.signal,
               question,
@@ -452,6 +449,7 @@ export function registerMainIpc(startServices: () => void): void {
     scope: AskScope | undefined,
     run: (onEvent: (event: StreamEvent) => void, signal: AbortSignal) => Promise<void>,
   ): number {
+    if (!question?.trim()) throw new Error('请先输入问题')
     const seq = ++askSequence
     const controller = new AbortController()
     answerControllers.set(seq, controller)
@@ -460,6 +458,7 @@ export function registerMainIpc(startServices: () => void): void {
     }
 
     setImmediate(() => {
+      if (controller.signal.aborted) return
       let streamed = ''
       let claims: ClaimEvidence[] = []
       void run((streamEvent) => {
@@ -489,12 +488,12 @@ export function registerMainIpc(startServices: () => void): void {
           type: 'error',
           message: error instanceof Error ? error.message : String(error),
         })
-      })
+      }).finally(() => { answerControllers.delete(seq) })
     })
     return seq
   }
 
-  ipcMain.handle(IPC.askInScope, (event, question: string, scope?: AskScope) => {
+  handle(IPC.askInScope, (event, question: string, scope?: AskScope) => {
     const sender = event.sender
     const context = askContext()
     return startAnswerStream(sender, question, scope, (onEvent, signal) =>
@@ -502,7 +501,7 @@ export function registerMainIpc(startServices: () => void): void {
     )
   })
 
-  ipcMain.handle(IPC.compareSources, (event, sourceIds: string[]) => {
+  handle(IPC.compareSources, (event, sourceIds: string[]) => {
     const sender = event.sender
     const context = askContext()
     const ids = Array.from(new Set(sourceIds.filter(Boolean)))
@@ -512,21 +511,21 @@ export function registerMainIpc(startServices: () => void): void {
     )
   })
 
-  ipcMain.handle(IPC.dailyReadings, (_event, options?: { offset?: number }) =>
+  handle(IPC.dailyReadings, (_event, options?: { offset?: number }) =>
     dailyReadings(db, 3, options?.offset ?? 0),
   )
-  ipcMain.handle(IPC.todayOverview, (_event, options?: { offset?: number }) =>
+  handle(IPC.todayOverview, (_event, options?: { offset?: number }) =>
     todayOverview(db, options?.offset ?? 0),
   )
-  ipcMain.handle(
+  handle(
     IPC.inbox,
     (_event, options?: InboxOptions) =>
       listInbox(db, options),
   )
-  ipcMain.handle(IPC.searchInbox, (_event, query: string) =>
+  handle(IPC.searchInbox, (_event, query: string) =>
     searchInboxWithSemantic(query),
   )
-  ipcMain.handle(IPC.globalSearch, async (_event, query: string) => {
+  handle(IPC.globalSearch, async (_event, query: string) => {
     const q = query.trim()
     if (!q) return { sources: [], notes: [], threads: [] }
     return {
@@ -535,13 +534,13 @@ export function registerMainIpc(startServices: () => void): void {
       threads: searchThreads(db, q, 10),
     }
   })
-  ipcMain.handle(IPC.itemDetail, (_event, id: string, preview?: boolean) => itemDetail(db, id, preview))
+  handle(IPC.itemDetail, (_event, id: string, preview?: boolean) => itemDetail(db, id, preview))
 
-  ipcMain.handle(IPC.threads, () => listThreads(db))
-  ipcMain.handle(IPC.thread, (_event, id: string) => getThread(db, id))
-  ipcMain.handle(IPC.deleteThread, (_event, id: string) => deleteThread(db, id))
+  handle(IPC.threads, () => listThreads(db))
+  handle(IPC.thread, (_event, id: string) => getThread(db, id))
+  handle(IPC.deleteThread, (_event, id: string) => deleteThread(db, id))
 
-  ipcMain.handle(
+  handle(
     IPC.outlineArticle,
     (
       _event,
@@ -558,7 +557,7 @@ export function registerMainIpc(startServices: () => void): void {
     },
   )
 
-  ipcMain.handle(
+  handle(
     IPC.draftArticle,
     (event, sourceIds: string[], outline: import('../shared/models.js').ArticleOutline, requestId:string) => {
       const context = modelContext()
@@ -574,7 +573,7 @@ export function registerMainIpc(startServices: () => void): void {
     },
   )
 
-  ipcMain.handle(IPC.auditArticle, (_event, sourceIds: string[], markdown: string) => {
+  handle(IPC.auditArticle, (_event, sourceIds: string[], markdown: string) => {
     const context = modelContext()
     return auditArticle(db, sourceIds, markdown, {
       runtime: context.runtime,
@@ -582,7 +581,7 @@ export function registerMainIpc(startServices: () => void): void {
     })
   })
 
-  ipcMain.handle(
+  handle(
     IPC.suggestTransitions,
     (
       _event,
@@ -598,7 +597,7 @@ export function registerMainIpc(startServices: () => void): void {
     },
   )
 
-  ipcMain.handle(
+  handle(
     IPC.suggestHeadings,
     (
       _event,
@@ -614,7 +613,7 @@ export function registerMainIpc(startServices: () => void): void {
     },
   )
 
-  ipcMain.handle(
+  handle(
     IPC.rewriteSection,
     (
       event,
@@ -643,7 +642,7 @@ export function registerMainIpc(startServices: () => void): void {
     },
   )
 
-  ipcMain.handle(
+  handle(
     IPC.exportDocument,
     async (
       _event,
@@ -678,24 +677,24 @@ export function registerMainIpc(startServices: () => void): void {
       return { ok: true, path: result.filePath }
     },
   )
-  ipcMain.handle(
+  handle(
     IPC.saveNote,
     (
       _event,
       input: { title: string; body: string; sourceIds?: string[]; threadId?: string },
     ) => saveNote(db, input),
   )
-  ipcMain.handle(IPC.notes, (_event, sourceId?: string) => listNotes(db, undefined, sourceId))
-  ipcMain.handle(
+  handle(IPC.notes, (_event, sourceId?: string) => listNotes(db, undefined, sourceId))
+  handle(
     IPC.updateNote,
     (_event, id: string, input: { title?: string; body?: string; addSource?: string }) => updateNote(db, id, input),
   )
-  ipcMain.handle(IPC.deleteNote, (_event, id: string) => deleteNote(db, id))
-  ipcMain.handle(IPC.searchNotes, (_event, query: string) => searchNotes(db, query))
-  ipcMain.handle(IPC.searchMaterials, (_event, query: string) =>
+  handle(IPC.deleteNote, (_event, id: string) => deleteNote(db, id))
+  handle(IPC.searchNotes, (_event, query: string) => searchNotes(db, query))
+  handle(IPC.searchMaterials, (_event, query: string) =>
     searchMaterials(db, query),
   )
-  ipcMain.handle(
+  handle(
     IPC.saveFeedback,
     (
       _event,
@@ -704,23 +703,28 @@ export function registerMainIpc(startServices: () => void): void {
       value: -1 | 1,
       note?: string,
     ) => {
+      if (value !== 1 && value !== -1) throw new Error('无效的反馈')
+      const target = targetType === 'source' ? db.get('SELECT 1 FROM source WHERE id=? AND removed_at IS NULL', targetId)
+        : targetType === 'thread' ? db.get('SELECT 1 FROM qa_thread WHERE id=?', targetId)
+        : targetType === 'candidate' ? db.get('SELECT 1 FROM discovery_candidate WHERE id=?', targetId) : null
+      if (!target) return false
       saveFeedback(db, targetType, targetId, value, note)
       return true
     },
   )
-  ipcMain.handle(
+  handle(
     IPC.feedback,
     (_event, targetType: 'source' | 'thread' | 'candidate', targetId: string) =>
       getFeedback(db, targetType, targetId),
   )
-  ipcMain.handle(IPC.saveJudgment, (_event, sourceId: string, text: string) =>
+  handle(IPC.saveJudgment, (_event, sourceId: string, text: string) =>
     saveJudgment(db, sourceId, text),
   )
-  ipcMain.handle(IPC.judgments, (_event, sourceId: string) => judgmentHistory(db, sourceId))
-  ipcMain.handle(IPC.judgmentTimeline, () => judgmentTimeline(db))
-  ipcMain.handle(IPC.sourceLinks, (_event, sourceId: string) => sourceLinks(db, sourceId))
-  ipcMain.handle(IPC.thesisList, () => listTheses(db))
-  ipcMain.handle(IPC.thesisDiscover, async () => {
+  handle(IPC.judgments, (_event, sourceId: string) => judgmentHistory(db, sourceId))
+  handle(IPC.judgmentTimeline, () => judgmentTimeline(db))
+  handle(IPC.sourceLinks, (_event, sourceId: string) => sourceLinks(db, sourceId))
+  handle(IPC.thesisList, () => listTheses(db))
+  handle(IPC.thesisDiscover, async () => {
     const context = modelContext()
     if (context.demoMode || !hasUsableConnection(context.runtime)) {
       return { created: 0, message: '发现跨篇线索需要可用的模型连接' }
@@ -731,7 +735,7 @@ export function registerMainIpc(startServices: () => void): void {
     })
     return { created }
   })
-  ipcMain.handle(IPC.thesisWrite, async (_event, thesisId: string) => {
+  handle(IPC.thesisWrite, async (_event, thesisId: string) => {
     const context = modelContext()
     if (context.demoMode || !hasUsableConnection(context.runtime)) {
       return { ok: false, message: '写作需要可用的模型连接' }
@@ -743,69 +747,80 @@ export function registerMainIpc(startServices: () => void): void {
     } as never)
     return article ? { ok: true } : { ok: false, message: '这次没写成，可以稍后重试' }
   })
-  ipcMain.handle(IPC.thesisDecide, (_event, thesisId: string, decision: 'approved' | 'rejected') => ({
+  handle(IPC.thesisDecide, (_event, thesisId: string, decision: 'approved' | 'rejected') => ({
     ok: decideThesis(db, thesisId, decision),
   }))
-  ipcMain.handle(IPC.thesisPromote, (_event, thesisId: string) => {
+  handle(IPC.thesisPromote, (_event, thesisId: string) => {
     const sourceId = promoteThesisToSource(db, thesisId)
     return sourceId ? { ok: true, sourceId } : { ok: false, message: '只有认可后的文章才能存回资料库' }
   })
-  ipcMain.handle(IPC.reportStats, () => ({
-    ready: db.get<{ n: number }>("SELECT COUNT(*) n FROM source WHERE removed_at IS NULL AND status = 'ready'")?.n ?? 0,
-    withReport: db.get<{ n: number }>("SELECT COUNT(*) n FROM source WHERE removed_at IS NULL AND report IS NOT NULL")?.n ?? 0,
-  }))
-  ipcMain.handle(IPC.backfillReports, async (_event, limit = 5) => {
-    const context = modelContext()
-    if (context.demoMode || !hasUsableConnection(context.runtime)) {
-      return { started: false, total: 0 }
-    }
-    const rows = db.all<{ id: string }>(
-      "SELECT id FROM source WHERE removed_at IS NULL AND status = 'ready' AND report IS NULL ORDER BY fetched_at DESC LIMIT ?",
-      Math.max(1, Math.min(20, limit)),
+  handle(IPC.reportStats, () => {
+    const row = db.get<{ ready: number; withReport: number }>(
+      "SELECT COUNT(*) ready, COUNT(report) withReport FROM source WHERE removed_at IS NULL AND status = 'ready'",
     )
-    setImmediate(() => {
-      void (async () => {
-        let cursor = 0
-        const workers = Array.from({ length: Math.min(2, rows.length) }, async () => {
-          while (true) {
-            const index = cursor++
-            if (index >= rows.length) return
-            const row = rows[index]!
-            try {
-              await generateReport(db, row.id, {
-                runtime: context.runtime,
-                modelRef: context.strongModel,
-                fastModel: context.fastModel,
-              })
-            } catch {
-              /* 单篇失败继续下一篇 */
-            }
-            broadcastDiscovery()
-          }
-        })
-        await Promise.all(workers)
-      })()
-    })
-    return { started: true, total: rows.length }
+    return row ?? { ready: 0, withReport: 0 }
   })
-  ipcMain.handle(IPC.generateReportNow, async (_event, sourceId: string) => {
+  let backfilling = false
+  function progress(sender: WebContents, id: string, title: string, detail: string) {
+    if (id && !sender.isDestroyed())
+      sender.send(IPC.activity, {
+        id, title, phase: 'running', time: Date.now(), detail,
+        operation: title === '批量补齐精读' ? 'backfillReports' : 'generateReportNow',
+      })
+  }
+  handle(IPC.backfillReports, async (event, limit = 5, id: string) => {
+    const empty = { started: false, total: 0, completed: 0, failed: 0 }
+    if (backfilling) return { ...empty, message: '上一批精读仍在生成' }
+    const context = modelContext()
+    if (context.demoMode || !hasUsableConnection(context.runtime))
+      return { ...empty, message: '请先连接可用的模型并退出演示模式' }
+    const target = db
+    const rows = target.all<{ id: string }>(
+      "SELECT id FROM source WHERE removed_at IS NULL AND status = 'ready' AND report IS NULL ORDER BY fetched_at DESC LIMIT ?",
+      Math.max(1, Math.min(20, Math.floor(limit) || 5)),
+    ).filter(row => !reportRunning(target, row.id))
+    if (!rows.length) return empty
+    backfilling = true
+    try {
+      const result = await runReportBatch(rows, context.concurrency.backfill, async sourceId => {
+        if (!target.get("SELECT 1 FROM source WHERE id=? AND removed_at IS NULL AND status='ready' AND report IS NULL", sourceId))
+          return false
+        const doc = await generateReport(target, sourceId, {
+          runtime: context.runtime,
+          modelRef: context.strongModel,
+          fastModel: context.fastModel,
+        })
+        return !!doc
+      }, ({ completed, failed, total }) => {
+        progress(event.sender, id, '批量补齐精读', `已处理 ${completed + failed} / ${total} 篇，失败 ${failed} 篇`)
+      })
+      broadcastDiscovery()
+      return { started: true, ...result }
+    } finally {
+      backfilling = false
+    }
+  })
+  handle(IPC.generateReportNow, async (event, sourceId: string, id: string) => {
     const context = modelContext()
     if (context.demoMode || !hasUsableConnection(context.runtime)) {
       return { ok: false, message: '生成精读报告需要可用的模型连接' }
     }
     try {
+      let message = '正文太短或模型未能成文，可以稍后重试'
       const doc = await generateReport(db, sourceId, {
         runtime: context.runtime,
         modelRef: context.strongModel,
         fastModel: context.fastModel,
+        onProgress: detail => progress(event.sender, id, '生成精读', detail),
+        onUnavailable: reason => { message = reason },
       })
-      return doc ? { ok: true } : { ok: false, message: '正文太短或模型未能成文，可以稍后重试' }
+      return doc ? { ok: true } : { ok: false, message }
     } catch (error) {
       return { ok: false, message: error instanceof Error ? error.message : String(error) }
     }
   })
 
-  ipcMain.handle(IPC.generateWeeklyBrief, async () => {
+  handle(IPC.generateWeeklyBrief, async () => {
     const context = modelContext()
     if (context.demoMode || !hasUsableConnection(context.runtime)) {
       return { ok: false, message: '生成周报需要可用的模型连接' }
@@ -821,19 +836,16 @@ export function registerMainIpc(startServices: () => void): void {
       return { ok: false, message: error instanceof Error ? error.message : String(error) }
     }
   })
-  ipcMain.handle(
+  handle(
     IPC.saveReadingState,
     (
       _event,
       sourceId: string,
       passageId: string | null,
       mode: 'original' | 'zh' | 'bilingual',
-    ) => {
-      saveReadingState(db, sourceId, passageId, mode)
-      return true
-    },
+    ) => saveReadingState(db, sourceId, passageId, mode),
   )
-  ipcMain.handle(IPC.translatePassages, (_event, passageIds: string[]) => {
+  handle(IPC.translatePassages, (_event, passageIds: string[]) => {
     const context = modelContext()
     return translatePassages({
       db,
@@ -842,7 +854,7 @@ export function registerMainIpc(startServices: () => void): void {
       passageIds,
     })
   })
-  ipcMain.handle(IPC.previewCollectionImport, async () => {
+  handle(IPC.previewCollectionImport, async () => {
     const window = BrowserWindow.getFocusedWindow() ?? getMainWindow()
     const options = {
       title: '选择书签 / Pocket / URL 列表',
@@ -862,30 +874,17 @@ export function registerMainIpc(startServices: () => void): void {
     }
     const text = await fs.promises.readFile(file, 'utf8')
     const parsed = detectAndParse(path.basename(file), text)
-    return buildImportPreview(parsed.kind, parsed.items, knownSourceUrls())
+    return buildImportPreview(parsed.kind, parsed.items, collectionUrls())
   })
-  ipcMain.handle(
+  handle(
     IPC.runCollectionImport,
     (
       _event,
       items: import('../shared/models.js').CollectionImportItem[],
       onlyUnread = false,
-    ) => {
-      const known = knownSourceUrls()
-      const seen = new Set<string>()
-      let queued = 0
-      for (const item of items.slice(0, 2000)) {
-        if (onlyUnread && item.status !== 'unread') continue
-        const url = canonicalizeUrl(item.url)
-        if (!/^https?:/i.test(url) || known.has(url) || seen.has(url)) continue
-        seen.add(url)
-        enqueueIngest({ kind: 'url', url }, (item.title || url).slice(0, 100))
-        queued++
-      }
-      return { queued }
-    },
+    ) => enqueueCollection(items, onlyUnread),
   )
-  ipcMain.handle(IPC.exportLibrary, async () => {
+  handle(IPC.exportLibrary, async () => {
     const window = BrowserWindow.getFocusedWindow() ?? getMainWindow()
     const options = {
       title: '选择 Markdown 导出位置',
@@ -920,14 +919,16 @@ export function registerMainIpc(startServices: () => void): void {
     const stored = readSettings()
     const dir = stored.autoBackupDir || defaultBackupDir()
     const now = new Date()
-    const stamp = `${now.toISOString().slice(0, 10)}-${String(now.getHours()).padStart(2, '0')}${String(now.getMinutes()).padStart(2, '0')}`
-    const result = await createBackup(db, kgHome(), path.join(dir, `loci-manual-${stamp}.zip`))
+    const stamp = [now.getFullYear(), now.getMonth()+1, now.getDate()].map(n => String(n).padStart(2, '0')).join('-')
+    const time = [now.getHours(), now.getMinutes(), now.getSeconds()].map(n => String(n).padStart(2, '0')).join('')
+    const name = `loci-manual-${stamp}-${time}-${ulid().slice(-8)}.zip`
+    const result = await createBackup(db, kgHome(), path.join(dir, name))
     return { ok: true, path: result.path, manifest: result.manifest }
   }
 
-  ipcMain.handle(IPC.backupLibrary, async () => manualBackupToFile())
+  handle(IPC.backupLibrary, async () => manualBackupToFile())
 
-  ipcMain.handle(IPC.backupToAutoDir, async () => {
+  handle(IPC.backupToAutoDir, async () => {
     const stored = readSettings()
     const dir = stored.autoBackupDir || defaultBackupDir()
     const result = await createScheduledBackup(db, kgHome(), dir)
@@ -936,7 +937,7 @@ export function registerMainIpc(startServices: () => void): void {
     return { ok: true, path: result.path, manifest: result.manifest }
   })
 
-  ipcMain.handle(IPC.chooseBackupDir, async () => {
+  handle(IPC.chooseBackupDir, async () => {
     const window = BrowserWindow.getFocusedWindow() ?? getMainWindow()
     const selected = window
       ? await dialog.showOpenDialog(window, { title: '选择备份目录', properties: ['openDirectory', 'createDirectory'] })
@@ -967,12 +968,16 @@ export function registerMainIpc(startServices: () => void): void {
     return {...manifest,token:preview.token}
   }
 
-  ipcMain.handle(IPC.work,async (_event, ...[action,input]:{[K in keyof Work]:[K,Work[K][0]]}[keyof Work])=>{
+  handle(IPC.work,async (_event, ...[action,input]:{[K in keyof Work]:[K,Work[K][0]]}[keyof Work])=>{
     switch(action){
       case 'desk': return desk(db)
       case 'agenda': return agenda(db)
       case 'pin': {
-        db.run('INSERT INTO reflection(source_id,due) VALUES(?,?) ON CONFLICT(source_id) DO UPDATE SET due=excluded.due',input,Date.now())
+        const result = db.run(
+          `INSERT INTO reflection(source_id,due) SELECT id,? FROM source WHERE id=? AND removed_at IS NULL
+           ON CONFLICT(source_id) DO UPDATE SET due=excluded.due`, Date.now(), input,
+        )
+        if (!result.changes) throw new Error('资料已移走或不存在，未加入复习')
         return
       }
       case 'suggest': return searchPage(db,{query:input,limit:12}).items.map(s=>({id:s.id,title:s.title||s.uri}))
@@ -999,6 +1004,29 @@ export function registerMainIpc(startServices: () => void): void {
         shell.showItemInFolder(file)
         return
       }
+      case 'diagnostics': {
+        const { checkFfmpeg } = await import('../core/ingest/media.js')
+        const { failureKind } = await import('../core/tasks.js')
+        const { isConnectionUsable } = await import('../core/ai/models.js')
+        const context = modelContext()
+        const ffmpeg = await checkFfmpeg().then(() => '解码器可启动', () => '解码器不可用，请重新安装应用')
+        const asr = asrConfig()
+        const model = context.runtime.connections.find(c => c.name === context.strongModel.split(':')[0])
+        const rows = [
+          ffmpeg,
+          asr ? `转写已配置 · ${asr.model}` : '转写未配置，请在模型与服务中启用阿里云百炼',
+          context.demoMode ? '演示模式已开启，未调用文本模型' :
+            model && isConnectionUsable(model) ? '文本模型已配置，可在模型与服务中测试连接' : '请在模型与服务中检查文本模型和密钥',
+        ]
+        const errors = db.all<{ error: string }>("SELECT error FROM capture_task WHERE state='failed' AND error IS NOT NULL")
+        const counts = new Map<string, number>()
+        for (const { error } of errors) {
+          const kind = failureKind(error)
+          counts.set(kind, (counts.get(kind) ?? 0) + 1)
+        }
+        for (const [kind, count] of counts) rows.push(`${count} 个失败任务 · ${kind}`)
+        return rows
+      }
       case 'health': {
         const report = await maintainLibrary(db, kgHome())
         if (report.status !== 'blocked') startServices()
@@ -1020,16 +1048,18 @@ export function registerMainIpc(startServices: () => void): void {
     }
   })
 
-  ipcMain.handle(IPC.restoreLibrary, async (_event,token:string) => {
+  handle(IPC.restoreLibrary, async (_event, token: string, drafts?: Record<string, string>) => {
     if(!preview || token!==preview.token) throw new Error('请先预览备份')
     const {file,digest}=preview
-    preview=undefined
+    if (libraryJobsRunning() || reportRunning(db) || backfilling || answerControllers.size || researchControllers.size || isDiscoveryRunning())
+      throw new Error('仍有任务在使用资料库，请在操作记录中确认完成后再恢复')
     if(jobSnapshotWithBatch().pending.length||jobSnapshotWithBatch().running) throw new Error('请等待采集完成，或取消排队的任务')
+    preview = undefined
     setRestoring(true)
     setQueuePaused(true)
     try {
       await waitForJobsIdle()
-      const result = await restoreBackup(db, kgHome(), file,digest,rebindDb)
+      const result = await restoreBackup(db, kgHome(), file, digest, rebindDb, drafts)
       rebindDb(result.db)
       recoverStuckSources()
       clearQueueState()
@@ -1037,7 +1067,7 @@ export function registerMainIpc(startServices: () => void): void {
       resumeTasks()
       broadcastJobs()
       broadcastDiscovery()
-      return { ok: true, manifest: result.manifest }
+      return { ok: true, manifest: result.manifest, draftArchive: result.draftArchive }
     } finally {
       setRestoring(false)
       setQueuePaused(false)
@@ -1045,7 +1075,7 @@ export function registerMainIpc(startServices: () => void): void {
     }
   })
 
-  ipcMain.handle(IPC.similarSources, async () => {
+  handle(IPC.similarSources, async () => {
     const sources = similarSourceRows(db)
     let vectors: Float32Array[] | null = null
     if (sources.length >= 2) {
@@ -1062,44 +1092,41 @@ export function registerMainIpc(startServices: () => void): void {
     }
     return pairSimilarSources(sources, vectors)
   })
-  ipcMain.handle(IPC.mergeSources, async (_event, intoId: string, fromId: string) => {
+  handle(IPC.mergeSources, async (_event, intoId: string, fromId: string) => {
     const result = mergeSources(db, intoId, fromId)
     await removeUnusedRaw(db, result.rawPath)
     return { moved: result.moved }
   })
-  ipcMain.handle(IPC.discoveryOverview, () =>
+  handle(IPC.discoveryOverview, () =>
     discoveryOverview(db, isDiscoveryRunning()),
   )
-  ipcMain.handle(IPC.runDiscovery, () => startDiscovery('manual'))
-  ipcMain.handle(IPC.discoveryFeedSuggestions, () =>
+  handle(IPC.runDiscovery, () => executeDiscovery('manual'))
+  handle(IPC.discoveryFeedSuggestions, () =>
     discoverFeedsFromLibrary(db, readSettings().discoveryFeeds),
   )
-  ipcMain.handle(IPC.translationStatus, () => translationStats())
-  ipcMain.handle(IPC.translateNow, async () => {
-    const processed = await translateSources(20, true)
-    return { ...translationStats(), processed }
+  handle(IPC.translationStatus, () => translationStats())
+  handle(IPC.translateNow, async () => {
+    const result = await translateSources(10, true)
+    return { ...translationStats(), ...result }
   })
-  ipcMain.handle(
+  handle(
     IPC.ignoreDiscoveryCandidate,
     (_event, id: string, ignored: boolean) => {
-      setDiscoveryCandidateIgnored(db, id, ignored)
+      if (!setDiscoveryCandidateIgnored(db, id, ignored)) return { ok: false, message: '这条推荐已不存在' }
       broadcastDiscovery()
       return { ok: true }
     },
   )
-  ipcMain.handle(
+  handle(
     IPC.researchTopicGap,
     (_event, conceptId: string, slot: import('../shared/models.js').CoverageSlot) => {
       if (isDiscoveryRunning()) return { started: false, message: 'AI 正在找资料，稍等' }
       const seed = gapSeedForConcept(db, conceptId, slot)
       if (!seed) return { started: false, message: '这个缺口已经被补上或主题不存在' }
-      setImmediate(() => {
-        void executeDiscovery('manual', seed)
-      })
-      return { started: true }
+      return executeDiscovery('manual', seed)
     },
   )
-  ipcMain.handle(IPC.ingestDiscoveryCandidate, async (_event, id: string) => {
+  handle(IPC.ingestDiscoveryCandidate, async (_event, id: string) => {
     const candidate = discoveryCandidateById(db, id)
     if (!candidate) return { ok: false, message: '这条候选已经不存在了' }
     if (candidate.status === 'ingested' && candidate.sourceId) {
@@ -1125,106 +1152,98 @@ export function registerMainIpc(startServices: () => void): void {
       }
     }
   })
-  ipcMain.handle(IPC.topicOverview, () => topicOverview(db))
-  ipcMain.handle(IPC.topicGraph, () => topicGraph(db))
-  ipcMain.handle(IPC.topicMergeSuggestions, () => suggestTopicMerges(db))
-  ipcMain.handle(IPC.mergeTopics, (_event, targetId: string, memberIds: string[]) =>
+  handle(IPC.topicOverview, () => topicOverview(db))
+  handle(IPC.topicGraph, () => topicGraph(db))
+  handle(IPC.topicMergeSuggestions, () => suggestTopicMerges(db))
+  handle(IPC.mergeTopics, (_event, targetId: string, memberIds: string[]) =>
     mergeTopics(db, targetId, memberIds),
   )
-  ipcMain.handle(IPC.conceptDetail, (_event, conceptId: string) =>
+  handle(IPC.conceptDetail, (_event, conceptId: string) =>
     conceptDetail(db, conceptId),
   )
-  ipcMain.handle(IPC.claim, (_event, id: string) => claimById(db, id))
+  handle(IPC.claim, (_event, id: string) => claimById(db, id))
 
-  ipcMain.handle(IPC.deleteResource, async (_event, id: string) => {
+  handle(IPC.deleteResource, async (_event, id: string) => {
     return { ok: softDeleteResource(db, id) }
   })
-  ipcMain.handle(IPC.deletedList, () => listDeleted(db))
-  ipcMain.handle(IPC.restoreDeleted, async (_event, id: string) => {
+  handle(IPC.deletedList, () => listDeleted(db))
+  handle(IPC.restoreDeleted, async (_event, id: string) => {
     return { ok: restoreSource(db, id) }
   })
-  ipcMain.handle(IPC.purgeDeleted, async (_event, id: string) => {
-    await deleteResource(db, id)
-    return { ok: true }
-  })
-
-  ipcMain.handle(IPC.saveBody, (_event, id: string, text: string) =>
-    saveBodyOverride(db, id, typeof text === 'string' ? text : ''),
+  handle(IPC.purgeDeleted, (_event, id: string) =>
+    deleteResource(db, id, { onlyRemoved: true }),
   )
-  ipcMain.handle(IPC.saveDigest, (_event, id: string, digest: SourceDigest) =>
+
+  handle(IPC.saveBody, (_event, id: string, text: string) =>
+    saveBodyOverride(db, id, text),
+  )
+  handle(IPC.saveDigest, (_event, id: string, digest: SourceDigest) =>
     saveDigestEdit(db, id, digest),
   )
-  ipcMain.handle(IPC.saveReport, (_event, id: string, report: ReportDoc) =>
+  handle(IPC.saveReport, (_event, id: string, report: ReportDoc) =>
     saveReportEdit(db, id, report),
   )
 
-  ipcMain.handle(IPC.shareReport, (_event, id: string) =>
+  handle(IPC.shareReport, (_event, id: string) =>
     publishReportShare(db, id, shareQiniuConfig()),
   )
-  ipcMain.handle(IPC.shareReportImage, (_event, id: string) =>
+  handle(IPC.shareReportImage, (_event, id: string) =>
     shareReportLongImage(db, id, shareQiniuConfig(), app.getPath('desktop')),
   )
-  ipcMain.handle(IPC.testShare, () => testQiniu(shareQiniuConfig()))
+  handle(IPC.testShare, () => testQiniu(shareQiniuConfig()))
 
-  ipcMain.handle(IPC.regenerateDigest, async (_event, id: string) => {
+  handle(IPC.regenerateDigest, (_event, id: string) => runDigestForSource(id, async () => {
     const context = modelContext()
-    const source = db.get<{ kind: string }>('SELECT kind FROM source WHERE id = ?', id)
-    // 音视频走转写管线：buildTranscriptDigest 会自己建 claim+存导读；
-    // 基于 claim 的 generateDigest 对 0-claim 的视频永远返回 null。
-    if (source && usesTranscriptPipeline(source.kind as SourceKind)) {
-      try {
-        await correctTranscriptTerms(db, id, {
-          runtime: context.runtime,
-          modelRef: context.strongModel,
-        })
-      } catch {
-        /* 术语修正失败不阻断导读 */
+    const source = db.get<{ kind: SourceKind; status: string }>(
+      'SELECT kind,status FROM source WHERE id=? AND removed_at IS NULL', id)
+    const before = digestSource(db, id)
+    if (!source || !before) throw new Error('资料已移走或不存在')
+    if (source.status === 'processing') throw new Error('这份资料正在整理中，请稍后再试')
+    if (context.demoMode || !hasUsableConnection(context.runtime))
+      throw new Error('生成导读需要可用的模型连接，请退出演示模式后再试')
+    const skipped = { ok: false, message: '未生成新导读，已有内容已保留。请检查资料或稍后重试。' }
+    if (usesTranscriptPipeline(source.kind)) {
+      const options = { runtime: context.runtime, modelRef: context.strongModel }
+      const changed = () => {
+        const current = digestSource(db, id)
+        return !current || current.digest !== before.digest || current.digest_edited_at !== before.digest_edited_at ||
+          current.body_override !== before.body_override
       }
-      try {
-        await cleanTranscript(db, id, {
-          runtime: context.runtime,
-          modelRef: context.strongModel,
-        })
-      } catch {
-        /* 整理失败退回原始转写 */
+      // 保留音视频手改正文，已有整理稿可在本次清理失败时继续使用。
+      if (!before.body_override) {
+        await correctTranscriptTerms(db, id, options)
+        if (changed()) return skipped
+        await cleanTranscript(db, id, options)
+        if (changed()) return skipped
       }
-      const digest = await buildTranscriptDigest(db, id, {
-        runtime: context.runtime,
-        modelRef: context.strongModel,
-      })
-      if (!digest) {
-        db.run(
-          `UPDATE source SET status = 'raw', status_error = '导读生成失败' WHERE id = ?`,
-          id,
-        )
-        return { ok: false }
-      }
-      db.run(
-        `UPDATE source SET status = 'ready', status_error = NULL, processed_at = ? WHERE id = ?`,
-        Date.now(),
-        id,
-      )
-      return { ok: true }
+      if (!await buildTranscriptDigest(db, id, options)) return skipped
+      const result = db.run(
+        `UPDATE source SET status='ready',status_error=NULL,processed_at=? WHERE id=? AND removed_at IS NULL`,
+        Date.now(), id)
+      return result.changes ? { ok: true } : skipped
     }
-    const ok = await upgradeLegacySource(db, id, {
-      runtime: context.runtime,
-      modelRef: context.fastModel,
-    })
-    return { ok }
-  })
+    const ok = await upgradeLegacySource(db, id, { runtime: context.runtime, modelRef: context.fastModel })
+    if (!ok) return skipped
+    const row = db.get<{digest_model:string}>('SELECT digest_model FROM source WHERE id=?', id)
+    return { ok: true, extractive: row?.digest_model === 'extractive' }
+  }))
 
-  ipcMain.handle(IPC.jobState, () => jobSnapshotWithBatch())
+  handle(IPC.jobState, () => jobSnapshotWithBatch())
 
-  ipcMain.handle(IPC.revealSource, (_event, id: string) => {
+  handle(IPC.revealSource, (_event, id: string) => {
     const file = sourceRawPath(db, id)
-    if (file) shell.showItemInFolder(file)
+    if (!file || !fs.existsSync(file)) throw new Error('原文件已移走或不存在')
+    shell.showItemInFolder(file)
   })
 
-  ipcMain.handle(IPC.openExternal, (_event, url: string) => {
-    if (/^https?:/i.test(url)) void shell.openExternal(url)
+  handle(IPC.openExternal, (_event, url: string) => {
+    if (typeof url !== 'string' || !/^https?:\/\//i.test(url) || !URL.canParse(url)) {
+      throw new Error('仅支持打开有效的网页链接')
+    }
+    return shell.openExternal(url)
   })
 
-  ipcMain.handle(
+  handle(
     IPC.testConnection,
     (_event, id: string, apiKey?: string, model?: string) => {
       const connection = connectionRuntime(id)
@@ -1238,7 +1257,7 @@ export function registerMainIpc(startServices: () => void): void {
     },
   )
 
-  ipcMain.handle(IPC.listConnectionModels, (_event, id: string) => {
+  handle(IPC.listConnectionModels, (_event, id: string) => {
     const connection = connectionRuntime(id)
     if (!connection) {
       return { provider: '', models: [], source: 'catalog', note: '连接不存在' }
@@ -1246,13 +1265,13 @@ export function registerMainIpc(startServices: () => void): void {
     return listConnectionModels(connection)
   })
 
-  ipcMain.handle(
+  handle(
     IPC.previewProviderModels,
     (_event, input: { provider: string; baseUrl?: string; apiKey?: string }) =>
       previewProviderModels(input),
   )
 
-  ipcMain.handle(IPC.pickFile, async () => {
+  handle(IPC.pickFile, async () => {
     const window = BrowserWindow.getFocusedWindow() ?? getMainWindow()
     const result = window
       ? await dialog.showOpenDialog(window, {
@@ -1266,7 +1285,7 @@ export function registerMainIpc(startServices: () => void): void {
     return result.canceled ? null : (result.filePaths[0] ?? null)
   })
 
-  ipcMain.handle(IPC.pickFiles, async () => {
+  handle(IPC.pickFiles, async () => {
     const window = BrowserWindow.getFocusedWindow() ?? getMainWindow()
     const options = {
       properties: ['openFile', 'multiSelections'] as Array<'openFile' | 'multiSelections'>,
@@ -1290,7 +1309,7 @@ export function registerMainIpc(startServices: () => void): void {
     return result.canceled ? [] : result.filePaths
   })
 
-  ipcMain.handle(IPC.pickFolder, async () => {
+  handle(IPC.pickFolder, async () => {
     const window = BrowserWindow.getFocusedWindow() ?? getMainWindow()
     const options = { properties: ['openDirectory'] as Array<'openDirectory'> }
     const result = window
@@ -1299,6 +1318,6 @@ export function registerMainIpc(startServices: () => void): void {
     return result.canceled ? null : (result.filePaths[0] ?? null)
   })
 
-  ipcMain.handle(IPC.readClipboard, () => electronClipboard.readText())
-  ipcMain.handle(IPC.loadStarterPack, () => loadStarterPack(db))
+  handle(IPC.readClipboard, () => electronClipboard.readText())
+  handle(IPC.loadStarterPack, () => loadStarterPack(db))
 }

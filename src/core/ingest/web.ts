@@ -112,15 +112,23 @@ export async function parseWeb(
   if (extracted.text.length < 200 && options.fetchHtml) {
     try {
       const rendered = await options.fetchHtml(parsed.toString())
-      if (rendered && rendered.length > html.length) {
-        html = rendered
-        extracted = await extract(html, parsed.toString())
+      if (rendered) {
+        const candidate = await extract(rendered, parsed.toString())
+        if (candidate.text.length > extracted.text.length) {
+          html = rendered
+          extracted = candidate
+        }
       }
     } catch {
       /* 渲染失败就用静态结果 */
     }
   }
 
+  if (/(^|\.)mp\.weixin\.qq\.com$/.test(parsed.hostname) &&
+      /<title[^>]*>[^<]*(环境异常|访问验证)|id=["']js_verify["']|当前环境异常，完成验证后即可继续访问/.test(html) &&
+      !/id=["']js_content["']/.test(html)) {
+    throw new UnsupportedInputError('微信要求完成访问验证，请在浏览器打开文章后用扩展收录')
+  }
   if (extracted.text.length < 120) {
     if (fetchError) {
       throw new UnsupportedInputError('网络抓取失败：目标站点可能无法访问或超时。可稍后重试，或改用浏览器扩展收录 / 直接复制正文粘贴存入')

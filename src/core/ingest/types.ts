@@ -12,6 +12,7 @@ export interface Block {
 }
 
 export interface ParsedDoc {
+  cleanup?: () => Promise<void>
   kind: SourceKind
   title: string
   author?: string

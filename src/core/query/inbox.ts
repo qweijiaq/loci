@@ -143,6 +143,7 @@ function matchSources(db: Db, query: string): SourceMatch[] {
           `SELECT p.id, p.source_id, p.text
            FROM passage_fts f
            JOIN passage p ON p.id = f.passage_id
+           JOIN source s ON s.id = p.source_id AND s.removed_at IS NULL
            WHERE passage_fts MATCH ?
            ORDER BY bm25(passage_fts)
            LIMIT ?`,
@@ -171,7 +172,7 @@ function matchSources(db: Db, query: string): SourceMatch[] {
     const clause = terms.map(() => 'text LIKE ?').join(' OR ')
     const rows = db.all<{ id: string; source_id: string; text: string }>(
       `SELECT id, source_id, text FROM passage
-       WHERE ${clause}
+       WHERE source_id NOT IN (SELECT id FROM source WHERE removed_at IS NOT NULL) AND (${clause})
        ORDER BY source_id, seq
        LIMIT ?`,
       ...terms.map((term) => `%${term}%`),
@@ -391,7 +392,7 @@ function sharedConceptNames(db: Db, sourceId: string, otherId: string): string[]
 /** 标题/片段作为弱关联：没有共享概念时用，reason 固定为「标题相关」。 */
 function weakRelated(db: Db, sourceId: string, limit: number): RelatedSource[] {
   const source = db.get<{ title: string | null }>(
-    'SELECT title FROM source WHERE id = ?',
+    'SELECT title FROM source WHERE id = ? AND removed_at IS NULL',
     sourceId,
   )
   const title = source?.title?.trim()
@@ -413,6 +414,7 @@ function weakRelated(db: Db, sourceId: string, limit: number): RelatedSource[] {
           `SELECT p.source_id
            FROM passage_fts f
            JOIN passage p ON p.id = f.passage_id
+           JOIN source s ON s.id = p.source_id AND s.removed_at IS NULL
            WHERE passage_fts MATCH ?
            ORDER BY bm25(passage_fts)
            LIMIT ?`,
@@ -445,13 +447,14 @@ function weakRelated(db: Db, sourceId: string, limit: number): RelatedSource[] {
     .sort((a, b) => b[1] - a[1])
     .slice(0, limit)
     .flatMap(([id, score]) => {
-      const row = db.get<{ title: string | null }>('SELECT title FROM source WHERE id = ?', id)
+      const row = db.get<{ title: string | null }>('SELECT title FROM source WHERE id = ? AND removed_at IS NULL', id)
       if (!row) return []
       return [{ id, title: row.title ?? '', reason: '标题相关', score }]
     })
 }
 
 export function relatedSources(db: Db, sourceId: string, limit = 5): RelatedSource[] {
+  if (!db.get('SELECT 1 FROM source WHERE id = ? AND removed_at IS NULL', sourceId)) return []
   const max = Math.max(1, Math.min(limit, 20))
   const rows = db.all<{ id: string; title: string | null; overlap: number }>(
     `SELECT s.id, s.title, COUNT(DISTINCT m2.concept_id) AS overlap
@@ -592,11 +595,12 @@ export function saveReadingState(
   sourceId: string,
   passageId: string | null,
   mode: 'original' | 'zh' | 'bilingual',
-): void {
-  db.run(
+): boolean {
+  if (!['original', 'zh', 'bilingual'].includes(mode)) return false
+  return db.run(
     `INSERT INTO reading_state (source_id, passage_id, mode, updated_at)
      SELECT id, ?, ?, ? FROM source s
-     WHERE s.id = ? AND (? IS NULL OR EXISTS (
+     WHERE s.id = ? AND s.removed_at IS NULL AND (? IS NULL OR EXISTS (
        SELECT 1 FROM passage WHERE id = ? AND source_id = s.id
      ))
      ON CONFLICT(source_id) DO UPDATE SET
@@ -609,7 +613,7 @@ export function saveReadingState(
     sourceId,
     passageId,
     passageId,
-  )
+  ).changes > 0
 }
 
 /** Apply filters before paging. Select the highest-ranked matching passage per source. */
